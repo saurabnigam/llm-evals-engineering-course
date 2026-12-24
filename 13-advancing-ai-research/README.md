@@ -121,12 +121,14 @@ LEVER 4: RL ALGORITHM & COMPUTE
   Evidence needed: Learning curves, seed variance, grader audits, side effects
 
 LEVER 5: CONSTITUTIONAL AI PRINCIPLES
-  What: Refine the constitution that guides AI feedback
+  What: Refine the written principles behind training data and AI feedback
   How:  Update principles, add reasoning, test new formulations
   Intended effect: Change safety and value-sensitive behavior
   Who works on this: Alignment science team
 
-  Documented intervention: Anthropic published a revised constitution in 2026.
+  Documented intervention: Anthropic revised its constitution twice in 2026
+  (January and December). In December it also stopped saying that the text is
+  used to grade training data (Module 11 §11.5).
   A causal improvement claim still requires before/after and transfer evals.
 
 LEVER 6: SAFETY HARDENING
@@ -784,6 +786,29 @@ Four items from the Sept 17–23 window, added alongside the Claude Opus 5.5 rel
 | When Consistency Does Not Mean Reliability | [arXiv 2609.13824](https://arxiv.org/abs/2609.13824) | Local LLM judges (LLaMA-3-8B, Qwen2.5-7B) hit 97.3%/92.3% self-consistency but correlate with human ratings at only r = 0.275/0.340 — repeatable is not the same claim as correct. |
 | Beyond Outcomes: Dual-View Relational Learning for Efficient Agent Benchmarking | [arXiv 2609.18909](https://arxiv.org/abs/2609.18909) | Combines outcome and process signals to compress agent benchmarks 24×–40× while still predicting full-benchmark performance — a cost lever for anyone re-running suites after every point release. |
 | Chart-RVR (optional) | [arXiv 2609.24071](https://arxiv.org/abs/2609.24071) | LLM-as-auditor scores process verifiability and evidence localization for chart-reasoning agents, not just final-answer accuracy — the same "audit the process, not only the outcome" move as §6.1.3 above, applied to a narrower domain. |
+
+### December 2026 Additions
+
+These are the papers behind the December 2026 sections of this course. The last column shows where the course uses each one. Most are preprints, so check for a newer version before you quote a number.
+
+| Paper | Source | One-line takeaway | Used in module |
+|---|---|---|---|
+| How Much Can Repeated Running Buy? | [arXiv 2606.00920](https://arxiv.org/abs/2606.00920) | Endless repeats narrow the interval by at most 14% for the median model, compared with one run. More problems help more than more runs. | 05 §5.6c.6 |
+| Hidden Measurement Error in LLM Pipelines | [arXiv 2604.11581](https://arxiv.org/abs/2604.11581) | The choice of judge and of prompt is a source of error too. With one judge and one prompt, more data gave an interval that was too narrow: 78% coverage instead of 95%. | 05 §5.6c.6 |
+| Anytime-Valid LLM Evaluation with Cost-Aware Adaptive Generation Depth | [arXiv 2612.17256](https://arxiv.org/abs/2612.17256) | A formula for how many runs per task are worth their price. A pilot of 25 tasks is enough to set it. | 05 §5.6c.6 |
+| How to Correctly Report LLM-as-a-Judge Evaluations | [arXiv 2511.21140](https://arxiv.org/abs/2511.21140) | Turns a raw judge pass rate into a corrected rate with an honest interval. | 02 §2.3.6 |
+| Time to REFLECT | [arXiv 2605.19196](https://arxiv.org/abs/2605.19196) | Plants known failures in good agent runs. The best judges notice about half of them. | 02 §2.3.6 |
+| Same Text, Different Numbers | [arXiv 2609.31013](https://arxiv.org/abs/2609.31013) | Seven models score the same text. The score level depends on the model as much as on the text. | 02 §2.3.6 |
+| Can LLM-as-a-Judge Reliably Verify Rubrics in Agentic Scenarios? | [arXiv 2606.29920](https://arxiv.org/abs/2606.29920) | Four or five rubric items in one judge call made every tested model worse on agentic coding. Voting by one judge stops helping after three to five votes. | 15 §15.4 |
+| Mind the Sim2Real Gap in User Simulation | [arXiv 2603.11245](https://arxiv.org/abs/2603.11245) | The same agent succeeded in 63.6% of tasks with people, and in up to 77.8% with simulated users. | 02 §2.7.5 |
+| When Evaluators of AI Agents Disagree | [arXiv 2611.14581](https://arxiv.org/abs/2611.14581) | A judge repeated itself 98.2% of the time and agreed with the database check 56.2% of the time. | 02 §2.7.5 |
+| The Agent Amendments | [arXiv 2612.04609](https://arxiv.org/abs/2612.04609) | Repairs to one benchmark raised a small open model by 8.4 points. Part of a gap between two models can be a harness bug. | 12 §12.3c |
+| Do Androids Dream of Breaking the Game? | [arXiv 2605.12673](https://arxiv.org/abs/2605.12673) | An automated attacker found working exploits in all 10 benchmarks that it tried. | 12 §12.3c |
+| Seeing the Whole Elephant | [arXiv 2604.22708](https://arxiv.org/abs/2604.22708) | To find the step where an agent failed, log what each step received, not only what it wrote. | 08 Case Study 12 |
+| Decomposing and Measuring Evaluation Awareness | [arXiv 2605.23055](https://arxiv.org/abs/2605.23055) | Separates two things: recognizing a test, and acting differently because of it. | 10 §10.9 |
+| Evidence & Trends in AI Monitorability | [arXiv 2612.03862](https://arxiv.org/abs/2612.03862) | Reading a model's reasoning is strong evidence only when the task needs the reasoning. | 10 §10.12 |
+
+Six Anthropic posts from October to December 2026 are also worth reading as research practice: [unintended model actions in evals](https://www.anthropic.com/research/investigating-unintended-model-actions) (Module 16 §16.6), [components of agent memory](https://www.anthropic.com/research/components-of-agent-memory) (Module 15 §15.7), [building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations) (Modules 07 and 10), [measuring capabilities for pacing the frontier](https://www.anthropic.com/research/measuring-capabilities-pacing-frontier) (Module 10), [evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents) (Module 14 §14.5) and [Aligning Claude](https://www.anthropic.com/research/aligning-claude) (Modules 06, 10, 11 and 13).
 
 ### The Contribution Ecosystem (June 2026)
 

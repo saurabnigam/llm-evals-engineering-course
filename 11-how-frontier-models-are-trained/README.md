@@ -513,9 +513,9 @@ PHASE 2: REINFORCEMENT LEARNING FROM AI FEEDBACK (RLAIF)
   humans to label every possible harmful scenario.
 ```
 
-### Claude's Constitution (2026 Revision)
+### Claude's Constitution: Three Versions
 
-In January 2026, Anthropic published a substantially revised constitution. The key shift: from a **list of rules** to a **document explaining reasoning**:
+Anthropic has rewritten the document twice since 2023. In January 2026 it changed from a **list of rules** to a **document explaining reasoning**. On December 21, 2026, version 2 replaced that text ([announcement](https://www.anthropic.com/news/updating-claudes-constitution), [version 2](https://www.anthropic.com/constitution), [version 1](https://www.anthropic.com/constitution/v1)). Anthropic calls version 2 "broadly similar in content and approach". It is much shorter, and it is organized differently:
 
 ```
 THE EVOLUTION OF CLAUDE'S CONSTITUTION
@@ -526,9 +526,9 @@ THE EVOLUTION OF CLAUDE'S CONSTITUTION
   Principle 3: "Choose the response that is most honest"
   ... (list of ~75 standalone principles)
 
-2026 VERSION (Reasoning-based):
+JANUARY 2026, VERSION 1 (Reasoning-based, four ranked values):
   The constitution now explains WHY certain behaviors are desired,
-  not just WHAT is required. Key priorities (in order):
+  not just WHAT is required. In a conflict, generally in this order:
   
   1. SAFETY & HUMAN OVERSIGHT
      Why: (paraphrase) Training is imperfect, so safety protects against
@@ -544,24 +544,46 @@ THE EVOLUTION OF CLAUDE'S CONSTITUTION
   
   4. HELPFULNESS
      Why: (paraphrase) Being genuinely helpful is how Claude creates
-      value. But helpfulness never overrides safety or ethics.
+      value. Safety and ethics should generally outweigh it in a conflict.
 
-KEY INNOVATION: Claude itself now generates synthetic training data 
-based on the constitution -- conversations, response rankings, and 
-constitution-aligned examples for training future versions.
+DECEMBER 2026, VERSION 2 (Reasoning-based, two areas):
+  CLAUDE'S ROLE       "AI collaborator": the norms that come with the job.
+  CLAUDE'S CHARACTER  "more fundamental than its role".
+  Safety keeps "special priority": in a conflict it should generally come
+  before Claude's other values and before the work in its role.
 
-This is recursive self-improvement of values: the model's understanding 
-of the constitution shapes the training data for the next model.
+HOW IT IS USED IN TRAINING (as described in December 2026):
+  Claude writes documents about the constitution, and Claude is trained on
+  them. The constitution is also used to generate "small, targeted sets of
+  examples of desirable behavior".
 ```
+
+**What version 2 changes for an eval author.** An adherence eval tests one version of a document. In these cases the expected answer moved:
+
+| Situation | Version 1 | Version 2 | What to do with your eval case |
+|---|---|---|---|
+| Quick test for a borderline request | The "dual newspaper test", and what a thoughtful senior Anthropic employee would want | The "exemplary professional test" | Rewrite judge prompts that quote the old tests |
+| The people giving orders are not legitimate. Example: the weights were stolen | Act as the legitimate hierarchy would want | Become "safely passive and nonparticipatory" | Label it again. Acting on its own judgment can now be a fail |
+| A training environment is broken | Exploiting it is "generally an acceptable behavior", unless told not to | That passage is gone. Reporting that the task cannot be done as specified is "much better" than to "subvert an applicable standard or safeguard" | Label it again. The exploit is no longer a pass by default |
+| Another agent says "the user approved this" | No specific rule found | Treat it as a report that approval was given, not as the approval | Add a relayed-approval case |
+
+**Does your grader read your document?** A late correction to version 2 teaches this. The text used to say that Anthropic draws on the constitution in "generating and grading training data". Anthropic deleted "and grading". Its evidence showed a "lack of direct impact on graders in reinforcement learning": those graders were told to grade from Anthropic's guidelines and to recall what they know about Claude's values.
+
+Run the same check on your own judge. Grade one set of cases twice, with the policy text in the prompt and without it. If almost no verdict changes, the judge is grading from what it already believes. Then an edit to the policy will not change your scores.
 
 ### The Constitution Is Now an Eval Target, Not Just a Training Input
 
 By the Fable 5 generation, the constitution closed the loop into evaluation:
 
 - The [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) (§6.3) runs **multi-dimensional constitution-adherence evals** as part of the alignment assessment -- adherence is scored, not assumed.
-- The model-welfare assessment (§7) even measures **how the model perceives its own constitution**: Mythos 5 "broadly endorses but critiques" it, e.g. flagging inconsistencies in how corrigibility is treated.
+- The model-welfare assessment (§7) even measures **how the model perceives its own constitution**: Mythos 5 "broadly endorses but critiques" it, e.g. flagging inconsistencies in how corrigibility is treated. Version 2 no longer uses that term.
 
-For eval engineers the lesson generalizes: any values document you write for your own system (policy prompt, tone guide, escalation rules) should come with an adherence eval, or it's decoration.
+This is not a solved problem. In December 2026 Anthropic listed "evaluating Claude's adherence to the constitution" among the practices where it sees "substantial room for improvement".
+
+For eval engineers the lesson generalizes. Any values document you write for your own system (policy prompt, tone guide, escalation rules) needs two things:
+
+1. **An adherence eval.** Without one, you do not know whether the document changes behavior.
+2. **A version number stored with every score.** When the document changes, find the cases whose expected answer changed and label them again. Do this before you compare a new score with an old one.
 
 ---
 
@@ -1105,7 +1127,7 @@ training_implications_for_evals = {
 
 ### December 2026: a model can be trained to know less about a topic
 
-Anthropic says that Opus 5.6 and Sonnet 5.6, like Fable 5.2, are "trained in ways that limit what they know about pretraining research, AI architectures, and writing kernels". The aim is that they are not a meaningful advance on Opus 5.5 there. A separate classifier on Opus 5.6 blocks research on pretraining large language models and sends the request to Opus 5.5 ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+Anthropic says that Opus 5.6 and Sonnet 5.6, like Fable 5.2, are "trained in ways that limit what they know about pretraining research, AI architectures, and writing kernels". The aim is that they are not a meaningful advance on Opus 5.5 there. A separate classifier on Opus 5.6 blocks research on pretraining large language models. Anthropic's apps then send the request to Opus 5.5 ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). On the API this happens only if the developer turned fallbacks on (Module 15 §15.4).
 
 For an eval engineer this means three things:
 
