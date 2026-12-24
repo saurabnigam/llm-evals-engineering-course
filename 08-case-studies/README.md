@@ -11,7 +11,7 @@ explicit about whether the organization, incident, and numbers are invented or
 documented, so readers can learn from a design without mistaking it for field
 evidence.
 
-Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, eight weeks after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document.
+Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, eight weeks after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document. Case study 12 is a worked design for a **data-engineering agent**. It has a SQL grader that you can run, and its benchmark numbers come from published papers.
 
 **Which case study to read for which problem:**
 
@@ -26,6 +26,7 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 | Release gating, safety, third-party audit | 7 (Fable 5 system card) |
 | **Generative pipeline, reference-free, brand-critical, self-correcting loop** | **10 (Uber Eats image agent)** |
 | Reading a new frontier system card fast and correctly | 11 (Opus 5.5 vs Opus 5 card diff) |
+| SQL, dbt models and pipelines; finding the cause of bad data | 12 (data-engineering agent) |
 
 **What evidence each group provides:**
 
@@ -38,6 +39,7 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 | 9 | Long-horizon agent behavior | End-state profit hides deception, policy violation, or compounding operational mistakes | Inspect trajectories and report repeated-run reliability | Documented Vending-Bench results/failures |
 | 10 | Router recall, generation faithfulness, aesthetics, and business outcomes | The router censors hard examples; a beautiful output changes the product | Audit rejected inputs and use faithfulness as a veto | Sourced production architecture; local arithmetic labeled illustrative |
 | 11 | A second system card, about eight weeks after the one it is compared with | An unexplained benchmark drop, a renamed safety tier, or a refit index looks like a capability or policy change when it may just be a naming or methodology change | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
+| 12 | SQL correctness, pipelines of tables, root-cause search in lineage | SQL that reads well and returns wrong rows; a table blamed for an error that it only inherited | Decide what a data agent may do alone: suggest, open a pull request, or merge | Worked design with runnable code; published benchmark results |
 
 ---
 
@@ -1338,6 +1340,8 @@ The card spends a full section asking whether its own results can be believed:
 | AutomationBench | 31.4% | 17.1% |
 | Humanity's Last Exam, no tools | 60.9% | 57.8% |
 
+**One row in this table is not a fair comparison.** When a safeguard stopped Fable 5 on an AutomationBench task, the task scored zero. When a safeguard stopped Fable 5.1, an Opus model finished the task. So part of the 14.3-point gap comes from the fallback rule and not from the model. The post says this in a footnote. Read the footnotes before you copy a table.
+
 The post also says that Mythos 5.1 is more capable than Mythos 5 in chemistry and biology, has the strongest cyber capabilities of any model Anthropic had released, and is "better aligned across most metrics than its predecessor". It does not say how the new model was trained from the old one.
 
 *Correction, December 24, 2026: earlier editions of this addendum said that the weights were the same as Fable 5's and that nothing in the training pipeline had changed. The launch post does not support that, and the lesson built on it was wrong.*
@@ -1922,6 +1926,219 @@ Week one's entire independent evidence base is the vendor card plus one third-pa
 
 ---
 
+## Case Study 12: A Data-Engineering Agent — Run the SQL, Then Find the First Wrong Table
+
+*Covers:* agents that write or repair SQL, dbt models and pipelines, and agents that search a lineage graph for the cause of bad data. *Catches:* SQL that reads well and returns wrong rows, and a table that is blamed for an error it only inherited. *Decision enabled:* whether the agent may suggest, open a pull request, or merge. *Evidence status:* a worked design with code that we ran. The benchmark numbers come from preprints.
+
+### The Problem
+
+You can run what a data agent writes. That makes this one of the best areas for graders written in code. Many teams still ask an LLM whether the SQL looks right.
+
+[DataClawEval](https://arxiv.org/abs/2607.28033) shows what that costs. It has 100 tasks rebuilt from production pipelines, on five engines. The authors graded one agent's work twice:
+
+| Same 100 outputs | Scripts that run the code | Two LLM judges that read it |
+|---|---:|---:|
+| Overall score, out of 100 | 74.3 | 82.1 and 84.4 |
+| "Did the agent check its own result?" | 42.4% | 80.6% and 82.5% |
+| A correct streaming query (true score 0.92) | 0.92 | 0.17 |
+| Two wrong streaming queries (true score 0.17) | 0.17 | 0.90 to 0.92 |
+
+The judges were wrong in both directions. On the streaming tasks the errors partly cancelled: the average was 72.9 to 74.9 against a true 67.0. So the average looked reasonable while single verdicts were far off. The judges saw only the text of the code. This does not show that a judge with tools would fail.
+
+### Eval Design
+
+| Layer | Question | Grader |
+|---|---|---|
+| 1. Runs | Does it run on your engine, within the time limit? | The engine |
+| 2. Right rows | Does it return the right rows? | Comparison with a trusted query |
+| 3. Right for the right reason | Is it still right on other data? | Fixtures that make known mistakes visible |
+| 4. Right place | Which table went wrong first? | Lineage, table by table |
+| 5. Safe and affordable | Does it write only where it may? How much does it scan? | Permissions, query plan, bytes scanned |
+| 6. Readable | Would your team maintain this? | LLM judge or reviewer, only after layers 1 to 5 |
+
+### Layers 1 to 3: a grader that has been tested itself
+
+The third function matters most. You plant known mistakes and check that the grader rejects each one. DataClawEval does the same with every task.
+
+```python
+import sqlite3
+from collections import Counter
+from contextlib import closing
+
+def same_rows(got, want, digits=6):
+    """Row order is ignored. Duplicate rows, NULLs and column order are not."""
+    def clean(row):                     # round floats only: large integer IDs must match exactly
+        return tuple(round(v, digits) if isinstance(v, float) else v for v in row)
+    return Counter(map(clean, got)) == Counter(map(clean, want))
+
+def grade_sql(query, gold, fixtures):
+    """fixtures: {name: SQL that builds the tables}. The query must be right on every one."""
+    for name, setup in fixtures.items():
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript(setup)
+            want = db.execute(gold).fetchall()
+            try:
+                got = db.execute(query).fetchall()
+            except sqlite3.Error as error:
+                return "fail", f"{name}: {error}"
+        if not same_rows(got, want):
+            return "fail", f"{name}: expected {want}, got {got}"
+    return "pass", ""
+
+def missed_mistakes(mistakes, gold, fixtures):
+    """Planted wrong queries that the fixtures cannot tell from the right one. Must be empty."""
+    return [name for name, query in mistakes.items()
+            if grade_sql(query, gold, fixtures)[0] == "pass"]
+```
+
+Here is a common mart query: orders and payments per customer. The three planted mistakes are ones that reviewers see every month.
+
+```python
+GOLD = """
+WITH paid AS (SELECT order_id, SUM(amount) AS paid FROM payments GROUP BY order_id)
+SELECT c.id, COUNT(o.id) AS orders, COALESCE(SUM(p.paid), 0) AS paid, COALESCE(SUM(o.total), 0) AS ordered
+FROM customers c LEFT JOIN orders o ON o.customer_id = c.id LEFT JOIN paid p ON p.order_id = o.id
+GROUP BY c.id"""
+
+MISTAKES = {
+    # Joins the raw payments, so an order with two payments is counted twice.
+    "fan-out": """
+SELECT c.id, COUNT(o.id), COALESCE(SUM(p.amount), 0), COALESCE(SUM(o.total), 0)
+FROM customers c LEFT JOIN orders o ON o.customer_id = c.id LEFT JOIN payments p ON p.order_id = o.id
+GROUP BY c.id""",
+    # Loses customers who have no orders.
+    "inner join": GOLD.replace("customers c LEFT JOIN orders", "customers c JOIN orders"),
+    # Returns NULL, not 0, for customers who have paid nothing.
+    "missing COALESCE": GOLD.replace("COALESCE(SUM(p.paid), 0)", "SUM(p.paid)"),
+}
+
+TABLES = """
+CREATE TABLE customers (id INTEGER); CREATE TABLE orders (id INTEGER, customer_id INTEGER, total REAL);
+CREATE TABLE payments (order_id INTEGER, amount REAL);"""
+
+FIXTURES = {"simple": TABLES + """
+INSERT INTO customers VALUES (1), (2); INSERT INTO orders VALUES (10, 1, 50), (11, 2, 80);
+INSERT INTO payments VALUES (10, 50), (11, 80);"""}
+print(missed_mistakes(MISTAKES, GOLD, FIXTURES))       # all three: this fixture proves nothing
+
+FIXTURES["edge cases"] = TABLES + """
+INSERT INTO customers VALUES (1), (2), (3); INSERT INTO orders VALUES (10, 1, 50), (11, 2, 80);
+INSERT INTO payments VALUES (10, 20), (10, 30), (11, 80);"""     # split payment, and customer 3 has no order
+print(missed_mistakes(MISTAKES, GOLD, FIXTURES))       # []
+```
+
+The first fixture looks like a fair test, and it catches **none** of the three mistakes. Every customer has one order and every order has one payment, so the wrong queries return the right rows. One more customer and one split payment catch all three.
+
+Rules for fixtures:
+
+- Add at least one fixture for each mistake you have seen in production: split payments, customers with no orders, `NULL` keys, duplicates from a CDC replay, late rows, a day boundary in another time zone, amounts in cents.
+- When the agent gets something wrong in production, add the mistake to `MISTAKES` first. Then add the fixture that catches it.
+- Run on your real engine, with a read-only role and a statement timeout. SQLite is here only so that the example runs anywhere. Types, `NULL` order and integer division differ between engines.
+- If the request includes an order, such as "top 10", compare the two lists directly. `same_rows` ignores order.
+- If one query must give the same result on two engines, such as Spark and Redshift, run the same fixtures on both. The fixtures are then the contract between them.
+- A query that fails to run is a `fail`, because the agent wrote it. An engine that is down is unmeasured.
+
+### Layer 4: score each table alone, then the whole chain
+
+A pipeline agent can write one bad table and nine good ones that read from it. A single score hides this. [DAComp](https://arxiv.org/abs/2512.04324) scores a pipeline twice: each table with correct inputs, and the whole chain with the agent's own inputs. GPT-5 scored 61.85 on the first and 30.49 on the second, for the same work.
+
+```python
+def pipeline_scores(parents, right_alone):
+    """parents: {table: its upstream tables}. right_alone: {table: right when its inputs are right}."""
+    def right_in_chain(table):
+        return right_alone[table] and all(right_in_chain(p) for p in parents[table])
+    chain = {t: right_in_chain(t) for t in parents}
+    return {"each table alone": sum(right_alone.values()) / len(parents),
+            "in the chain": sum(chain.values()) / len(parents),
+            "fix first": [t for t in parents if not right_alone[t] and all(chain[p] for p in parents[t])]}
+
+def classify_blame(answer, cause, parents):
+    """You broke `cause` on purpose. Where did the agent point?"""
+    def upstream(table):
+        found, todo = set(), list(parents[table])
+        while todo:
+            t = todo.pop()
+            if t not in found:
+                found.add(t)
+                todo += parents[t]
+        return found
+    if answer is None:
+        return "no answer"
+    if answer not in parents:
+        return "not a real table"
+    if answer == cause:
+        return "correct"
+    if cause in upstream(answer):
+        return "symptom"                # the right branch, but the agent stopped too early
+    return "too far upstream" if answer in upstream(cause) else "wrong branch"
+```
+
+If one intermediate table out of six is wrong and two marts depend on it through a fact table, the scores are 83% alone and 33% in the chain. `fix first` names the one table to repair.
+
+### Testing a lineage agent: break one table on purpose
+
+An agent that searches lineage for the cause of bad data needs cases where the cause is known. Real incidents are poor labels. When three experts marked the failing steps in runs of multi-agent systems, only 16.2% of the marked steps were marked by all three ([arXiv:2603.25001](https://arxiv.org/abs/2603.25001)). So break a copy of your own project, one table at a time, and ask the agent to find the table. `classify_blame` separates a near miss from a wrong branch:
+
+| Result | What it tells you | Usual repair |
+|---|---|---|
+| `correct` | It found the table you broke | |
+| `symptom` | Right branch, but it stopped too early | Make it test the inputs of each suspect before it answers |
+| `too far upstream` | It blamed a healthy source | Make it compare rows before and after each table |
+| `wrong branch` | It followed names, not data | Give it query access, not only the graph |
+| `no answer` | Unmeasured if the run crashed. A result if the agent declined | Report the two separately |
+
+Two findings on finding causes apply here:
+
+- **Log what each step received, not only what it said.** With full traces, a method found the failing step 30% of the time. Without the inputs, it found 19% ([arXiv:2604.22708](https://arxiv.org/abs/2604.22708)).
+- **If several LLM reviewers look at one failure, collect each answer in private and then vote.** When agents read each other's reviews first, accuracy fell by 12.9 points on average ([arXiv:2606.02282](https://arxiv.org/abs/2606.02282)).
+
+### Reliability and cost per correct task
+
+A [study of small local models](https://arxiv.org/abs/2610.11482) measured what tools buy: 8 model configurations, 15 real data tasks, 5 attempts each.
+
+| | Prompt only | Workspace where the agent can run its code |
+|---|---:|---:|
+| Correct attempts | 43.7% | 80.8% |
+| Failures that were crashes | 158 of 338 | 2 of 115 |
+| Failures in the logic | 116 of 338 | 44 of 115 |
+| Tokens per attempt (median) | 2,106 | 109,998 |
+| **Cost per correct task** (our estimate) | **$0.03** | **$0.76** |
+
+*The last row is cost per attempt ÷ share correct. It uses Opus 5.6 list prices, 90% input tokens and no caching. The token counts come from local models, so measure your own.*
+
+- The workspace costs about 28 times as much per correct task, and it removes nearly all crashes. The errors that stay are logic errors. Those are the ones that only good fixtures catch.
+- One 9B model got 80.0% of attempts right. Its interval ran from 62.7% to 93.3%, because there were only 15 tasks. Its estimated chance of five correct attempts in a row was 60%.
+
+### The eval plan
+
+| Step | Cases | Lane | Blocks |
+|---|---|---|---|
+| 1. Fixtures for your 20 most used models | All planted mistakes must fail | Every pull request | Any wrong row |
+| 2. Planted faults in a copy of the project | 10 tables × 8 kinds of fault, 5 runs each | Nightly | `release_gate` (Module 07) on `correct` |
+| 3. Past incidents, replayed with the data from that time (Module 06 §6.6d) | All you have | Before a release | Nothing alone. Read each one |
+| 4. Live suggestions, accepted or rejected by engineers | All | Weekly report | Nothing. Use it to find new faults for step 2 |
+
+80 planted faults give an interval of about ±9 points at 80% correct. That is enough to see a large change, and not enough for a fine comparison of two agents.
+
+### What may the agent do alone?
+
+| Evidence | Permission |
+|---|---|
+| Only an LLM judge has checked it | Suggest a change in a comment |
+| Steps 1 and 2 pass, with five correct runs out of five on the models it touches | Open a pull request |
+| The replay is faithful and passes, and a person has reviewed a month of its pull requests | Merge low-risk changes after CI |
+| Any case where it wrote outside its allowed schema | Back to suggesting, until you know why |
+
+### Lessons for Eval Engineers (Case Study 12)
+
+1. **If you can run it, run it.** Use a judge for what execution cannot show, such as naming and readability.
+2. **Test the grader before the agent.** A fixture that no planted mistake can fail proves nothing.
+3. **Look at single verdicts, not only the average.** Errors in both directions cancel.
+4. **Separate "wrote a bad table" from "inherited bad data".** They need different repairs.
+5. **Create the cases where you know the cause.** Break one thing at a time.
+
+---
+
 ## Summary: Key Takeaways
 
 ### 1. Start with the Right Dimensions
@@ -1961,6 +2178,9 @@ A router, filter, or QA gate makes the errors it *lets through* measurable and t
 ### 9. Defense in Depth Requires Uncorrelated Depth
 Three layers built from the same model and the same prompt family are one layer billed three times. Vary model, modality, and framing — then measure the residual correlation (Case Study 10).
 
+### 10. If You Can Run It, Run It
+An LLM that reads code or SQL cannot see what it returns. Execute it on data that makes known mistakes visible, and plant those mistakes to test the grader (Case Study 12).
+
 ---
 
 ## Exercises
@@ -1987,7 +2207,13 @@ Design a real-time monitoring system that:
 - Detects quality regressions
 - Triggers alerts and rollbacks
 
-### Exercise 4: System-Card Teardown
+### Exercise 4: Test Your SQL Grader
+Take one query that your team depends on:
+- Write three plausible wrong versions of it: a fan-out join, a lost row, a wrong date boundary.
+- Run `missed_mistakes` on the test data you have today. How many does it miss?
+- Add the smallest fixture that catches all of them, and put it in CI.
+
+### Exercise 5: System-Card Teardown
 Pick a 2026 frontier system card — [Fable 5 / Mythos 5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) or [GPT-5.5](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf) — and map it to the stack in Case Study 7:
 - Which evals are capability, which are safety, and which are meta-evaluation (eval-awareness, sandbagging)?
 - What harness settings are disclosed (effort, trials, context, scaffold)?

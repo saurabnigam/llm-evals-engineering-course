@@ -7,7 +7,8 @@ README remains the source of truth.
 from __future__ import annotations
 
 import ast
-from collections import defaultdict
+from collections import Counter, defaultdict
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
@@ -16,6 +17,7 @@ from math import ceil, comb, exp, log, sqrt
 from pathlib import Path
 import random
 import re
+import sqlite3
 from statistics import NormalDist
 import sys
 from types import SimpleNamespace
@@ -244,6 +246,86 @@ class ReplayExampleTests(unittest.TestCase):
         self.assertEqual(self.decide(self._cases(150, 150, 260), 0.05), "BLOCK")
         self.assertEqual(self.decide(self._cases(150, 150, 150, missing=60), 0.05), "UNMEASURED")
         self.assertEqual(self.decide({}, 0.05), "UNMEASURED")
+
+
+class DataAgentExampleTests(unittest.TestCase):
+    README = ROOT / "08-case-studies" / "README.md"
+
+    def _sql(self):
+        return load_symbols(
+            self.README,
+            "same_rows",
+            "grade_sql",
+            "missed_mistakes",
+            namespace={"sqlite3": sqlite3, "Counter": Counter, "closing": closing},
+        )
+
+    def _example(self):
+        """Run the published example fence, with the published grader in scope."""
+        _, grade_sql, missed_mistakes = self._sql()
+        fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
+        (source,) = [f for f in fences if f.lstrip().startswith("GOLD = ")]
+        printed = []
+        scope = {"missed_mistakes": missed_mistakes, "print": printed.append}
+        exec(compile(source, "case-study-12", "exec"), scope)  # noqa: S102 - our own text
+        return scope, printed, grade_sql
+
+    def test_simple_fixture_misses_every_planted_mistake(self):
+        scope, printed, _ = self._example()
+        self.assertEqual(printed[0], ["fan-out", "inner join", "missing COALESCE"])
+        self.assertEqual(printed[1], [])
+        self.assertEqual(set(scope["FIXTURES"]), {"simple", "edge cases"})
+
+    def test_grader_runs_the_query_on_every_fixture(self):
+        scope, _, grade_sql = self._example()
+        gold, fixtures = scope["GOLD"], scope["FIXTURES"]
+        self.assertEqual(grade_sql(gold, gold, fixtures), ("pass", ""))
+        verdict, reason = grade_sql(scope["MISTAKES"]["fan-out"], gold, fixtures)
+        self.assertEqual(verdict, "fail")
+        self.assertIn("edge cases", reason)
+        self.assertEqual(grade_sql("SELECT nope", gold, fixtures)[0], "fail")
+        with self.assertRaises(sqlite3.Error):  # a broken trusted query is our bug, not a fail
+            grade_sql(gold, "SELECT nope", fixtures)
+
+    def test_row_comparison(self):
+        same_rows, _, _ = self._sql()
+        self.assertTrue(same_rows([(1, 0.1 + 0.2), (2, None)], [(2, None), (1, 0.3)]))
+        self.assertTrue(same_rows([(50,)], [(50.0,)]))
+        self.assertFalse(same_rows([(1,), (1,)], [(1,)]))
+        self.assertFalse(same_rows([(0,)], [(None,)]))
+        self.assertFalse(same_rows([(2**53 + 1,)], [(2**53,)]))
+
+    PARENTS = {
+        "stg_orders": [],
+        "stg_payments": [],
+        "int_paid": ["stg_payments"],
+        "fct_orders": ["stg_orders", "int_paid"],
+        "mart_revenue": ["fct_orders"],
+        "mart_customers": ["fct_orders"],
+    }
+
+    def test_one_wrong_table_spreads_down_the_chain(self):
+        pipeline_scores, _ = load_symbols(self.README, "pipeline_scores", "classify_blame")
+        right = dict.fromkeys(self.PARENTS, True)
+        right["int_paid"] = False
+        scores = pipeline_scores(self.PARENTS, right)
+        self.assertEqual(round(scores["each table alone"], 2), 0.83)
+        self.assertEqual(round(scores["in the chain"], 2), 0.33)
+        self.assertEqual(scores["fix first"], ["int_paid"])
+
+    def test_blame_is_split_by_distance_from_the_cause(self):
+        _, classify = load_symbols(self.README, "pipeline_scores", "classify_blame")
+        expected = {
+            "int_paid": "correct",
+            "fct_orders": "symptom",
+            "mart_revenue": "symptom",
+            "stg_payments": "too far upstream",
+            "stg_orders": "wrong branch",
+            "int_payed": "not a real table",
+            None: "no answer",
+        }
+        for answer, label in expected.items():
+            self.assertEqual(classify(answer, "int_paid", self.PARENTS), label, answer)
 
 
 class CIAggregationExampleTests(unittest.TestCase):
