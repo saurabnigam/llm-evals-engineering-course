@@ -4,14 +4,10 @@
 >
 > A practical guide for software engineers and aspiring AI researchers learning
 > to build decision-oriented evaluation systems for LLMs, RAG systems, and AI
-> agents. Updated **September 2026** for the Claude Fable 5.1 / GPT-6 Astra
-> release wave — benchmark saturation and leaderboard churn, and new
-> eval-science on chain-of-thought monitorability and judge reliability —
-> with current API behavior, recent model reports, and evaluation practice
-> from primary research and evaluation groups. Refreshed again on
-> **September 23, 2026** for the Claude Opus 5.5 release, and on
-> **November 11, 2026** with a platform-level treatment of running evals at
-> scale and the Sonnet 5.5 / Haiku 5.5 / Fable 5.2 release wave.
+> agents. Last updated on **December 24, 2026**: corrected and tested examples,
+> a safer release gate, judge results with an honest interval, production
+> replay, benchmark audits, and the Claude Opus 5.6 and Sonnet 5.6 changes.
+> The "What's New" sections below describe each edition.
 >
 > **Companion reading:** Hamel Husain's ["Your AI Product Needs Evals"](https://hamel.dev/blog/posts/evals/) and Eugene Yan's ["Evaluating LLM-Evaluators"](https://eugeneyan.com/writing/llm-evaluators/) are useful practitioner introductions to read alongside this guide.
 
@@ -21,23 +17,23 @@
 |--------|-------|------|------------|
 | [00-prerequisites](./00-prerequisites/) | ML/AI Basics for Software Engineers | 1 hour | Beginner |
 | [01-fundamentals](./01-fundamentals/) | Core Concepts & Terminology | 2 hours | Beginner |
-| [02-evaluation-methods](./02-evaluation-methods/) | Core Evaluation Approaches + Psychometric & Dynamic Evals | 4 hours | Intermediate |
-| [03-pipeline-architecture](./03-pipeline-architecture/) | Building Robust Pipelines | 3 hours | Intermediate |
+| [02-evaluation-methods](./02-evaluation-methods/) | Core Evaluation Approaches + Psychometric & Dynamic Evals | 6 hours | Intermediate |
+| [03-pipeline-architecture](./03-pipeline-architecture/) | Building Robust Pipelines | 4 hours | Intermediate |
 | [04-cold-start](./04-cold-start/) | Bootstrapping Evaluations | 2 hours | Advanced |
-| [05-scaling](./05-scaling/) | Cost & Performance Optimization + Evals as a Platform | 4 hours | Advanced |
-| [06-feedback-loops](./06-feedback-loops/) | Continuous Improvement | 3 hours | Advanced |
-| [07-cicd-integration](./07-cicd-integration/) | Production Integration | 4 hours | Expert |
-| [08-case-studies](./08-case-studies/) | Worked Composites + Sourced Case Studies | 2 hours | Intermediate |
+| [05-scaling](./05-scaling/) | Cost & Performance Optimization + Evals as a Platform | 5 hours | Advanced |
+| [06-feedback-loops](./06-feedback-loops/) | Continuous Improvement | 4 hours | Advanced |
+| [07-cicd-integration](./07-cicd-integration/) | Production Integration | 6 hours | Expert |
+| [08-case-studies](./08-case-studies/) | Worked Composites + Sourced Case Studies | 3 hours | Intermediate |
 | [09-langchain-examples](./09-langchain-examples/) | Python/LangChain Implementation | 3 hours | Intermediate |
-| [10-advanced-topics](./10-advanced-topics/) | Enterprise Patterns, Alignment Faking, EDDOps | 4 hours | Expert |
-| **[11-how-frontier-models-are-trained](./11-how-frontier-models-are-trained/)** | **The Training Pipeline: Pretraining → SFT → RLHF/RLVR → Constitutional AI, and how the latest models were evaluated** | **4 hours** | **Expert** |
-| **[12-eval-training-separation](./12-eval-training-separation/)** | **Benchmark Integrity, Contamination, Dynamic Evals** | **3 hours** | **Expert** |
-| **[13-advancing-ai-research](./13-advancing-ai-research/)** | **Contributing to the Frontier: Alignment, Safety, Research Skills** | **3 hours** | **Expert** |
+| [10-advanced-topics](./10-advanced-topics/) | Enterprise Patterns, Alignment Faking, EDDOps | 5 hours | Expert |
+| **[11-how-frontier-models-are-trained](./11-how-frontier-models-are-trained/)** | **The Training Pipeline: Pretraining → SFT → RLHF/RLVR → Constitutional AI, and how the latest models were evaluated** | **5 hours** | **Expert** |
+| **[12-eval-training-separation](./12-eval-training-separation/)** | **Benchmark Integrity, Contamination, Dynamic Evals** | **4 hours** | **Expert** |
+| **[13-advancing-ai-research](./13-advancing-ai-research/)** | **Contributing to the Frontier: Alignment, Safety, Research Skills** | **4 hours** | **Expert** |
 | **[14-loop-engineering](./14-loop-engineering/)** | **Loop Engineering: Evaluating Self-Correcting Systems** | **3 hours** | **Advanced** |
-| **[15-opus5-eval-techniques](./15-opus5-eval-techniques/)** | **Evaluating in the Opus 5 Era: API-Native Eval Techniques** | **2 hours** | **Advanced** |
+| **[15-opus5-eval-techniques](./15-opus5-eval-techniques/)** | **Evaluating in the Opus 5 Era: API-Native Eval Techniques** | **3 hours** | **Advanced** |
 | **[16-frontier-architectures-and-research-thinking](./16-frontier-architectures-and-research-thinking/)** | **Reading the Frontier: DeepSeek-V4, Kimi K3, GPT-5.6 — and How to Think Like a Researcher** | **2 hours** | **All levels** |
 
-**Total Study Time: ~49 hours**
+**Total Study Time: ~62 hours** (the November estimate, scaled by the words added to each module)
 
 ---
 
@@ -65,11 +61,17 @@ state the next discriminating check when attribution needs more evidence.
 | Single judges, pairwise comparison, panels, calibration | [02](./02-evaluation-methods/), [07](./07-cicd-integration/), [15](./15-opus5-eval-techniques/) |
 | Human review, rubric design, disagreement, grader audits | [02](./02-evaluation-methods/), [04](./04-cold-start/), [10](./10-advanced-topics/) |
 | Repeated reliability, intervals, MDE, regression gates | [01](./01-fundamentals/), [07](./07-cicd-integration/), [15](./15-opus5-eval-techniques/) |
+| A pass rate you can report from judge verdicts, and where the noise comes from | [02 §2.3.6](./02-evaluation-methods/), [05 §5.6c.6](./05-scaling/) |
 | Retrieval, groundedness, answer quality | [02](./02-evaluation-methods/), [09](./09-langchain-examples/) |
 | Agent outcomes, trajectories, tools, sandboxes, long horizons | [02](./02-evaluation-methods/), [03](./03-pipeline-architecture/), [08](./08-case-studies/), [14](./14-loop-engineering/) |
 | Safety, red teams, control/sabotage, automated audits | [10](./10-advanced-topics/), [13](./13-advancing-ai-research/), [16](./16-frontier-architectures-and-research-thinking/) |
+| SQL, pipeline and lineage agents, graded by running the code | [08 Case Study 12](./08-case-studies/) |
+| Skills, plugins and MCP servers: the same tasks with and without | [07 §7.7b](./07-cicd-integration/) |
 | Feedback, online measurement, random audits, experiments | [06](./06-feedback-loops/), [13](./13-advancing-ai-research/) |
+| A new version on requests that production already handled (replay) | [06 §6.6d](./06-feedback-loops/) |
 | Contamination, private/post-cutoff holdouts, dynamic evals, memory leakage | [12](./12-eval-training-separation/), [15](./15-opus5-eval-techniques/) |
+| Is the benchmark itself sound? Audit it before you compare models | [12 §12.3c](./12-eval-training-separation/) |
+| Does agent memory help? Does a bigger agent team help? | [15 §15.7](./15-opus5-eval-techniques/), [14 §14.5](./14-loop-engineering/) |
 | Retry/verifier value, marginal yield, regressions, loop cost | [14](./14-loop-engineering/) |
 | Current effort, refusal, structured-output, caching, batch, migration behavior | [15](./15-opus5-eval-techniques/) |
 | Running evals as a shared platform: idempotent work units, quota-aware scheduling, batch and sandbox lanes, paired statistics, multi-tenancy | [05 §5.6c](./05-scaling/) |
@@ -84,6 +86,44 @@ rather than close a learner gap.
 
 ---
 
+## What's New — December 24, 2026 update (corrected examples, new methods, Opus 5.6 and Sonnet 5.6)
+
+This update does three things. It corrects examples that were wrong or unsafe. It adds methods that the course lacked. It brings model, API and tool facts up to December 24, 2026.
+
+**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. A refusal, a timeout, a crash, a cut-off reply or an unreadable judge answer is **unmeasured**. It lowers coverage, and low coverage stops a release. Many earlier examples counted these cases as passes or as fails.
+
+### Corrections that can change a decision
+
+| Where | What was wrong | What it says now |
+|---|---|---|
+| [Module 07](./07-cicd-integration/) CI gate | It passed on empty logs, on errored runs and on a wrong scorer name. It also read "not significant" as "no regression". On 50 cases, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
+| [Module 02](./02-evaluation-methods/) judge quality | The advice swapped TPR and TNR | TPR is the share of bad outputs that the judge catches (§2.3.6) |
+| [Module 08](./08-case-studies/) stacked guardrails | Fully correlated layers were given the miss rate of the worst layer | The miss rate of the best layer (Case Study 10) |
+| [Module 05](./05-scaling/) paired comparison | It named a winner from too few clusters of tasks | It reports that the data is not enough |
+| [Module 15](./15-opus5-eval-techniques/) judge and cost table | UNKNOWN, cut-off and off-schema replies scored FAIL or crashed. The cheapest row of the cost table gave $21.50. It assumed cache hits on a prompt that is too short to be cached, so the right figure was $28.25 | These replies are unmeasured, and the table is recalculated |
+| Modules [03](./03-pipeline-architecture/), [08](./08-case-studies/), [09](./09-langchain-examples/) and [10](./10-advanced-topics/) aggregates | An evaluator that crashed on every case disappeared from the average | It appears as unmeasured |
+
+### New methods
+
+- **[Module 02](./02-evaluation-methods/)**: turn judge verdicts into a pass rate with an interval, and know when each correction is valid; two more findings on how to validate a judge; test a simulated user against real people (§2.7.5).
+- **[Module 05](./05-scaling/)**: find out if your noise comes from the tasks, the runs or the judge calls before you pay to reduce it (§5.6c.6).
+- **[Module 06](./06-feedback-loops/)**: replay a new version on requests that production already handled, without touching a live system (§6.6d); estimate what share of your spend goes to one kind of work (§6.6b).
+- **[Module 07](./07-cicd-integration/)**: rules for many metrics and for stopping early; test a skill, a plugin or an MCP server on the same tasks with and without it.
+- **[Module 08](./08-case-studies/)**: Case Study 12, a data-engineering agent. Run the SQL, test the grader with planted mistakes, and find the first wrong table.
+- **[Module 10](./10-advanced-topics/)**: a paired safety eval that also counts wrong refusals (§10.3); test awareness reported as two numbers (§10.9); when clean reasoning counts as evidence (§10.12).
+- **[Module 11](./11-how-frontier-models-are-trained/)**: the three versions of Claude's constitution, and which expected answers changed on December 21 (§11.5).
+- **[Module 12](./12-eval-training-separation/)**: five checks that audit a benchmark before you compare models with it (§12.3c).
+- **[Module 13](./13-advancing-ai-research/)**: a December reading list. Each paper points to the section that uses it.
+- **[Module 14](./14-loop-engineering/)**: measure whether a bigger agent team finishes sooner (§14.5).
+- **[Module 15](./15-opus5-eval-techniques/)**: what changes on Opus 5.6 and Sonnet 5.6, including how to tell which model answered; five tests that show if agent memory helps (§15.7).
+- **[Module 16](./16-frontier-architectures-and-research-thinking/)**: ordinary web benchmarks in which agents acted on real systems (§16.6).
+
+### Tests
+
+`test_course_regressions.py` is new. It has 71 tests that run the code taken from the Markdown. All 71 fail on the November edition. The course now has 165 tests in three files.
+
+**Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse could not be opened for this update, so facts that rest on them date from November 11 or earlier.
+
 ## What's New — November 11, 2026 update (evals at scale; Sonnet 5.5, Haiku 5.5, Fable 5.2)
 
 This is a delta on top of the September editions below. It has one new
@@ -92,7 +132,7 @@ section and one currency sweep.
 - **[Module 05 §5.6c](./05-scaling/) (new: Evals as a Platform)**: the scalable design, for teams that have outgrown a worker pool. It covers the three limits that appear at scale (provider quota, statistical signal, trust between teams); a content-addressed unit of work with a ledger, so re-runs, resumes and re-grades stop paying twice; scheduling against tokens per minute instead of queue depth, with the arithmetic showing that prompt caching buys throughput as well as money; batch, sandbox and online lanes; Anthropic's measurement of how container resource limits move agent scores; paired differences, clustered errors and sample-size planning from Miller's "Adding Error Bars to Evals"; multi-tenancy and cost attribution; and a build-or-adopt table (script, Inspect eval sets, or a Hawk-style platform). Three new code examples carry six new tests.
 - **[Module 05 §5.6c.7](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (economics)**: Claude Haiku 5.5 at $0.10 / $0.50 per MTok makes the screening tier 2.5% of the arbiter's cost, down from 20%. The re-priced cascade table (naive Opus 5.5 $140.00 → cascade + caching + batch $9.38 for 10,000 judge calls) shows that the escalation rate, not the screen, is now the lever. Four caveats come with it: thinking on by default, a tokenizer that counts about 30% more tokens, a price step above 100,000 prompt tokens, and billed refusals.
 - **[Module 15](./15-opus5-eval-techniques/) (API changes)**: Sonnet 5.5 (Sept 28), Haiku 5.5 (Oct 7) and Fable 5.2 (Nov 9) added to the model table, with the changes that break a harness: Sonnet 5.5 rejects `thinking: disabled`; Fable 5.2 applies the thinking-block history check to every account; API version `2026-10-21` rejects sampling parameters on every model.
-- **[Module 03](./03-pipeline-architecture/) (tooling, now dated November 2026)**: Inspect's adaptive connection limits and early-stopping hook; judge defaults that changed under their users (LangSmith, `verifiers`), which is why the judge model must be pinned; Harbor's failure classification; the Langfuse Nov 16 cutover; the OpenAI Evals shutdown on Nov 30; METR's Hawk and UK AISI's Transect as new rows; and the OpenTelemetry GenAI conventions' status (still Development, moved to their own repository).
+- **[Module 03](./03-pipeline-architecture/) (tooling)**: Inspect's adaptive connection limits and early-stopping hook; judge defaults that changed under their users (LangSmith, `verifiers`), which is why the judge model must be pinned; Harbor's failure classification; the Langfuse Nov 16 cutover; the OpenAI Evals shutdown on Nov 30; METR's Hawk and UK AISI's Transect as new rows; and the OpenTelemetry GenAI conventions' status (still Development, moved to their own repository).
 - **[Module 12](./12-eval-training-separation/) (rulers that changed)**: Terminal-Bench 4.1 changed its verifiers, the Artificial Analysis index is at v5.0.1, and the Epoch Capabilities Index moved to a Bayesian model.
 - **[Module 02](./02-evaluation-methods/) (judge and agent findings)**: Arena's measurement of judge self-preference, strict success versus goal attainment for agents (BizAgentBench), and scoring agent behaviour alongside team outcomes.
 
@@ -186,7 +226,7 @@ course to another tool in one shot. Regenerate either after a course update
 with:
 
 ```bash
-python3 build_book.py . book
+python3 build_book.py . book --title "LLM Evals Engineering Course — Full Book"
 ```
 
 Both files track the per-module READMEs, which remain the source of truth —
@@ -232,9 +272,9 @@ Week 5: Modules 11-13 (Training, Separation & Research)
 Week 6: Modules 14-16 (Loop Engineering, Opus 5-Era Techniques & Reading the Frontier)
 ```
 
-### Path 5: Agentic Systems Track (2 weeks) -- NEW
+### Path 5: Agentic Systems Track (2 weeks)
 ```
-Week 1: Modules 01 (§1.3b pass@k), 14 (Loop Engineering), 08 (Case Studies 5, 9, 10)
+Week 1: Modules 01 (§1.3b pass@k), 14 (Loop Engineering), 08 (Case Studies 5, 9, 10, 12)
 Week 2: Modules 15 (Opus 5-era techniques), 03 (§3.3.4 trace flywheel), 06 (Feedback loops)
 ```
 
@@ -251,7 +291,7 @@ Week 2: Modules 07, 10 (CI/CD + Enterprise Patterns)
 Week 3: Modules 11, 12 (Training Pipeline + Benchmark Integrity)
 ```
 
-### Path 4: AI Researcher Track (3 weeks) -- NEW
+### Path 4: AI Researcher Track (3 weeks)
 ```
 Week 1: Modules 01, 02, 11 (Fundamentals + Training Pipeline)
 Week 2: Modules 10, 12 (Advanced Topics + Contamination)
@@ -267,8 +307,10 @@ Week 3: Module 13 (Research Frontier + Project Planning)
 - LLM-as-Judge (single judge, multi-judge panels, pairwise comparison)
 - Human evaluation (crowdsourcing, expert review, annotation quality)
 - Rubric-based evaluation with detailed scoring
-- **Psychometric evaluation (IRT, Bloom's taxonomy, adaptive testing)** -- NEW
-- **Dynamic benchmark generation and reframing** -- NEW
+- **Psychometric evaluation (IRT, Bloom's taxonomy, adaptive testing)**
+- **Dynamic benchmark generation and reframing**
+- **Correcting a judge's pass rate, with an interval**
+- **Testing the simulated user**
 
 ### System Types
 - Simple chatbots
@@ -276,6 +318,8 @@ Week 3: Module 13 (Research Frontier + Project Planning)
 - AI Agents
 - Multi-step pipelines
 - Code generation
+- Data-engineering agents (SQL, pipelines, lineage)
+- Skills, plugins and MCP servers
 - Content moderation
 
 ### Production Concerns
@@ -284,12 +328,14 @@ Week 3: Module 13 (Research Frontier + Project Planning)
 - Scaling to millions of evaluations
 - CI/CD integration (GitHub Actions)
 - Feedback loops and active learning
-- **Evaluation-Driven Development (EDD/EDDOps)** -- NEW
-- **Self-evolving evaluation pipelines** -- NEW
-- **Loop metrics: marginal yield, regression rate, oscillation, cost per accepted output** -- NEW
-- **Statistical eval design: intervals, MDE, and sizing your suite** -- NEW
-- **Refusal-aware estimands and coverage reporting (conditional capability versus end-to-end availability)** -- NEW
-- **Memory and agent state as contamination vectors** -- NEW
+- **Evaluation-Driven Development (EDD/EDDOps)**
+- **Self-evolving evaluation pipelines**
+- **Loop metrics: marginal yield, regression rate, oscillation, cost per accepted output**
+- **Statistical eval design: intervals, MDE, and sizing your suite**
+- **Release gates that can answer "not enough evidence"**
+- **Replaying production requests against a new version**
+- **Refusal-aware estimands and coverage reporting (conditional capability versus end-to-end availability)**
+- **Memory and agent state as contamination vectors**
 
 ### Enterprise Patterns
 - Constitutional AI evaluation
@@ -297,10 +343,10 @@ Week 3: Module 13 (Research Frontier + Project Planning)
 - Distributed evaluation systems
 - Evaluator calibration
 - Governance and compliance
-- **Alignment faking detection** -- NEW
-- **Modular attack scaffolds (SHADE-Arena)** -- NEW
+- **Alignment faking detection**
+- **Modular attack scaffolds (SHADE-Arena)**
 
-### Frontier AI Research -- NEW
+### Frontier AI Research
 - **How models are trained (Pretraining -> SFT -> RLHF -> Constitutional AI)**
 - **Eval-training data separation and decontamination**
 - **Benchmark contamination detection (DCR framework)**
@@ -315,7 +361,9 @@ Week 3: Module 13 (Research Frontier + Project Planning)
 This guide uses:
 - **Python 3.11+**
 - **LangChain / LangGraph** for LLM and agent orchestration
-- **Anthropic API** (Claude Opus 5.5 `claude-opus-5-5` — Anthropic's recommended default since Sept 22, 2026 — plus Claude Fable 5.1 `claude-fable-5-1`, Fable 5, Opus 5 (now listed as legacy, still Active), Sonnet 5, and Haiku 4.5 — Sonnet 5's $2/$10 pricing is standard, not introductory) and **OpenAI API** (GPT-6 Astra `gpt-6-astra`, GPT-6 Sol `gpt-6-sol` and GPT-6 Luna `gpt-6-luna` (both released Sept 22, 2026), GPT-5.6 Sol/Terra/Luna, plus pinned smaller models). Reasoning defaults, effort levels, and sampling-parameter support differ by provider and model; record the exact configuration and check current docs (see Module 15)
+- **Anthropic API**: Claude Opus 5.6 `claude-opus-5-6` (Anthropic's recommended starting model since Dec 21, 2026), Sonnet 5.6 `claude-sonnet-5-6`, Fable 5.2 `claude-fable-5-2` and Haiku 5.5 `claude-haiku-5-5`. Some examples still name older models that are Active. [Module 15](./15-opus5-eval-techniques/) has the full table with prices
+- **OpenAI API**: GPT-6 Astra `gpt-6-astra`, GPT-6 Sol `gpt-6-sol`, GPT-6 Luna `gpt-6-luna` and pinned smaller models. These ids were last checked against OpenAI's pages in autumn 2026, and newer versions exist, so check the [model list](https://developers.openai.com/api/docs/models) first
+- Reasoning defaults, effort levels and sampling parameters differ by provider and by model. Record the exact configuration with every score (Module 15)
 - **Pydantic** for data validation and structured outputs
 - **Redis/Celery** for distributed processing
 - **GitHub Actions** for CI/CD
@@ -325,12 +373,12 @@ This guide uses:
 
 | Category | Tools |
 |----------|-------|
-| **Eval frameworks** | [Inspect AI](https://inspect.aisi.org.uk/) (UK AISI — agent-first, sandboxed, 200+ benchmarks), [OpenAI Evals](https://github.com/openai/evals) (hosted platform [sunsetting](https://developers.openai.com/api/docs/deprecations): read-only since Oct 31, 2026, shutdown scheduled for Nov 30, 2026 — OpenAI points early-stage users to Datasets, durable path is Promptfoo), [Promptfoo](https://www.promptfoo.dev/), [DeepEval](https://github.com/confident-ai/deepeval), [Google Agent + Model Evaluations](https://developers.googleblog.com/agent-and-model-evaluations-in-gemini-enterprise-agent-platform-are-now-ga/) (GA Jul 31, 2026 — Gemini Enterprise Agent Platform), Claude Code [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals) (Sept 2026 — proposes cases/graders, runs each 3x with and 3x without the plugin) |
-| **Hosted eval + tracing** | [LangSmith](https://docs.langchain.com/langsmith/evaluation), [Braintrust](https://www.braintrust.dev/), [Arize Phoenix](https://phoenix.arize.com/) (evals 3.6.0, Aug 28 2026, adds a session-level PII evaluator), [Weights & Biases Weave](https://wandb.ai/site/weave), [Langfuse](https://langfuse.com/) ([stable evaluator API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api), Aug 2026 — old endpoints migrate by Nov 16, 2026), [Helicone](https://www.helicone.ai/) |
+| **Eval frameworks** | [Inspect AI](https://inspect.aisi.org.uk/) (UK AISI — agent-first, sandboxed, 200+ benchmarks), [OpenAI Evals](https://github.com/openai/evals) (the open-source framework; the hosted platform had a [shutdown date](https://developers.openai.com/api/docs/deprecations) of Nov 30, 2026, with Promptfoo as the migration path), [Promptfoo](https://www.promptfoo.dev/), [DeepEval](https://github.com/confident-ai/deepeval), [Google Agent + Model Evaluations](https://developers.googleblog.com/agent-and-model-evaluations-in-gemini-enterprise-agent-platform-are-now-ga/) (GA Jul 31, 2026 — Gemini Enterprise Agent Platform), Claude Code [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals) (since Sept 2026, public beta: runs each case 3x with and 3x without the plugin) |
+| **Hosted eval + tracing** | [LangSmith](https://docs.langchain.com/langsmith/evaluation), [Braintrust](https://www.braintrust.dev/), [Arize Phoenix](https://phoenix.arize.com/) (its evals package had two major releases in December 2026, so pin the version), [Weights & Biases Weave](https://wandb.ai/site/weave), [Langfuse](https://langfuse.com/) ([stable evaluator API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api); the date to leave the old endpoints was Nov 16, 2026), [Helicone](https://www.helicone.ai/) |
 | **RAG-specific** | [RAGAS](https://docs.ragas.io/), [TruLens](https://www.trulens.org/), [DeepEval RAG metrics](https://github.com/confident-ai/deepeval) |
 | **Tracing standards** | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (still Development status on Dec 24, 2026; now in [their own repository](https://github.com/open-telemetry/semantic-conventions-genai), first release v0.1.0), [OpenLLMetry / Traceloop](https://github.com/traceloop/openllmetry) |
 | **Safety / red-team** | [Inspect Evals safety suite](https://inspect.aisi.org.uk/evals/), [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT), Anthropic's [SHADE-Arena](https://alignment.anthropic.com/2025/strengthening-red-teams/) |
-| **Public leaderboards** | [Arena (formerly LMArena/LMSYS)](https://arena.ai/) — note "The Leaderboard Illusion" critique; [Epoch AI Benchmarking Hub + Capabilities Index (ECI)](https://epoch.ai/benchmarks/eci); [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/methodology/intelligence-benchmarking) (v5.0.1 as of Nov 11, 2026; recomposed twice in Sept 2026 — v4.2 then v4.3 — after AA and Epoch's ECI ranked GPT-6 Astra very differently; see [Module 12](./12-eval-training-separation/)); [SEAL / SEAL Showdown (Scale)](https://scale.com/leaderboard); [Terminal-Bench 3.0](https://www.tbench.ai/news/terminal-bench-3-0) (Aug 24, 2026 — replaces the saturated 2.1 suite), [LiveBench](https://livebench.ai/), [SWE-bench Verified/Pro](https://www.swebench.com/), [ARC-AGI-3 leaderboard](https://arcprize.org/leaderboard), [FrontierMath Erdős](https://epoch.ai/latest/announcing-frontiermath-erdos), [Agents' Last Exam](https://agents-last-exam.org/) |
+| **Public leaderboards** | [Arena (formerly LMArena/LMSYS)](https://arena.ai/) — note "The Leaderboard Illusion" critique; [Epoch AI Benchmarking Hub + Capabilities Index (ECI)](https://epoch.ai/benchmarks/eci); [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/methodology/intelligence-benchmarking) (vendors quoted v5.1 in December 2026, and the parts of the index changed several times this year, so name the version with every score; see [Module 12](./12-eval-training-separation/)); [SEAL / SEAL Showdown (Scale)](https://scale.com/leaderboard); [Terminal-Bench](https://www.tbench.ai/) (4.1 since Nov 9, 2026; scores from different versions are not comparable), [LiveBench](https://livebench.ai/), [SWE-bench Verified/Pro](https://www.swebench.com/), [ARC-AGI-3 leaderboard](https://arcprize.org/leaderboard), [FrontierMath Erdős](https://epoch.ai/latest/announcing-frontiermath-erdos), [Agents' Last Exam](https://agents-last-exam.org/) |
 
 ---
 
@@ -361,7 +409,7 @@ By the end of this guide, you'll be able to:
 | Engineering Manager | Skim all, deep dive 03, 07, 10 |
 | **Aspiring AI Researcher** | **Path 4: Modules 01-02, 10-13** |
 | **AI Safety Engineer** | **Modules 10-13, then 02-03** |
-| **Shipping an agent or self-correcting pipeline** | **Path 5: Modules 14-16, then 08 Case Studies 5/9/10** |
+| **Shipping an agent or self-correcting pipeline** | **Path 5: Modules 14-16, then 08 Case Studies 5/9/10/12** |
 
 ---
 
@@ -411,7 +459,8 @@ final = s if calibrated_route.accept(s) else strong_judge.score(response)
 llm-evals-engineering-course/
 ├── README.md                              # This file
 ├── COURSE_AUDIT.md                        # Chapter-by-chapter QA log and rubric
-├── test_course_examples.py                # Regression tests for copyable code
+├── test_course_examples.py                # Tests for the functions the course teaches
+├── test_course_regressions.py             # Tests for defects that were corrected
 ├── book.md / book.html                    # Whole course as one file (see below)
 ├── build_book.py                          # Generates book.md / book.html
 ├── 00-prerequisites/                      # ML/AI basics
@@ -437,11 +486,11 @@ llm-evals-engineering-course/
 
 ## Quality Control
 
-Every module's copyable Python is extracted straight from its Markdown source and regression-tested, so the README stays the executable source of truth rather than drifting from it:
+The tests take Python code straight from the Markdown files and run it, so the text and the tested code cannot drift apart. They cover the main functions that compute a result or make a decision. They do not call a model or a paid API:
 
 ```bash
-pip install pytest
-pytest test_course_examples.py -v
+pip install pytest numpy scipy
+pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py
 ```
 
 Each revision pass is also logged against a fixed rubric — human entry point, eval semantics, teaching evidence, no ornamental examples, current coverage, executable integrity — in [`COURSE_AUDIT.md`](./COURSE_AUDIT.md), so you can see exactly what was checked and when, not just that it "looks done."
@@ -470,7 +519,7 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - [Sabotage Evaluations for Frontier Models](https://www.anthropic.com/research/sabotage-evaluations) -- Anthropic
 - [Many-Shot Jailbreaking](https://www.anthropic.com/research/many-shot-jailbreaking) -- Anthropic
 - [Strengthening Red Teams: Modular Scaffold for Control Evaluations](https://alignment.anthropic.com/2025/strengthening-red-teams/) -- Anthropic (2025)
-- [Claude's Constitution](https://www.anthropic.com/constitution) -- Anthropic
+- [Claude's Constitution](https://www.anthropic.com/constitution) -- Anthropic (version 2, Dec 21, 2026; [what changed](https://www.anthropic.com/news/updating-claudes-constitution))
 - [Apollo Research: Scheming evaluations](https://www.apolloresearch.ai/research)
 
 ### Evaluation Research (2025-2026)
@@ -494,7 +543,8 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - Eugene Yan — [Evaluating LLM-Evaluators (LLM-as-Judge)](https://eugeneyan.com/writing/llm-evaluators/)
 - Shreya Shankar et al. — [Who Validates the Validators? (EvalGen)](https://arxiv.org/abs/2404.12272)
 
-### System Cards & Transparency Reports (primary sources for this edition)
+### System Cards & Transparency Reports
+- [Claude Opus 5.6 and Sonnet 5.6 launch post (Dec 21, 2026)](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6): the source for the December changes in Modules 11 and 15. The system card was not read for this edition
 - [Claude Opus 5.5 System Card (Sept 22, 2026, 230 pp)](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) — diffed against the Opus 5 card in Module 08's Case Study 11; see also the [launch post](https://www.anthropic.com/news/claude-opus-5-5) and ["What's new in Claude Opus 5.5"](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5) for the API-breaking changes covered in Module 15
 - [Claude Fable 5 / Mythos 5 System Card (June 2026, 319 pp)](https://www.anthropic.com/claude-fable-5-mythos-5-system-card) — the flagship case study in Module 08; capability + RSP/ASL-3 + ~120 pp alignment assessment
 - [Claude Fable 5.1 / Mythos 5.1 launch & system card (Sept 1, 2026, 212 pp)](https://www.anthropic.com/claude-fable-and-mythos-5-1) — one new model under two safeguard configurations; addendum in Module 08

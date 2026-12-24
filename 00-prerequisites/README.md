@@ -654,7 +654,7 @@ response = client.chat.completions.create(
 | **[RAGAS](https://docs.ragas.io/)** | RAG and agent metrics | Low |
 | **[promptfoo](https://www.promptfoo.dev/)** | Fast prompt A/B testing | Low |
 | **[DeepEval](https://github.com/confident-ai/deepeval)** | Pytest-style LLM evals | Low |
-| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, model registry (this open-source repo only; the hosted OpenAI Evals platform shut down Nov 30, 2026) | Medium |
+| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, model registry (this open-source repo only; the hosted OpenAI Evals platform had a shutdown date of Nov 30, 2026) | Medium |
 
 ---
 

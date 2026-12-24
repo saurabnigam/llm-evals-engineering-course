@@ -1,5 +1,7 @@
 # Eval Engineering Course Audit
 
+This file holds two audits. The [December 2026 audit](#december-24-2026-audit) is at the end. The first part records the audit of August 24, 2026.
+
 Audit date: 2026-08-24  
 Scope: landing page plus Modules 00–16  
 Standard: independent Codex review; prior Claude-authored revisions are not treated as approval.
@@ -129,3 +131,88 @@ Verification evidence:
 - `python3 -m unittest eval-engineering/test_course_examples.py eval-engineering/14-loop-engineering/test_examples.py` — 35 tests pass.
 - All 170 Python fences parse successfully.
 - All 77 real local Markdown links resolve (excluding code placeholders), Markdown fences are balanced, and consolidated Markdown/HTML parity is checked after regeneration.
+
+---
+
+## December 24, 2026 audit
+
+Scope: Modules 00 to 16, the README and all copyable code in them.  
+Standard: the six-point rubric above. This audit and its corrections were made by Claude, so they are not an independent review.
+
+### Method
+
+1. **Read every module to the end and write down each defect.** Each finding needs a line, a quote, the problem and a fix. If a finding was about code, the code was run first.
+2. **Check each finding again before changing anything.** A finding that did not hold was rejected and the reason recorded.
+3. **Write a test for the corrected behavior.** Each test takes the code from the Markdown file and runs it. A test counts only if it fails on the November edition.
+4. **Check new claims against the primary source**: the paper, the vendor's documentation or the package itself.
+
+### Result
+
+There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 429 were corrected, 3 were rejected and 4 are open.
+
+| Chapter | Findings | Corrected | Rejected | Open | The change that matters most |
+|---|---|---|---|---|---|
+| 00 Prerequisites | 13 | 13 | 0 | 0 | A refused or malformed judge reply is reported as unmeasured, and the run is marked incomplete |
+| 01 Fundamentals | 9 | 9 | 0 | 0 | A safety failure stays a failure when another criterion is unmeasured |
+| 02 Evaluation Methods | 60 | 59 | 1 | 0 | TPR and TNR were swapped in the advice on judge quality |
+| 03 Pipeline Architecture | 45 | 45 | 0 | 0 | An evaluator that crashed on every case no longer disappears from the report |
+| 04 Cold Start | 27 | 26 | 1 | 0 | Generated cases fill every cell of the grid, and repeated rows no longer inflate the sample |
+| 05 Scaling | 32 | 32 | 0 | 0 | A format check can only fail a case. It used to end the cascade with a pass |
+| 06 Feedback Loops | 22 | 22 | 0 | 0 | Quality alerts and drift checks say "unmeasured" when a time window has too little data |
+| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one passed on empty logs |
+| 08 Case Studies | 30 | 28 | 0 | 2 | Correlated guardrail layers used the wrong bound |
+| 09 LangChain Examples | 27 | 26 | 1 | 0 | An agent trial that was cut off is unmeasured, and a forbidden action fails it |
+| 10 Advanced Topics | 24 | 23 | 0 | 1 | A rejected approval now blocks a deployment that had an older approval |
+| 11 Frontier Model Training | 23 | 23 | 0 | 0 | The constitution section names its versions |
+| 12 Eval-Training Separation | 24 | 24 | 0 | 0 | A retired eval set can no longer be requested |
+| 13 Advancing AI Research | 29 | 28 | 0 | 1 | The experiment template reports an interval and refuses to conclude from too few prompts |
+| 14 Loop Engineering | 17 | 17 | 0 | 0 | The promotion gate no longer promotes when nothing was measured |
+| 15 Opus 5 Eval Techniques | – | – | – | – | Reviewed separately while it was rewritten for Opus 5.6 and Sonnet 5.6 |
+| 16 Frontier Architectures | 13 | 13 | 0 | 0 | Assessments carry their dates, and a null result no longer means "no effect" |
+
+The four open findings:
+
+- Module 08, two claims about Anthropic system cards. The card files could not be opened. The text was reworded so that it does not depend on the unchecked fact.
+- Module 10, the status of one OpenAI model id. OpenAI's pages could not be opened. The text does not call the model current.
+- Module 13, one older Claude model id in an example. The model is still Active, so the code works.
+
+### The defect that appeared most often
+
+Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for it: the case is *unmeasured*, it lowers coverage, and low coverage stops a release.
+
+### Decisions
+
+- Rejected "not significant" as evidence of no regression. A small suite makes every change look safe. The gate in Module 07 tests against a margin that the reader sets, and it can answer UNRESOLVED.
+- Rejected a raw judge pass rate as an estimate of quality. Module 02 corrects it with human labels and gives an interval.
+- Rejected a second module for new methods. Each one fits a decision that an existing module already teaches.
+- Rejected numbers that could not be traced to a primary source. They were removed or their date and source type are stated.
+- Kept older model ids in code where the model is still Active and the text does not call it current.
+
+### New sections and why each one is here
+
+| Section | The decision it enables |
+|---|---|
+| 02 §2.3.6 pass rate from judge verdicts | Report quality with an honest interval |
+| 02 §2.7.5 testing the simulated user | Trust or limit a result from simulated users |
+| 05 §5.6c.6 noise budget | Buy more tasks, more runs or more judge calls |
+| 06 §6.6b share of spend | Decide which kind of work to make cheaper |
+| 06 §6.6d replay | Test a new version on real requests before release |
+| 07 §7.4.2b and §7.7b | Release, block or collect more evidence |
+| 08 Case Study 12 | Decide what a data-engineering agent may do alone |
+| 10 §10.3 paired safety eval | Tighten or loosen a safeguard |
+| 10 §10.9 and §10.12 | Decide how much weight a clean result deserves |
+| 11 §11.5 constitution versions | Update the expected answers of an adherence eval |
+| 12 §12.3c benchmark audit | Use a public benchmark, repair it or drop it |
+| 14 §14.5 team scaling | Add agents or keep the team small |
+| 15 §15.7 memory tests | Keep, repair or remove an agent's memory |
+
+### What was not checked
+
+- The system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6.
+- Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse. Facts that rest on them date from November 11, 2026 or earlier.
+- Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
+
+### Verification evidence
+
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 165 tests pass with only `pytest`, `numpy` and `scipy` installed.
+- All 71 tests in `test_course_regressions.py` fail on the November edition.
