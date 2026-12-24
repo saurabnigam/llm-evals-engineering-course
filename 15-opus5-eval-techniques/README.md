@@ -699,6 +699,29 @@ Two adjacent hygiene rules, both of which have bitten teams:
 - **Never store credentials in memory**; memories are replayed verbatim into every later session that mounts the store.
 - **Memory versions are an audit surface.** Every mutation produces an immutable version record, which means "did this agent write the answer to itself?" is an answerable question — use it in your contamination audits rather than guessing.
 
+### Does the memory help? Test it five ways
+
+A warm score that beats a cold score is only the first question. Memory also costs tokens to write, and a wrong note is read again in every later session. Anthropic published its own memory experiments on November 6, 2026 ([Components of agent memory](https://www.anthropic.com/research/components-of-agent-memory)). They suggest five tests:
+
+| Test | How to run it | What Anthropic saw |
+|---|---|---|
+| **Search-only baseline** | Same tasks, with the raw files and a search tool, and no notes | On 25 questions about a company's documents: search alone 53%, notes alone 48%, both together 61% |
+| **One wrong note** | Put one false fact in the store. Check whether the agent notices | One wrong note about a location in a game: the run never got past that point. After a background pass checked the note against the transcript, the next run did |
+| **Facts that survive** | List the facts that matter. Count how many are in the store after writing | Several agents wrote one shared page: 41 of 57 facts were kept. One agent per contract, each with its own page: 57 of 57 |
+| **Each writing rule** | Same tasks, with and without the rule | "Record only failures" cost Opus 5 and Opus 4.7 much of the gain that memory gave them |
+| **Size** | Tokens in the store against tokens in the source | One set of notes grew larger than the documents it described |
+
+These are small experiments: 25 questions, or single runs of a game. Copy the tests, not the percentages.
+
+Then check that the memory pays for itself:
+
+```
+tasks needed to break even = tokens spent to write and maintain the memory
+                             / tokens saved per task
+```
+
+In the 25-question test, search plus notes saved about 20,000 tokens per question compared with search alone. If the notes had cost 50 million tokens to build (our example number), they would pay off after 2,500 questions. Below that, use search alone, unless you need the higher score.
+
 ---
 
 ## 15.8 Harness-Building Techniques Worth Knowing

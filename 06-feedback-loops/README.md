@@ -1342,6 +1342,39 @@ Production trace
 - Watch for **drift signals**: rolling mean of judge scores, distribution shift in input length / language / topic, rate of refusals, rate of tool errors.
 - **Promotion is a privacy event.** A trace has a retention window; an eval dataset lives forever, gets committed to repos, and is shared across teams. Scrub or pseudonymize PII *at promotion time* (names, emails, account numbers — a regex pass plus a cheap LLM redaction check), tag every promoted row with its source-trace provenance, and make user deletion requests propagate to eval datasets too. Auditors will ask; "it's just test data" is not an answer. Off-the-shelf: Arize Phoenix's PII Detection evaluator (added in arize-phoenix-evals 3.6.0, Aug 28, 2026; as of Dec 24, 2026 the latest is 5.1.2, two major versions later, so pin the version and read the migration notes) screens conversation turns, tool calls/results, and retrieved content for leaked personal data, so this check no longer has to be hand-rolled ([release notes](https://arize.com/docs/phoenix/release-notes/09-2026/09-01-2026-github-issues-pii-detection-and-client-updates)).
 
+#### How much of your spend goes to X? Sample by cost
+
+*Covers:* questions about share, such as "how much of our model spend goes to retries?" *Catches:* a sample full of cheap requests that says nothing about the money. *Decision enabled:* whether X is large enough to fix, to limit, or to ignore. *Evidence status:* Anthropic used this design in a published measurement (Dec 2026). The code was run here.
+
+You cannot read every trace. Anthropic had this problem when it asked what share of a new model's use went to one kind of work. An agent classified a random sample of transcripts and jobs, "taking more samples from the projects that used more compute". The answer was 0.3% (95% CI 0.1% to 1.1%) for one model, against 12% (11% to 14%) for an earlier one ([Piloting a speed limit](https://www.anthropic.com/news/piloting-a-speed-limit), footnote 3).
+
+Draw each trace with a probability in proportion to its cost. Then the share of matches in the sample estimates the share of the cost:
+
+```python
+import random
+from math import sqrt
+
+def share_of_cost(traces, is_match, n=400, seed=0):
+    """What share of total cost goes to traces where is_match(trace) is True? Reads only n traces."""
+    costs = [t["cost"] for t in traces]
+    sample = random.Random(seed).choices(traces, weights=costs, k=n)   # expensive traces come up more often
+    verdicts = [is_match(t) for t in sample]
+    measured = [v for v in verdicts if v is not None]
+    if len(measured) < 0.95 * n:
+        raise ValueError(f"only {len(measured)} of {n} traces were classified")
+    p, z, m = sum(measured) / len(measured), 1.96, len(measured)
+    middle, half = p + z * z / (2 * m), z * sqrt(p * (1 - p) / m + z * z / (4 * m * m))
+    return p, ((middle - half) / (1 + z * z / m), (middle + half) / (1 + z * z / m))
+```
+
+Suppose 5% of your traces match, and each of them costs 8 times as much as the others. Then they carry 30% of the spend. A plain random sample reports the 5%. This sample reports the 30%.
+
+Three rules:
+
+- **Define X before you look, and say what you left out.** Anthropic's footnote lists the tools and projects that its estimate does not cover.
+- **Check the classifier on labeled traces.** False alarms matter most when the true share is small. A classifier that wrongly flags 1% of the spend reports about 1% when the truth is zero. Correct the share with both error rates (Module 02 §2.3.6).
+- **An expensive trace can be drawn more than once.** Classify it once, and count it every time it is drawn.
+
 ### 6.6c Worked Examples (2026)
 
 Three compact patterns that operationalize online evals + the trace→dataset flywheel.

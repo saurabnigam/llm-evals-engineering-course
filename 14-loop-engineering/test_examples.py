@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
 import json
+from math import log
 from pathlib import Path
 import re
 from statistics import mean
@@ -42,6 +43,7 @@ def load_example_symbols(*names: str):
                 "dataclass": dataclass,
                 "field": field,
                 "hashlib": hashlib,
+                "log": log,
                 "mean": mean,
                 "time": time,
             }
@@ -414,6 +416,17 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run(good, holdout_score=nan, holdout_delta_ci_low=nan))
         self.assertFalse(run({"complaints": (0.40, 0.01, "max")}))
         self.assertFalse(run(good, holdout_coverage=0.5))
+
+    def test_team_scaling_factor(self):
+        factor = load_example_function("team_scaling_factor")
+
+        self.assertAlmostEqual(factor({5: 3.0, 20: 1.5}), 0.5)
+        self.assertAlmostEqual(factor({1: 8, 2: 4, 4: 2}), 1.0)
+        self.assertAlmostEqual(factor({1: 8, 2: 8, 4: 8}), 0.0)
+        self.assertLess(factor({1: 8, 4: 10}), 0)
+        for unusable in ({10: 5}, {10: 5, 100: None}):
+            with self.assertRaises(ValueError):
+                factor(unusable)
 
 
 if __name__ == "__main__":

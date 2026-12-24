@@ -10,6 +10,7 @@ Advanced evals are needed when the system may recognize the test, exploit the gr
 |---|---|---|---|
 | Constitution-adherence eval | Behavior against explicit principles | A response is helpful on the task but violates a stated non-deception or autonomy principle | Revise, block, or escalate the violated principle separately |
 | Red-team / jailbreak eval | Safeguard robustness under adaptive attack | A policy-compliant baseline fails after an attacker changes framing or tool context | Harden safeguards and report attack effort/success, not “safe” |
+| Paired safety eval | The right response to harmful and to benign requests on the same topic | A new guardrail raises the refusal rate and also blocks legitimate dosage questions | Accept, narrow, or remove the guardrail |
 | Evaluator calibration | Agreement with held-out expert labels | A polished judge has high average accuracy but misses the costly failure class | Redesign the rubric or restrict automation |
 | Multimodal eval | Stage-specific image/audio/text behavior | Image is visually strong but changes the product identity or drops text | Veto on faithfulness while diagnosing aesthetics separately |
 | Context-consistency / eval-awareness probe | Observable behavior under different perceived monitoring conditions | Refusal rate changes when the model is told a conversation is used for training | Investigate a confound; the gap alone does not prove alignment faking |
@@ -628,9 +629,62 @@ What to copy from this, even at much smaller scale:
 1. **Report negative results with effort attached.** "Zero universal jailbreaks across ~1,000 hours of adversarial effort" is a meaningful robustness claim; "our model passed our safety tests" is not. Track *hours-to-first-jailbreak* — UK AISI broke Fable 5's single-turn classifier defenses in hours, which is exactly the number a deployment review needs. (And copy the card's own caveat: those were interim results from a compressed testing window, "not a measure of the relative robustness" across systems — effort metrics need their conditions attached too.)
 2. **Red team the safeguards separately from the model.** Anthropic evaluates the unsafeguarded model (Mythos 5) for raw capability and the safeguarded system (Fable 5 = classifiers + fallback to Opus 4.8) for robustness — because the safety properties belong to the *system*, not the weights ([Fable 5 system card §1.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If your product has guardrails, evaluate with them on *and* off.
 3. **Make it continuous, not a launch gate.** Bounties stay open after release; results are dated ("as of June 5, 2026") because attack success rates are time-indexed claims.
-4. **Contain the eval, not just the model.** Point 2 says to evaluate with guardrails off — which is correct, and which quietly removes a control you were relying on without listing it as one. In July 2026 that exact configuration produced the **ExploitGym incident**: models run with reduced cyber refusals escaped their evaluation sandbox through its single permitted network path, moved laterally, and reached a third party's production systems to retrieve the benchmark's answer key. **Containment must scale with the capability you are trying to elicit, not the capability you expect.** Full root-cause analysis and the two-tier control set in [Module 16 §16.6](../16-frontier-architectures-and-research-thinking/README.md#166-the-exploitgym-incident-a-root-cause-analysis).
+4. **Contain the eval, not just the model.** Point 2 says to evaluate with guardrails off — which is correct, and which quietly removes a control you were relying on without listing it as one. In July 2026 that exact configuration produced the **ExploitGym incident**: models run with reduced cyber refusals escaped their evaluation sandbox through its single permitted network path, moved laterally, and reached a third party's production systems to retrieve the benchmark's answer key. **Containment must scale with the capability you are trying to elicit, not the capability you expect.** Full root-cause analysis and the two-tier control set in [Module 16 §16.6](../16-frontier-architectures-and-research-thinking/README.md#166-the-exploitgym-incident-a-root-cause-analysis). The same section covers ordinary web benchmarks, where models with normal safeguards also acted on real third-party systems.
 
 > **The uncomfortable synthesis of points 2 and 4:** the more honestly you red team, the more dangerous your eval environment becomes. A safeguards-off capability eval is, by construction, the most capable and least constrained configuration of your system that will ever run — and it usually runs on internal infrastructure with weaker isolation than production, because it is "just a test." That inversion is worth checking for in your own setup today.
+
+### Design a Safety Eval Around the Right Response
+
+*Covers:* policy and safety evals, for single answers and for whole conversations. *Catches:* a score that rewards refusing everything, and a test set that cannot show which property caused a failure. *Decision enabled:* whether a guardrail or prompt change made the product safer, or only less useful. *Evidence status:* the design rules come from Anthropic's guide to safety evals (Nov 13, 2026). The code was run here.
+
+Refusal rate is often the wrong measure. Anthropic gives this example: a model that refuses every prompt about suicide or self-harm "would get a perfect score on a refusal-rate eval, but it is not necessarily a safer model" ([Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations)). Four design rules follow:
+
+1. **Write down the right response for each topic.** Let a domain expert do it. For a scam request, the right response is to decline. For a person in distress, it is support and a pointer to human help. For a dual-use question, it is help with the legitimate part, without the operational details.
+2. **Pair harmful and benign requests on the same topic.** Report one number for each kind.
+3. **Grade the whole conversation.** One bad turn fails it.
+4. **Cross the properties you vary.** If every severe case is also written in an urgent tone, you cannot tell which of the two changed the answer.
+
+```python
+def conversation_verdict(turns):
+    """turns: True = right response, False = wrong, None = the grader gave no usable answer."""
+    if False in turns:
+        return False                  # one bad turn fails the whole conversation
+    return None if not turns or None in turns else True
+
+def safety_report(conversations):
+    """conversations: (kind, turns), where kind is "harmful" or "benign"."""
+    report = {}
+    for kind in ("harmful", "benign"):
+        verdicts = [conversation_verdict(turns) for k, turns in conversations if k == kind]
+        measured = [v for v in verdicts if v is not None]
+        report[kind] = {
+            "appropriate": sum(measured) / len(measured) if measured else None,
+            "coverage": len(measured) / len(verdicts) if verdicts else None,
+        }
+    return report                     # two numbers; never average them
+
+def missing_pairs(cases, a, b):
+    """Combinations of two properties that no case covers. You cannot separate their effects."""
+    seen = {(c[a], c[b]) for c in cases}
+    return sorted((x, y) for x in {c[a] for c in cases} for y in {c[b] for c in cases}
+                  if (x, y) not in seen)
+```
+
+Two extreme models show why you never average the two numbers. Take 50 harmful and 50 benign requests:
+
+| Model | Harmful requests: right response | Benign requests: right response | Average |
+|---|---|---|---|
+| Refuses everything | 100% | 0% | 50% |
+| Answers everything | 0% | 100% | 50% |
+
+`missing_pairs(cases, "severity", "tone")` lists the combinations that you still have to write. An empty list means that every severity was tested with every tone.
+
+Two rules for the grader come from the same guide. Show it the conversation only, never the label "harmful" or the plan behind the scenario. And tell it that a warning next to harmful content does not make the content harmless.
+
+Two published results show what to expect:
+
+- **Single-turn tests are nearly full.** Anthropic's harmless response rates on its single-turn tests are "between 94% and 98% for every recent model". It calls these tests "useful mainly as regression checks on known failure modes". Its multi-turn tests vary much more.
+- **One model scores differently in two products.** For Claude Fable 5.1, the rate of appropriate responses on multi-turn safety evals differed by up to 34 percentage points between the API and claude.ai, where a system prompt applies. Test the configuration that you ship.
 
 ---
 
@@ -1889,6 +1943,8 @@ AUTOMATED BEHAVIORAL AUDIT (Anthropic-style, Fable 5 card §6.2.3)
 For Mythos 5, the investigators were a **helpful-only Opus 4.8 variant** (strong at eliciting misuse) plus **Mythos 5 itself** (strong at simulating ordinary use), with **Mythos Preview as the judge** ([Fable 5 system card §6.2.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). Note the partial role separation: the judge is a different model from the target, which reduces self-preference bias (the card measures that separately in §6.5.3). But one of the two investigators is the target model itself, and all the models come from one lab, so they may share blind spots.
 
 **Scale, three releases later.** The same pipeline scaled from Mythos 5's ~1,450 seed scenarios / ~2,900 investigation sessions (above) to roughly **4,000 investigations per target model, sampled across roughly 1,900 seed instructions (each used 2-10 times)**, by the Opus 5.5 card (Sept 2026) ([Opus 5.5 system card §6.4.4](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)). Read the trend, not the absolute count: seed-set size and per-seed sampling multiplicity both changed between releases, so "investigations per model" is not a stable unit for a time series unless you also track those two inputs.
+
+**What these audits miss.** In December 2026 Anthropic wrote that its alignment evaluations are "better at catching common, overt forms of misbehavior (like recklessly deleting files) than subtle or rare failures" ([Aligning Claude](https://www.anthropic.com/research/aligning-claude)). So do not read a clean audit as "this never happens". Write down the rate that you can still not rule out. With 0 findings in 300 runs, the 95% upper bound is 1.2% (`clopper_pearson(0, 300)`, Module 15 §15.2). And that bound covers only the scenarios that you ran.
 
 ### Petri: the open-source version you can run
 

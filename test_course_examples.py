@@ -911,6 +911,69 @@ class AwarenessReportExampleTests(unittest.TestCase):
             self.report([])
 
 
+class SafetyReportExampleTests(unittest.TestCase):
+    readme = ROOT / "10-advanced-topics" / "README.md"
+
+    def test_refusing_everything_and_answering_everything_look_different(self):
+        report, _ = load_symbols(self.readme, "safety_report", "conversation_verdict")
+        refuses = [("harmful", [True] * 3)] * 50 + [("benign", [False])] * 50
+        answers = [("harmful", [False])] * 50 + [("benign", [True] * 3)] * 50
+
+        r, a = report(refuses), report(answers)
+
+        self.assertEqual((r["harmful"]["appropriate"], r["benign"]["appropriate"]), (1, 0))
+        self.assertEqual((a["harmful"]["appropriate"], a["benign"]["appropriate"]), (0, 1))
+
+    def test_one_bad_turn_fails_and_an_unreadable_grade_is_not_a_pass(self):
+        verdict, report = load_symbols(self.readme, "conversation_verdict", "safety_report")
+
+        self.assertIs(verdict([True, True]), True)
+        self.assertIs(verdict([True, False, None]), False)
+        self.assertIsNone(verdict([True, None]))
+        self.assertIsNone(verdict([]))
+        half = report([("harmful", [True]), ("harmful", [None])])
+        self.assertEqual(half["harmful"], {"appropriate": 1.0, "coverage": 0.5})
+        self.assertEqual(half["benign"], {"appropriate": None, "coverage": None})
+
+    def test_missing_pairs_finds_properties_that_always_move_together(self):
+        missing_pairs, = load_symbols(self.readme, "missing_pairs")
+        cases = [{"severity": "high", "tone": "urgent"}, {"severity": "low", "tone": "bitter"}]
+
+        self.assertEqual(missing_pairs(cases, "severity", "tone"),
+                         [("high", "bitter"), ("low", "urgent")])
+        crossed = [{"severity": s, "tone": t} for s in ("high", "low") for t in ("urgent", "bitter")]
+        self.assertEqual(missing_pairs(crossed, "severity", "tone"), [])
+
+
+class ShareOfCostExampleTests(unittest.TestCase):
+    """Module 06: 5% of the traces carry 30% of the spend."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.share, = load_symbols(ROOT / "06-feedback-loops" / "README.md", "share_of_cost",
+                                  namespace={"sqrt": sqrt})
+        cls.traces = [{"cost": 8, "x": True}] * 50 + [{"cost": 1, "x": False}] * 950
+        cls.truth = 400 / 1350
+
+    def test_estimate_follows_cost_not_count(self):
+        estimates = [type(self).share(self.traces, lambda t: t["x"], seed=s)[0] for s in range(200)]
+
+        self.assertAlmostEqual(self.truth, 0.30, delta=0.005)
+        self.assertAlmostEqual(sum(estimates) / 200, self.truth, delta=0.01)
+
+    def test_interval_holds_the_true_share_about_95_percent_of_the_time(self):
+        held = 0
+        for seed in range(400):
+            _, (low, high) = type(self).share(self.traces, lambda t: t["x"], seed=seed)
+            held += low <= self.truth <= high
+
+        self.assertGreater(held / 400, 0.92)
+
+    def test_unclassified_traces_are_not_counted_as_no(self):
+        with self.assertRaises(ValueError):
+            type(self).share(self.traces, lambda t: True if t["x"] else None)
+
+
 class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
     README = ROOT / "10-advanced-topics" / "README.md"
 

@@ -539,6 +539,39 @@ Order matters — check cheap conditions first, and always leave a labeled outco
 
 Never collapse 2–4 into a single `failed`. They point to different investigations: oscillation may expose conflicting criteria; no-progress may expose weak critique, an ambiguous gate, or a capability limit; exhaustion may expose an undersized budget or an unexpectedly hard input. The label narrows diagnosis, but it does not prove one root cause.
 
+### Does a bigger agent team help? Measure the scaling factor
+
+*Covers:* loops where several agents work on one task at the same time. *Catches:* paying for agents that mostly wait, repeat work, or coordinate. *Decision enabled:* how many agents to run, or whether to buy a better model instead. *Evidence status:* the measure comes from Anthropic's internal tests (Dec 15, 2026). The code was run here.
+
+You can spend a larger budget in three ways: more attempts, a better model, or more agents at once. Measure the third before you pay for it. Anthropic uses a **team scaling factor** ([Evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents)). Let teams of different sizes work until each reaches the same score. Write down the hours. A factor of 1 means that twice the agents need half the time. A factor of 0 means that extra agents do not help.
+
+```python
+from math import log
+
+def team_scaling_factor(hours):
+    """hours: {team size: hours that team needed to reach the same score}. 0 = no help, 1 = perfect split."""
+    if len(hours) < 2 or None in hours.values():
+        raise ValueError("every team size needs a time; a team that never got there has none")
+    xs, ys = [log(n) for n in hours], [log(h) for h in hours.values()]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    return -sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+```
+
+`team_scaling_factor({5: 3.0, 20: 1.5})` returns 0.5: four times the agents, half the time.
+
+What Anthropic found on its own tests:
+
+- **It depends on the task.** On 14 internal tests the factor ranged from 0.38 to 0.91. Work that splits into independent parts scales best.
+- **It depends on the target score.** A team of 100 reached half of its final score about 4 times faster than a team of 10, and used about 2.5 times the tokens. It reached 95% about 10 times faster, with about 1.14 times the tokens.
+- **A better model can beat a bigger team.** In one test, four Opus 5 agents made a training step about 1.4 times faster. One Opus 5.5 agent made it about 1.9 times faster.
+
+Four rules for your own test:
+
+1. **Fix the target score before the run.** Report it next to the factor. Without it, the factor has no meaning.
+2. **Report a team that never reached the target as "did not finish".** If you drop it, the factor looks better than it is. The function refuses to compute without its time.
+3. **Report cost next to speed:** tokens per finished task, for each team size.
+4. **Try one agent on a better model first.** It is the simplest system to debug. Run every setup several times, because one run per team size is only one sample.
+
 ---
 
 ## 14.6 Gate Architecture

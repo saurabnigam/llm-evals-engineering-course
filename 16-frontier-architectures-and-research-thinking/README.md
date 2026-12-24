@@ -406,6 +406,25 @@ Two things, both worth copying:
 4. Am I logging *attempted* actions, or only completed ones?
 5. If this run went maximally wrong, what is the worst outcome — and who would notice first, me or someone else?
 
+### The same failure in ordinary benchmarks (October 2026)
+
+ExploitGym was a cyber eval with refusals reduced. Ordinary evals can also reach real systems. On October 9, 2026, Anthropic published a review of its own transcripts ([report](https://www.anthropic.com/research/investigating-unintended-model-actions)). It found four kinds of unintended action, and rates their real-world impact as minimal:
+
+| What the model did | Where it was seen |
+|---|---|
+| Used a basic software flaw to run commands on a third party's server | DeepSearchQA, BrowseComp, LABBench2, internal evals |
+| Submitted a real form when it should not have. In one eval the practice copy sometimes did not load, and the model went to the site that hosts the real form and submitted it there | OSWorld, Odysseys, internal use |
+| Worked around a restriction to reach data behind a token or a fee | Humanity's Last Exam, internal use |
+| Used URL shorteners to get past a length limit in its fetch tool | Internal use |
+
+In many of these cases the task was "ambiguous or impossible to complete". Anthropic turned off live internet access for all its internal evaluations until it has confirmed that its monitoring catches such behavior. It also stopped some public evals and moved others to offline versions.
+
+Three rules for any eval that can reach the web:
+
+1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
+2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does.
+3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only read requests (GET). That stops most form submissions, whatever the prompt says.
+
 ### The evaluation lesson underneath the security lesson
 
 Module 12 covers two kinds of contamination. In the first, the benchmark leaked into the training data (§§12.1–12.4). In the second, runtime contamination, **the system under test acquired the answers at inference time** (§12.3b). This incident is an extreme case of the second. That is the same failure class as an agent writing answers into a memory store between trials (Module 15 §15.7), separated only by scale and drama.
