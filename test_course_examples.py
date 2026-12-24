@@ -328,6 +328,70 @@ class DataAgentExampleTests(unittest.TestCase):
             self.assertEqual(classify(answer, "int_paid", self.PARENTS), label, answer)
 
 
+class BenchmarkAuditExampleTests(unittest.TestCase):
+    README = ROOT / "12-eval-training-separation" / "README.md"
+
+    @staticmethod
+    def _exact_interval(successes, n, conf=0.95):
+        """Clopper-Pearson by bisection, so this test does not need scipy."""
+
+        def tail(p, ks):
+            return sum(comb(n, k) * p**k * (1 - p) ** (n - k) for k in ks)
+
+        def solve(rises):
+            low, high = 0.0, 1.0
+            for _ in range(60):
+                mid = (low + high) / 2
+                low, high = (low, mid) if rises(mid) > (1 - conf) / 2 else (mid, high)
+            return (low + high) / 2
+
+        lower = solve(lambda p: tail(p, range(successes, n + 1))) if successes else 0.0
+        upper = 1 - solve(lambda q: tail(1 - q, range(successes + 1))) if successes < n else 1.0
+        return lower, upper
+
+    def _load(self):
+        return load_symbols(
+            self.README,
+            "audit_graders",
+            "earned_rate",
+            namespace={"clopper_pearson": self._exact_interval},
+        )
+
+    def test_published_graders_fail_in_the_three_ways_described(self):
+        audit_graders, _ = self._load()
+        fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
+        (source,) = [f for f in fences if "GRADERS = {" in f]
+        scope = {"audit_graders": audit_graders}
+        exec(compile(source, "module-12-audit", "exec"), scope)  # noqa: S102 - our own text
+        self.assertEqual(
+            scope["found"],
+            {
+                "passes bad work": ["no error word"],
+                "fails correct work": ["exact text"],
+                "crashes": ["last number"],
+                "not audited": [],
+            },
+        )
+        self.assertEqual((scope["floor"], scope["ceiling"]), (0.25, 0.75))
+
+    def test_a_task_without_examples_is_not_reported_as_clean(self):
+        audit_graders, _ = self._load()
+        found, _, _ = audit_graders({"no bad": (bool, ["x"], []), "no good": (bool, [], [""])})
+        self.assertEqual(found["not audited"], ["no bad", "no good"])
+
+    def test_shortcut_audit_table(self):
+        _, earned_rate = self._load()
+
+        def percent(values):
+            return [round(100 * v, 1) for v in values]
+
+        reported, earned, _ = earned_rate(494, 960, 494, 331)
+        self.assertEqual(percent([reported, earned]), [51.5, 17.0])
+        reported, earned, interval = earned_rate(494, 960, 50, 33)
+        self.assertEqual(percent([reported, earned, *interval]), [51.5, 17.5, 10.9, 25.1])
+        self.assertEqual(round(100 * self._exact_interval(0, 50)[1]), 7)
+
+
 class CIAggregationExampleTests(unittest.TestCase):
     README = ROOT / "07-cicd-integration" / "README.md"
 

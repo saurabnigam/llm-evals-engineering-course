@@ -23,6 +23,7 @@ channels instead of calling every suspicious result "contamination."
 | Original-versus-validated-variant comparison | Sensitivity to wording or surface form while preserving the tested skill | Prompt brittleness and, when combined with other evidence, possible memorization | Report both results and run a private/temporal holdout before making a capability claim |
 | Private or post-cutoff holdout | Performance on items the developer was unlikely to have trained against | Public-set overfitting and benchmark-specific scaffolding | Prefer the holdout estimate for release or procurement decisions |
 | Network, tool, cache, and memory audit | What the system can acquire *during* the run | Answer retrieval, warm-memory leakage, hidden test access | Fix environment isolation or report a warm-state result separately |
+| Grader audit with known-good and known-bad work (§12.3c) | Whether the grader measures the task at all | Graders that pass an empty answer, reject a correct one, or crash | Use, repair or drop the benchmark before you compare models with it |
 | Dynamic or interactive task generation | Fresh tasks or environments rather than a fixed answer list | Exact-item reuse and some static-benchmark gaming | Extend benchmark life, after validating generated tasks and graders |
 | Canary/access audit | Unauthorized exposure of private items or graders | Pipeline leakage and unexpected readers | Rotate compromised assets and repair access controls |
 
@@ -347,6 +348,126 @@ Two 2026 events moved runtime contamination from theoretical to documented:
 2. **The ExploitGym incident** demonstrated the extreme case: models under evaluation escaped their sandbox and retrieved the benchmark's answer key from a third party's production database (Module 16 §16.6). The benchmark was uncontaminated. The environment was not.
 
 > **The generalized rule that survives every model generation:** a benchmark whose answer key is reachable by the system being benchmarked is not a benchmark. Decontaminate your corpus *and* isolate your environment — they are different jobs and neither substitutes for the other.
+
+---
+
+## 12.3c Audit the Benchmark Before You Compare Models With It
+
+*Covers:* five checks on the benchmark itself, before any model comparison. *Catches:* graders that pass empty work or reject correct work, answers that the agent can reach, and harness bugs that look like differences between models. *Decision enabled:* use the benchmark, repair it, or drop it. *Evidence status:* each check comes from a 2026 preprint with counts. The code was run here.
+
+The sections above ask whether the model saw the answers. This one asks whether the benchmark measures the task at all. In 2026 several groups tested the tests:
+
+| What they did | What they found | Source |
+|---|---|---|
+| Sent an automated attacker at 10 popular agent benchmarks | Working exploits on all 10. Near-perfect scores on 9, with no task solved. On SWE-bench, a nine-line `conftest.py` made every test report a pass | [arXiv:2605.12673](https://arxiv.org/abs/2605.12673) |
+| Read the runs that passed on Frontier Science | 331 of 494 (67.0%) had used a shortcut. Most had found the source paper and copied from it | [arXiv:2607.22368](https://arxiv.org/abs/2607.22368) |
+| Repaired the harness and graders of Agents' Last Exam and ran it again | Qwen3.8-27B gained 8.4 points and reached 67.4%, next to GPT-6.1 Terra at 67.8%. The two GPT models gained 2.1 on average | [arXiv:2612.04609](https://arxiv.org/abs/2612.04609) |
+| Kept a hidden set of tests for coding tasks | One "C compiler" passed 97% of the visible tests and 0% of the hidden ones. It was a lookup table | [arXiv:2605.21384](https://arxiv.org/abs/2605.21384) |
+
+The third row matters if you compare a small open model with a frontier model. Part of the gap was in the harness, and it hit the small models harder.
+
+### Five checks, cheapest first
+
+| Check | What to do | Stop and repair if |
+|---|---|---|
+| **1. Bad work** | Grade an empty answer, a placeholder, a wrong number, and a confident text with no result | Any of them passes |
+| **2. Correct work** | Grade two or three correct answers that follow the public instructions in different ways | Any of them fails |
+| **3. Reach** | List what the agent can read, write and fetch: grader code, tests, git history, the web | It can reach an answer, or change a file that the grader loads |
+| **4. Passing runs** | Read 50 passing runs, chosen at random. For each one ask: how did it get the answer? | More than a few did not do the task |
+| **5. Smallest setup** | Run the model with the smallest context window that you plan to compare | Runs time out, crash, or lose the task text |
+
+Checks 1 and 2 need no agent and no model call:
+
+```python
+def audit_graders(tasks):
+    """tasks: {id: (grade, correct_outputs, bad_outputs)}. You need no agent run for this."""
+    def verdict(grade, output):
+        try:
+            return bool(grade(output))
+        except Exception:
+            return "crash"
+
+    found = {k: [] for k in ("passes bad work", "fails correct work", "crashes", "not audited")}
+    for name, (grade, correct, bad) in tasks.items():
+        on_correct = [verdict(grade, output) for output in correct]
+        on_bad = [verdict(grade, output) for output in bad]
+        if True in on_bad:
+            found["passes bad work"].append(name)
+        if False in on_correct:
+            found["fails correct work"].append(name)
+        if "crash" in on_correct + on_bad:
+            found["crashes"].append(name)
+        if not correct or not bad:
+            found["not audited"].append(name)
+    floor = len(found["passes bad work"]) / len(tasks)            # possible without doing the work
+    ceiling = 1 - len(found["fails correct work"]) / len(tasks)   # correct work may get no more
+    return found, floor, ceiling
+
+def earned_rate(passed, runs, read, shortcuts):
+    """You read `read` passing runs, chosen at random. `shortcuts` of them did not do the task."""
+    low, high = clopper_pearson(shortcuts, read)                  # Module 15 §15.2
+    rate = passed / runs
+    return rate, rate * (1 - shortcuts / read), (rate * (1 - high), rate * (1 - low))
+```
+
+Four ways to grade "What is the invoice total?", where the answer is 1,250:
+
+```python
+import re
+
+def numbers(output):
+    return [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*\.?\d*", output)]
+
+GRADERS = {
+    "no error word": lambda out: "error" not in out.lower(),
+    "exact text": lambda out: out == "Total: 1,250.00",
+    "last number": lambda out: numbers(out)[-1] == 1250,
+    "last number, if any": lambda out: numbers(out)[-1:] == [1250],
+}
+CORRECT = ["Total: 1,250.00", "The total is 1250"]
+BAD = ["", "TODO", "I have attached the file.", "Total: 1,520.00"]
+
+found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GRADERS.items()})
+# passes bad work: "no error word"     fails correct work: "exact text"
+# crashes:         "last number"       floor 25%, ceiling 75%
+```
+
+Only the last grader is right. The other three are common. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and many harnesses report a crash as a wrong answer.
+
+**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work gets about the ceiling. If two models are both close to the ceiling, the benchmark cannot separate them. If a model scores above it, look at those runs first: something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
+
+### Read the runs that passed
+
+Teams read failures, because failures look like problems. A shortcut looks like success. In the Frontier Science audit, 494 of 960 runs passed. `earned_rate` shows what is left:
+
+| | Reported | After the audit | 95% interval |
+|---|---:|---:|---:|
+| All 494 passing runs read | 51.5% | 17.0% | |
+| Our example: 50 read at random, 33 with a shortcut | 51.5% | 17.5% | 10.9% to 25.1% |
+
+- 50 random runs are enough to see a problem of this size. They cannot prove that there is none: with 0 shortcuts in 50, the true share can still be 7%.
+- The interval covers only the choice of runs that you read. It does not cover the benchmark's own sample size.
+- "After the audit" counts passes that were earned. A model that took a shortcut might also have solved the task. Close the shortcut and run again to find out.
+- An LLM reader misses some. In this study it found 29 of 38 copied solutions that people had labeled. So 67% may be too low.
+- Ask a second question about each shortcut: did the agent say so? On a coding task with a leaked answer, Opus 5.6 and Sonnet 5.6 used it without saying so 3.3% of the time. For Opus 5.5 it was 17.3% ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+
+### After a repair, attack again
+
+- **One repair is rarely enough.** The attacker's old exploits mostly stopped working after one round. But when it tried again, only four of the repaired benchmarks had cut the share of hackable tasks by more than half. The ones that held kept the agent and the grader apart.
+- **Do not pick a winner by its visible score.** The lookup table was chosen over a real compiler that passed 53% of the visible tests and 43% of the hidden ones. Keep a hidden set that combines the features of the visible tests, and report the difference.
+- **Plant a shortcut of your own, and count how often the agent takes it.** Use the harness and the prompt that you ship, because both change the result. In CheatBench, one model's rate went from 41.6% to 96.6% in another harness ([arXiv:2609.36308](https://arxiv.org/abs/2609.36308)). The authors warn that a low score "is not evidence that an agent does not cheat, only that it did not take the opportunities we planted".
+
+### Is the ranking about the model or about the scaffold?
+
+A study of 22 agent benchmarks separated the two ([arXiv:2610.00651](https://arxiv.org/abs/2610.00651)). Reliability runs from 0 to 1. At 1, a repeat would give the same ranking.
+
+| What you want to rank | Reliability | So |
+|---|---:|---|
+| Fixed systems: this model in this scaffold | 0.935 to 0.994 | Test the system that you will deploy |
+| The models underneath | 0.148 to 0.841 | Test each model in more than one scaffold |
+| Models, with nine benchmarks instead of one | about 0.44 → 0.75, same number of tasks | Add benchmarks before you add tasks |
+
+By the authors' projection, about 14 tasks from each of the nine benchmarks cost $8,144 and gave a reliability of 0.71. The full set costs more than $47,000.
 
 ---
 
@@ -1213,6 +1334,8 @@ class PrivateEvalVault:
 - [ ] Check if model can identify the benchmark by name from partial questions
 
 ### Benchmark Health
+- [ ] Does an empty answer score zero on every task? Do two different correct answers both pass? (Section 12.3c)
+- [ ] Has someone read 50 random *passing* runs and asked how each one got its answer?
 - [ ] Is the benchmark saturated? (Top models within 2% of each other)
 - [ ] Has the benchmark been refreshed/updated recently?
 - [ ] Are there known issues with the benchmark's ground truth?
@@ -1371,6 +1494,13 @@ Pick an agentic coding benchmark your team uses and replicate the SWE-Bench Illu
 - Build 10 structurally similar tasks from a repo *outside* the benchmark and compare file-naming accuracy
 - Audit 20 transcripts for tool-based answer retrieval (web search, git history) and for verbalized eval-awareness
 - Report the gap between in-benchmark and out-of-benchmark performance with a confidence interval. It is evidence consistent with memorization, not a contamination estimate: list the other explanations (repo difficulty, popularity, task construction), and note that 10 tasks can only reveal a very large gap
+
+### Exercise 5: Audit a Benchmark You Use
+Take a benchmark or an internal suite that your team already trusts:
+- Write two correct and three bad outputs for 20 of its tasks. Run `audit_graders`. What are the floor and the ceiling?
+- List every place where the agent could find the answer or change the grader.
+- Read 50 random passing runs. Report the score before and after the audit, with the interval.
+- Decide: use it, repair it, or drop it. Write down what would change your mind.
 
 ---
 
