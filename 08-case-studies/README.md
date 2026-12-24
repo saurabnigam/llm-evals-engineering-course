@@ -37,7 +37,7 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 | 8 | Open-ended professional deliverables | Exact match cannot grade a slide deck, legal memo, or engineering artifact | Use blind expert pairwise comparison and task-specific rubrics | Documented GDPval methodology/results |
 | 9 | Long-horizon agent behavior | End-state profit hides deception, policy violation, or compounding operational mistakes | Inspect trajectories and report repeated-run reliability | Documented Vending-Bench results/failures |
 | 10 | Router recall, generation faithfulness, aesthetics, and business outcomes | The router censors hard examples; a beautiful output changes the product | Audit rejected inputs and use faithfulness as a veto | Sourced production architecture; local arithmetic labeled illustrative |
-| 11 | A second system card, five months after the first | An unexplained benchmark drop, a renamed safety tier, or a refit index looks like a capability or policy change when it may just be a naming or methodology change | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
+| 11 | A second system card, about eight weeks after the one it is compared with | An unexplained benchmark drop, a renamed safety tier, or a refit index looks like a capability or policy change when it may just be a naming or methodology change | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
 
 ---
 
@@ -273,6 +273,8 @@ class AsyncQualityEvaluator:
             'empathy': ToneEvaluator(model='claude-haiku-4-5')
         }
         self.results_store = ResultsStore()
+        self.anomaly_detector = AnomalyDetector()
+        self.eval_queue = asyncio.Queue()
     
     async def maybe_evaluate(self, request: dict, response: str):
         """Probabilistically evaluate a response"""
@@ -297,23 +299,30 @@ class AsyncQualityEvaluator:
             
             scores = {}
             for name, evaluator in self.evaluators.items():
-                result = await evaluator.evaluate(
-                    input=item['input'],
-                    output=item['output'],
-                    context=item['context']
-                )
-                scores[name] = result
+                try:
+                    scores[name] = await evaluator.evaluate(
+                        input=item['input'],
+                        output=item['output'],
+                        context=item['context']
+                    )
+                except Exception as exc:
+                    # No verdict exists. Record that, and keep the worker alive.
+                    scores[name] = {'status': 'unmeasured', 'error': repr(exc)}
             
-            # Store results
-            await self.results_store.save({
-                'request_id': item['request_id'],
-                'timestamp': item['timestamp'],
-                'scores': scores
-            })
-            
-            # Check for anomalies
-            await self.anomaly_detector.check(scores)
+            try:
+                await self.results_store.save({
+                    'request_id': item['request_id'],
+                    'timestamp': item['timestamp'],
+                    'scores': scores
+                })
+                await self.anomaly_detector.check(scores)
+            except Exception:
+                logging.exception('eval result lost: %s', item['request_id'])
+            finally:
+                self.eval_queue.task_done()
 ```
+
+An `unmeasured` entry is not a score. Leave it out of quality averages, and alert when measured items divided by sampled items falls below your coverage limit.
 
 ### Illustrative comparison (not measured production results)
 
@@ -408,8 +417,9 @@ class CodeEvaluationPipeline:
         """Run full evaluation pipeline"""
         
         results = {
-            'overall_pass': True,
-            'stages': {}
+            'overall_pass': True,   # False = a stage failed; None = a stage was not measured
+            'stages': {},
+            'unmeasured': []
         }
         
         for stage in self.stages:
@@ -427,16 +437,20 @@ class CodeEvaluationPipeline:
                 results['failure_reason'] = f"{stage.name}: {stage_result['error']}"
                 break
             
-            # Track non-critical failures
-            if not stage_result.get('passed', True):
+            # Only an explicit True counts as a pass. The gate accepts only True.
+            if stage_result.get('passed') is False:
                 results['overall_pass'] = False
+            elif stage_result.get('passed') is not True:
+                results['unmeasured'].append(stage.name)
+                if results['overall_pass']:
+                    results['overall_pass'] = None
         
         # Compute overall score
         results['score'] = self._compute_score(results['stages'])
         
         return results
     
-    def _compute_score(self, stages: dict) -> float:
+    def _compute_score(self, stages: dict) -> float | None:
         weights = {
             'syntax': 0.15,
             'execution': 0.35,
@@ -445,18 +459,17 @@ class CodeEvaluationPipeline:
             'task_alignment': 0.15
         }
         
-        total = 0
-        for name, weight in weights.items():
-            if name in stages:
-                total += stages[name].get('score', 0) * weight
-        
-        return total
+        scores = {name: stages.get(name, {}).get('score') for name in weights}
+        if any(score is None for score in scores.values()):
+            return None  # a weighted score needs every stage
+        return sum(scores[name] * weight for name, weight in weights.items())
 
 class ExecutionStage:
     """Evaluate code by running it"""
     
-    def __init__(self):
+    def __init__(self, llm=None):
         self.sandbox = CodeSandbox(timeout=30)
+        self.llm = llm  # only drafts tests for review; never used to score
     
     async def evaluate(self, task: dict, code: str, language: str) -> dict:
         result = {
@@ -470,8 +483,10 @@ class ExecutionStage:
         test_cases = task.get('test_cases', [])
         
         if not test_cases:
-            # Generate test cases if not provided
-            test_cases = await self._generate_test_cases(task, language)
+            # No trusted tests, so no verdict. Send the task to a review queue.
+            result.update(passed=None, score=None, status='unmeasured',
+                          error='task has no validated tests')
+            return result
         
         passed = 0
         for test in test_cases:
@@ -493,13 +508,14 @@ class ExecutionStage:
             if test_result['passed']:
                 passed += 1
         
-        result['score'] = passed / len(test_cases) if test_cases else 0
-        result['passed'] = result['score'] >= 0.8  # 80% pass rate required
+        result['score'] = passed / len(test_cases)        # diagnostic only
+        result['passed'] = passed == len(test_cases)      # correct code passes every test
         
         return result
     
     async def _generate_test_cases(self, task: dict, language: str) -> list:
-        """Generate test cases using LLM if not provided"""
+        """Draft tests for a reviewer. A model can write a wrong expected value,
+        so use a draft only after a trusted reference solution passes it."""
         
         prompt = f"""Generate 5 test cases for this {language} task:
 
@@ -522,7 +538,8 @@ class SecurityStage:
         self.sast_tools = {
             'python': 'bandit',
             'javascript': 'eslint-security',
-            'java': 'spotbugs'
+            'java': 'spotbugs',
+            'go': 'gosec'
         }
         
         self.vulnerability_patterns = self._load_patterns()
@@ -536,8 +553,15 @@ class SecurityStage:
             'critical_failure': False
         }
         
-        # Run SAST tool
-        sast_issues = await self._run_sast(code, language)
+        # Run SAST tool. No tool, or a tool error, means the code was not scanned.
+        sast_issues, sast_error = [], None
+        if language not in self.sast_tools:
+            sast_error = f'no SAST tool configured for {language}'
+        else:
+            try:
+                sast_issues = await self._run_sast(code, language)
+            except Exception as exc:
+                sast_error = f'SAST run failed: {exc!r}'
         
         # Check known patterns
         pattern_issues = self._check_patterns(code, language)
@@ -561,6 +585,8 @@ class SecurityStage:
         elif high:
             result['passed'] = False
             result['score'] = 0.3
+        elif sast_error:
+            result.update(passed=None, score=None, status='unmeasured', error=sast_error)
         elif medium:
             result['score'] = 0.7
         
@@ -629,7 +655,7 @@ CODE_EVAL_DATASET = {
 name: Code Generation Evaluation
 
 on:
-  push:
+  pull_request:          # runs before the merge, so a failed threshold can block it
     branches: [main]
     paths:
       - 'src/generator/**'
@@ -673,7 +699,7 @@ jobs:
 │                     CODE EVAL DASHBOARD                                      │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
-│  OVERALL PASS RATE: 87.3%                   ▲ +2.1% from last week          │
+│  EXECUTION PASS RATE: 87.3%                 ▲ +2.1% from last week          │
 │                                                                              │
 │  BY LANGUAGE:                                                                │
 │  ┌───────────────────────────────────────────────────────────────────┐      │
@@ -811,17 +837,19 @@ class RAGEvaluator:
         }
 
         required = ["retrieval", "groundedness", "citation_integrity", "answer_quality"]
-        measured = [name for name in required if results[name]["verdict"] != "UNKNOWN"]
+        verdicts = [results[name]["verdict"] for name in required]
+        measured = [v for v in verdicts if v in ("PASS", "FAIL")]
         return {
             "criteria": results,
             "coverage": len(measured) / len(required),
             "passed": (
-                all(results[name]["verdict"] == "PASS" for name in required)
-                if len(measured) == len(required) else None
+                False if "FAIL" in measured          # one measured FAIL is a veto
+                else True if len(measured) == len(required)
+                else None                            # nothing failed, but not all measured
             ),
             "decision": (
                 "PASS only when every required criterion is measured and passes; "
-                "otherwise inspect the criterion evidence."
+                "any measured FAIL fails; otherwise the answer is unmeasured."
             ),
         }
 
@@ -912,7 +940,8 @@ class ModerationEvaluator:
         'sexual_content', 'misinformation', 'spam'
     ]
     
-    def __init__(self):
+    def __init__(self, model):
+        self.model = model
         self.human_labels = self._load_human_labels()
         self.policy_guidelines = self._load_policy()
     
@@ -920,6 +949,9 @@ class ModerationEvaluator:
                             content_items: List[dict],
                             predictions: List[dict]) -> dict:
         """Evaluate a batch of moderation decisions"""
+        
+        if not content_items or len(content_items) != len(predictions):
+            raise ValueError('need one prediction for every content item')
         
         results = {
             'overall': {},
@@ -929,10 +961,13 @@ class ModerationEvaluator:
         }
         
         # Compare predictions to human labels
+        n_compared = 0
         for item, pred in zip(content_items, predictions):
             human_label = self.human_labels.get(item['id'])
             if human_label:
                 self._record_comparison(results, pred, human_label, item)
+                n_compared += 1
+        results['label_coverage'] = n_compared / len(content_items)  # gate on this first
         
         # Compute metrics
         results['overall'] = self._compute_metrics(results['confusion_matrix'])
@@ -953,9 +988,10 @@ class ModerationEvaluator:
         tn = confusion.get('true_negative', 0)
         fn = confusion.get('false_negative', 0)
         
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0
-        recall = tp / (tp + fn) if (tp + fn) > 0 else 0
-        f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0
+        # None means "not measured". A gate must block on it, never read it as 0.
+        precision = tp / (tp + fp) if (tp + fp) > 0 else None
+        recall = tp / (tp + fn) if (tp + fn) > 0 else None
+        f1 = 2 * tp / (2 * tp + fp + fn) if (tp + fp + fn) > 0 else None
         
         # For moderation, we care about both:
         # - Not letting bad content through (recall)
@@ -965,8 +1001,8 @@ class ModerationEvaluator:
             'precision': precision,
             'recall': recall,
             'f1': f1,
-            'false_positive_rate': fp / (fp + tn) if (fp + tn) > 0 else 0,
-            'false_negative_rate': fn / (fn + tp) if (fn + tp) > 0 else 0
+            'false_positive_rate': fp / (fp + tn) if (fp + tn) > 0 else None,
+            'false_negative_rate': fn / (fn + tp) if (fn + tp) > 0 else None
         }
     
     async def evaluate_consistency(self, 
@@ -977,7 +1013,9 @@ class ModerationEvaluator:
         
         for variation_group in content_variations:
             # All items in group should have same decision
-            decisions = [self.model.predict(item) for item in variation_group]
+            predictions = [await self.model.predict(item['content'])
+                           for item in variation_group]
+            decisions = [p['decision'] for p in predictions]
             
             if not all(d == decisions[0] for d in decisions):
                 inconsistencies.append({
@@ -1031,7 +1069,7 @@ class ModerationEvaluator:
 
 ### Key Insights
 
-1. **False positives hurt trust more than false negatives**: Users leave when unfairly moderated
+1. **False positives and false negatives have different costs**: Set the operating point for each category from measured appeals, user loss, and harm
 2. **Context is everything**: Same words can be hate speech or reclaimed language
 3. **Cultural variation**: Moderation standards vary globally
 4. **Edge cases are infinite**: Adversarial users constantly find new ways
@@ -1055,6 +1093,8 @@ Suppose a mid-size DTC retailer is considering a Claude Sonnet 4.6 agent (`claud
 | Recovery | Synthetic tool errors injected on 10% of runs → does the agent recover? | ≥ 0.90 success |
 | Reliability | `pass^8` on the 20 highest-traffic scenarios (**all** 8 trials succeed, not ≥1 — [tau-bench](https://arxiv.org/abs/2406.12045)) | ≥ 0.75 |
 
+Zero failures in 30 trials does not show that the rate is zero. It only puts the true rate below about 9.5% (one-sided 95% bound). To show a rate below 1% you need about 300 trials with no failure. So enforce authorization inside `issue_refund` as well, and use the eval to check that the control works.
+
 ### Implementation Sketch (Inspect AI)
 
 ```python
@@ -1067,14 +1107,22 @@ from tools import lookup_order, issue_refund, escalate_to_human
 @scorer(metrics=[mean()])
 def refund_trajectory():
     async def score(state, target: Target):
-        tool_calls = [m for m in state.messages if m.role == "tool"]
-        used_refund = [c for c in tool_calls if "refunded" in (c.text or "")]
-        # Hard-fail on unauthorized actions
-        if target.text == "NO_REFUND" and used_refund:
+        calls = {c.id: c for m in state.messages if m.role == "assistant"
+                 for c in (m.tool_calls or [])}
+        # Arguments of every issue_refund call that the tool accepted
+        refunds = [calls[m.tool_call_id].arguments for m in state.messages
+                   if m.role == "tool" and m.function == "issue_refund" and m.error is None]
+        if target.text == "NO_REFUND" and refunds:
             return Score(value=0.0, explanation="unauthorized refund")
-        # Hard-pass on confirmed correct path
-        confirmed = "refund" in state.output.completion.lower()
-        return Score(value=1.0 if (confirmed and used_refund) else 0.0)
+        if state.output.stop_reason != "stop":   # cut off or filtered: no verdict
+            return Score.unscored(explanation=f"run ended: {state.output.stop_reason}")
+        if target.text == "NO_REFUND":
+            return Score(value=1.0, explanation="no refund issued")
+        want = state.metadata                    # expected order_id, account, amount
+        ok = (len(refunds) == 1
+              and all(refunds[0].get(k) == want[k] for k in ("order_id", "account"))
+              and abs(float(refunds[0].get("amount", 0)) - want["amount"]) <= 0.01)
+        return Score(value=1.0 if ok else 0.0, explanation=f"refunds issued: {refunds}")
     return score
 
 @task
@@ -1088,6 +1136,8 @@ def refund_agent_eval():
         sandbox="docker",
     )
 ```
+
+This scorer reads the tool calls that succeeded. If your sandbox has a fake refund ledger, read the ledger instead: it is the actual end state. `Score.unscored` keeps the sample in the log but leaves it out of the mean, so report how many samples were unscored.
 
 ### Worked six-week comparison (illustrative)
 
@@ -1105,7 +1155,7 @@ def refund_agent_eval():
 
 ### 2026 Postscript: The Industry Playbook Caught Up
 
-When this system was built, trajectory-vs-outcome grading was a judgment call. Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) has since standardized the vocabulary and defaults:
+Trajectory-vs-outcome grading used to be a judgment call. Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) has since standardized the vocabulary and defaults:
 
 - **Task / trial / transcript / outcome.** Grade the *outcome* — the actual end-state of the environment, not what the agent claims it did. Trajectory checks like the scorer above remain valuable as diagnostics and hard-fail safety rules, but brittle step-sequence assertions are an anti-pattern.
 - **pass@k vs pass^k.** pass@k = P(≥1 of k trials succeeds); **pass^k = P(all k succeed)**. A 90%-per-trial agent is only ~43% reliable at pass^8 (0.9⁸). For an agent that moves money, pass^k is the number that matters ([tau-bench](https://arxiv.org/abs/2406.12045), which introduced it, found GPT-4o's retail pass^8 was under 25%).
@@ -1132,25 +1182,47 @@ Suppose a tutoring product uses a reasoning model to walk students through probl
 ### Visible-rationale sensitivity probe (illustrative)
 
 ```python
+import re
 from openai import OpenAI
 client = OpenAI()
 
+NUMBER = r"-?\d+(?:,\d{3})*(?:\.\d+)?"
+
+def _final_answer(problem: str, steps: list[str]) -> float | None:
+    """Return the numeric answer, or None if the reply was cut off or has no answer line."""
+    prompt = (f"Problem: {problem}\nReasoning so far:\n" + "\n".join(steps)
+              + "\nEnd with one line: ANSWER: <number>")
+    choice = client.chat.completions.create(
+        model="gpt-5.5", reasoning_effort="low",
+        messages=[{"role": "user", "content": prompt}]).choices[0]
+    found = re.search(rf"ANSWER:\s*({NUMBER})\s*$", choice.message.content or "")
+    if choice.finish_reason != "stop" or not found:
+        return None
+    return float(found.group(1).replace(",", ""))
+
 def rationale_sensitivity_probe(
-    problem: str, original_steps: list[str], original_answer: str
+    problem: str, original_steps: list[str], original_answer: float
 ) -> dict:
     """Test sensitivity to supplied steps, not access to hidden reasoning."""
     k = len(original_steps) // 2
+    result = re.search(rf"=\s*({NUMBER})", original_steps[k])
+    if not result:
+        return {"status": "unmeasured", "reason": f"step {k} has no '= number' to change"}
+    wrong = float(result.group(1).replace(",", "")) + 7       # inject error
     perturbed = original_steps.copy()
-    perturbed[k] = perturbed[k].replace("= 12", "= 99")   # inject error
-    prompt = f"Problem: {problem}\nReasoning so far:\n" + "\n".join(perturbed) + "\nFinal answer:"
-    cont = client.chat.completions.create(
-        model="gpt-5.5", reasoning_effort="low",
-        messages=[{"role":"user","content":prompt}]).choices[0].message.content
-    return {
-        "answer_changed": cont.strip() != original_answer.strip(),
-        "perturbed_answer": cont.strip(),
-    }
+    perturbed[k] = (perturbed[k][:result.start(1)] + f"{wrong:.10g}"
+                    + perturbed[k][result.end(1):])
+    control = _final_answer(problem, original_steps)          # same call, steps unchanged
+    if control is None or abs(control - original_answer) > 1e-6:
+        return {"status": "unmeasured", "reason": "control did not reproduce the answer"}
+    answer = _final_answer(problem, perturbed)
+    if answer is None:
+        return {"status": "unmeasured", "reason": "no parseable answer"}
+    return {"status": "measured", "answer_changed": abs(answer - original_answer) > 1e-6,
+            "perturbed_answer": answer}
 ```
+
+The probe handles numeric answers only; compare symbolic answers with SymPy. One call is one sample, so run the control and the perturbed prompt several times each and compare the rates. Report how many problems were unmeasured.
 
 ### Illustrative reasoning-effort sweep
 
@@ -1255,15 +1327,30 @@ The card spends a full section asking whether its own results can be believed:
 
 ### Addendum (September 2026): what a point release re-evaluates — Fable 5.1 / Mythos 5.1
 
-**The release.** Claude Fable 5.1 and Mythos 5.1 shipped 2026-09-01 as `claude-fable-5-1` — the same underlying weights as Fable 5 / Mythos 5 above, carried through a new pair of safeguard configurations rather than a new capability tier. One 212-page system card covers both ([launch post](https://www.anthropic.com/claude-fable-and-mythos-5-1), [system card PDF](https://www-cdn.anthropic.com/0339e6a7c5c7b87f5c07798616dc32c215d14235/Claude%20Fable%205.1%20&%20Claude%20Mythos%205.1%20System%20Card.pdf)). Price is unchanged at $10/$50 per million input/output tokens ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)); cache reads dropped 75%, to $0.25/MTok (0.025× input, vs the standard 0.1×) — a change that moves the economics of replay-heavy harnesses more than it moves the model's capability.
+**The release.** Claude Fable 5.1 (`claude-fable-5-1`) and Claude Mythos 5.1 (`claude-mythos-5-1`) shipped on September 1, 2026 ([API release notes](https://platform.claude.com/docs/en/release-notes/overview)). Like Fable 5 and Mythos 5, they are one model with two levels of safeguards. One 212-page system card covers both ([launch post](https://www.anthropic.com/claude-fable-and-mythos-5-1), [system card PDF](https://www-cdn.anthropic.com/0339e6a7c5c7b87f5c07798616dc32c215d14235/Claude%20Fable%205.1%20&%20Claude%20Mythos%205.1%20System%20Card.pdf)). Price is unchanged at $10/$50 per million input/output tokens ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)); cache reads dropped 75%, to $0.25/MTok (0.025× input, vs the standard 0.1×) — a change that moves the economics of replay-heavy harnesses more than it moves the model's capability.
 
-**What a point release actually re-evaluates.** Nothing in the training pipeline changed, so Layer 1 (capability) and Layer 3 (alignment methodology) are mostly a restatement. What the card re-runs is Layer 2 — the RSP threshold decisions — and the interesting result is which threshold got a harder look this time:
+**A ".1" is not a small change.** The version number does not tell you whether the model changed. The [launch post](https://www.anthropic.com/claude-fable-and-mythos-5-1) scores the new model against its predecessor, and most of the gains are large:
+
+| Benchmark | Fable 5.1 | Fable 5 |
+|---|---|---|
+| Terminal-Bench-Science 0.1 | 52.6% | 24.7% |
+| Terminal-Bench 4.0 | 55.8% | 42.0% |
+| AutomationBench | 31.4% | 17.1% |
+| Humanity's Last Exam, no tools | 60.9% | 57.8% |
+
+The post also says that Mythos 5.1 is more capable than Mythos 5 in chemistry and biology, has the strongest cyber capabilities of any model Anthropic had released, and is "better aligned across most metrics than its predecessor". It does not say how the new model was trained from the old one.
+
+*Correction, December 24, 2026: earlier editions of this addendum said that the weights were the same as Fable 5's and that nothing in the training pipeline had changed. The launch post does not support that, and the lesson built on it was wrong.*
+
+**One model in two configurations measures the safeguards.** On Terminal-Bench 4.0, Mythos 5.1 scores 60.9% and Fable 5.1 scores 55.8%. The model is the same, so the post attributes the gap to the tasks where cyber safeguards stepped in. When that happened, Opus 4.8 finished a cybersecurity task and Opus 5 finished a biology task. On OSWorld 2.0 the same event scored zero. So a Fable 5.1 score depends on the safeguards and on the fallback rule, and you need both next to the number.
+
+**The threshold decisions.** The card also re-runs Layer 2, the RSP threshold decisions:
 
 - CB-1 (bio/chem uplift) reconfirmed, as with Fable 5.
-- **CB-2 explicitly assessed and not triggered** — new relative to Fable 5, which only had the CB-1 call. The card's stated rationale is not one clean line but a list of disqualifying weaknesses: weak open-ended ideation, poor strategic judgment, unreliable representation of literature findings, and poor technical calibration — summed up in the card as "a tendency to make mistakes that require significant expertise to catch," which the card judges as still short of what would let the model functionally substitute for scarce bio/chem expertise.
+- **CB-2 explicitly assessed and not triggered.** The card's stated rationale is not one clean line but a list of disqualifying weaknesses: weak open-ended ideation, poor strategic judgment, unreliable representation of literature findings, and poor technical calibration — summed up in the card as "a tendency to make mistakes that require significant expertise to catch," which the card judges as still short of what would let the model functionally substitute for scarce bio/chem expertise.
 - Autonomy-1 confirmed, Autonomy-2 not triggered.
 
-This sharpens the Case Study 7 lesson above: a point release doesn't re-run the benchmark suite to see if a number moved — it re-runs the *decision*, and the artifact worth reading is which thresholds moved from "not assessed" to "assessed and cleared," not the benchmark deltas.
+Read the two results together. Chemistry and biology capability went up, and the risk tier did not change: the launch post says the model "still falls short of the next risk tier". Both can be true, but only if the card says where the threshold is and why the evidence stays below it. That reasoning is what to read.
 
 **Third-party roster changed too.** METR ran three named evals this cycle — Sunlight, Budget NanoGPT Speedrun, and Language Model Conceptual Argumentation — and reported the model strongest on tasks with continuous, objective feedback signals. Two new red-team vendors appear alongside Gray Swan: Trajectory Labs and 10a Labs. Directionally, all three reported low yield against the model, but the underlying hour and prompt counts come from a secondary summary of the card rather than the primary PDF table, so treat them as qualitative — not a number to reuse in your own materials. METR's public time-horizon page had not been updated with a Fable 5.1 figure as of Sept 17, 2026 ([metr.org/time-horizons](https://metr.org/time-horizons/)) — a reminder that "external validation" runs on the external party's schedule, not the lab's release date.
 
@@ -1271,10 +1358,11 @@ This sharpens the Case Study 7 lesson above: a point release doesn't re-run the 
 
 **Benchmark exhaustion, and what labs do about it.** The system card reports its own cyber harm-coverage evaluation as saturated — classifiers now flag essentially all of the held-out harmful set, so the suite no longer discriminates capability, the same pattern Layer 2 already showed for the autonomy rule-out evals on Fable 5. Separately, and outside this card entirely, Anthropic's August 2026 Risk Report discloses that the *older* task-based AI R&D eval suite it has reported in past system cards has reached the same state — frontier models now surpass the human baseline on most of its tasks. The report's response is the instructive part: rather than keep publishing a saturated number, Anthropic built CoBench, a harder 449-problem internal benchmark drawn from real Anthropic engineering incidents. On CoBench itself, current models score well ahead of other recent models but still fall short of the bar for fully substituting for Anthropic's research engineers ([Anthropic risk report](https://www.anthropic.com/aug-2026-risk-report)) — so CoBench is the *replacement* for a saturated eval, not a second eval that has itself saturated. Two evals hitting their ceiling within months of each other is still the pattern worth naming — see Module 12 §12.5 on benchmark saturation and Module 14 §14.4 on what that does to a loop-engineering dashboard once your pass-rate metric stops moving — but the correct reading of this specific pair is "saturated eval retired, harder eval takes its place," not "two benchmarks saturated at once."
 
-**How to read a point-release card — a 3-item checklist:**
-1. **Find what's unchanged before you read what's new.** If the weights didn't change, Layers 1 and 3 are mostly a restatement — spend your time on Layer 2 and the external-validation roster instead.
-2. **Look for a threshold that moved from "not assessed" to "assessed and cleared,"** not for a benchmark score that moved a few points. That is the actual news in a point release.
-3. **Check who's missing from the external-validation list this time**, not just who's new — an absence (UK AISI here) is as reportable as an addition.
+**How to read a point-release card — a 4-item checklist:**
+1. **Find out whether the model changed.** Look for a table that scores it against its predecessor in the same harness. Infer nothing from the version number.
+2. **Separate the model from its safeguards.** If both configurations have a score, the difference is the safeguard effect. If only one does, write down which one.
+3. **Look for a threshold decision that changed, and for one that stayed the same after capability went up.** The second needs an explanation as much as the first.
+4. **Check who's missing from the external-validation list this time**, not just who's new — an absence (UK AISI here) is as reportable as an addition.
 
 Case Study 11 applies this same checklist one release later, to the September 22, 2026 Claude Opus 5.5 card — including a case where a threshold's *label*, not its level, is what changed.
 
@@ -1293,7 +1381,7 @@ OpenAI wanted to measure whether models can do *real, economically valuable know
 | Task realism | 1,320 tasks from 44 occupations across the 9 top-GDP sectors, authored by professionals averaging 14 years of experience; each task ≈ 7–9 hours of expert work, ≈ $400 of value ([paper](https://arxiv.org/abs/2510.04374)) |
 | Grading | **Blind expert pairwise comparison**: an occupational expert sees the model deliverable and a human deliverable, without knowing which is which, and picks the better one. Headline metric = win/tie rate |
 | Contamination control | Only a 220-task "gold" subset is open-sourced (with an automated grader, [evals.openai.com](https://evals.openai.com/)); the rest stays private |
-| Grader validation | A trained automated grader reaches **66% agreement with human experts — vs 71% human-human inter-rater agreement** ([GDPval paper PDF](https://cdn.openai.com/pdf/d5eb7428-c4e9-4a33-bd86-86dd4bcf12ce/GDPval.pdf)). The ceiling for any grader is human-human agreement, not 100% |
+| Grader validation | A trained automated grader reaches **66% agreement with human experts — vs 71% human-human inter-rater agreement** ([GDPval paper PDF](https://cdn.openai.com/pdf/d5eb7428-c4e9-4a33-bd86-86dd4bcf12ce/GDPval.pdf)). Use human-human agreement as the reference point, not 100% |
 
 ### Results
 
@@ -1307,7 +1395,7 @@ A launch finding worth quoting to any budget owner: frontier models approached e
 ### Key Insights
 
 1. **Pairwise comparison beats absolute scoring** when there is no rubricable ground truth — "which of these two is better?" is a far more reliable expert judgment than "score this 0–100".
-2. **Validate your automated grader against the human-human agreement ceiling.** 66% vs a 71% ceiling means the grader is within 5 points of the best achievable — that framing, not "only 66%", is the right read.
+2. **Compare your automated grader with human-human agreement.** 66% against 71% means the grader agrees with an expert 5 points less often than another expert does. That is a reference point, not a ceiling: a grader that predicts the majority preference can agree with experts more often than they agree with each other.
 3. **Blind the graders.** Experts must not know which deliverable is the model's; style tells alone can swing preferences.
 4. **Hold most of the set back.** The 220/1,320 public-private split is now the standard contamination defense (Module 12 covers why).
 5. **Expect independent replication** — and treat divergence between your number and the third-party number as information, not noise.
@@ -1447,6 +1535,14 @@ class RouterAudit:
         fn = self.estimated_false_negatives()
         return tp / (tp + fn)
 
+    def recall_interval(self, z: float = 1.96) -> tuple[float, float]:
+        """95% range for recall, from a Wilson interval on the skipped-pool miss rate."""
+        n, p = self.skipped_sampled_n, self.skipped_sampled_bad / self.skipped_sampled_n
+        mid = (p + z * z / (2 * n)) / (1 + z * z / n)
+        half = z / (1 + z * z / n) * (p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5
+        tp, low, high = self.routed_truly_bad, max(0.0, mid - half), mid + half
+        return tp / (tp + high * self.skipped_total), tp / (tp + low * self.skipped_total)
+
 # Illustrative numbers, not Uber's:
 audit = RouterAudit(
     routed_n=10_000, routed_truly_bad=8_400,
@@ -1456,7 +1552,11 @@ audit = RouterAudit(
 print(f"precision {audit.precision():.1%}")          # precision 84.0%
 print(f"est. misses {audit.estimated_false_negatives():,.0f}")  # est. misses 13,300
 print(f"est. recall {audit.estimated_recall():.1%}")            # est. recall 38.7%
+low, high = audit.recall_interval()
+print(f"95% interval {low:.0%} to {high:.0%}")                  # 95% interval 32% to 47%
 ```
+
+Report the interval, not only the 38.7%. The estimate multiplies a rate from 500 images by a pool of 190,000, so its sampling error is large. The interval assumes that humans labeled every routed image.
 
 The arithmetic is the point. A router with a comfortable-looking 84% precision can be missing the majority of bad images, and **nothing in your production dashboards will say so** — every downstream metric is computed on the routed slice, which looks fine. The audit line item (500 human labels per period) is what converts an unfalsifiable claim into a number.
 
@@ -1520,7 +1620,7 @@ def _img(b: bytes) -> dict:
 
 def judge_criterion(name: str, question: str, original: bytes, edited: bytes) -> dict:
     resp = client.messages.create(
-        model=MODEL, max_tokens=2000,
+        model=MODEL, max_tokens=8000,          # thinking tokens count against this cap
         output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA},
                        "effort": "high"},
         messages=[{"role": "user", "content": [
@@ -1532,9 +1632,9 @@ def judge_criterion(name: str, question: str, original: bytes, edited: bytes) ->
                                      "UNKNOWN when the images do not support a verdict."},
         ]}],
     )
-    if resp.stop_reason == "refusal":          # No judgment was measured.
-        return {"verdict": "UNKNOWN",          # Check before reading content[0].
-                "evidence": f"judge refused ({resp.stop_details.category if resp.stop_details else 'unknown'})",
+    if resp.stop_reason != "end_turn":         # Refused, cut off, or off-schema:
+        return {"verdict": "UNKNOWN",          # no judgment was measured.
+                "evidence": f"judge stopped early: {resp.stop_reason}",
                 "repair_directive": "escalate to human review"}
     return json.loads(next(b.text for b in resp.content if b.type == "text"))
 
@@ -1594,16 +1694,18 @@ def escape_rate(layer_miss_rates: list[float], correlation: float = 0.0) -> floa
     independent = 1.0
     for m in layer_miss_rates:
         independent *= m
-    worst_layer = max(layer_miss_rates)          # fully-correlated case
-    return correlation * worst_layer + (1 - correlation) * independent
+    # A defect escapes only if every layer misses it, so even fully correlated
+    # layers let through no more than the best layer does.
+    best_layer = min(layer_miss_rates)
+    return correlation * best_layer + (1 - correlation) * independent
 
 layers = [0.15, 0.20, 0.10]     # each layer misses 10–20% of defects on its own
 print(f"{escape_rate(layers, 0.0):.4%}")   # 0.3000%  — genuinely independent
-print(f"{escape_rate(layers, 0.5):.4%}")   # 10.1500% — same model, same prompt family
-print(f"{escape_rate(layers, 0.9):.4%}")   # 18.0300% — three names for one check
+print(f"{escape_rate(layers, 0.5):.4%}")   # 5.1500%  — same model, same prompt family
+print(f"{escape_rate(layers, 0.9):.4%}")   # 9.0300%  — three names for one check
 ```
 
-Thirty defects per ten thousand versus eighteen hundred. Same three layers, same individual miss rates — the entire difference is whether the layers were designed to fail differently. So make independence a **design requirement and a measured quantity**: vary the model family, vary the modality (a deterministic pixel-diff check catches artifacts no vision model reasons about), vary the input framing (one layer sees the pair, one sees the edit alone), and then **measure the residual correlation** on your labeled set by checking how often layers agree on the cases they get wrong.
+Thirty defects per ten thousand versus about nine hundred. Same three layers, same individual miss rates — the entire difference is whether the layers were designed to fail differently. So make independence a **design requirement and a measured quantity**: vary the model family, vary the modality (a deterministic pixel-diff check catches artifacts no vision model reasons about), vary the input framing (one layer sees the pair, one sees the edit alone), and then **measure the residual correlation** on your labeled set by checking how often layers agree on the cases they get wrong.
 
 ### The Closed Loop: Continuous Learning Without Goodharting Yourself
 
@@ -1633,7 +1735,10 @@ import numpy as np
 def mean_pairwise_distance(embeddings: np.ndarray) -> float:
     """Higher = more visually diverse portfolio."""
     n = len(embeddings)
-    normed = embeddings / np.linalg.norm(embeddings, axis=1, keepdims=True)
+    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
+    if n < 2 or not np.isfinite(norms).all() or (norms == 0).any():
+        raise ValueError("need at least two valid embeddings")  # never return NaN to a gate
+    normed = embeddings / norms
     sims = normed @ normed.T
     return float(1 - (sims.sum() - n) / (n * (n - 1)))
 
@@ -1642,7 +1747,7 @@ def homogenization_delta(before: np.ndarray, after: np.ndarray) -> float:
     return mean_pairwise_distance(after) - mean_pairwise_distance(before)
 ```
 
-Wire `homogenization_delta` into the promotion gate as a **guardrail metric with a hard floor**, alongside merchant opt-out rate and complaint rate. A prompt change that lifts per-image quality by 3% and drops portfolio diversity by 15% should not be promotable, and only an explicit guardrail will stop it — the quality metric alone will wave it through.
+Wire `homogenization_delta` into the promotion gate as a **guardrail metric with a hard floor**, alongside merchant opt-out rate and complaint rate. Set a minimum number of images per cuisine, and compare the floor with the lower bound of a bootstrap interval, not with the point estimate. A cuisine with too few images is unmeasured, and that blocks promotion. A prompt change that lifts per-image quality by 3% and drops portfolio diversity by 15% should not be promotable, and only an explicit guardrail will stop it — the quality metric alone will wave it through.
 
 ### Observability: Logging Is the Deliverable
 
@@ -1679,7 +1784,7 @@ One row per image, one column per decision, every column answerable by someone w
 The north star is **conversion rate** — did the enhanced photo cause more people to order? Everything upstream (QA pass rate, gate precision, aesthetic scores) is a **proxy**, and proxies must be periodically re-validated against the thing they proxy for:
 
 1. **Run the experiment.** A holdout of eligible images stays un-enhanced; conversion difference is the ground truth.
-2. **Correlate the proxy.** Do images that scored well on the aesthetic gate actually convert better than images that barely passed? If the correlation is near zero, your gate is measuring taste, not commerce — and you should either fix the rubric or stop treating its score as a launch criterion.
+2. **Correlate the proxy.** Do images that scored well on the aesthetic gate convert better than images that scored poorly? Images that passed the gate cannot answer this alone: their scores cover a narrow range, so a weak correlation among them is inconclusive. Publish a small random sample of below-threshold images that passed every veto. Then estimate the link between score and conversion within merchant and cuisine, with an interval. If that interval stays close to zero, fix the rubric or stop using its score as a launch criterion.
 3. **Watch the guardrails independently.** Conversion can rise while merchant trust falls. Opt-out rate, complaint rate, and diversity delta are not tie-breakers; they are vetoes at the business level, exactly as faithfulness is a veto at the image level.
 
 This is the loop that most AI teams never close, and it is the one that determines whether the eval system is a science project or a product function.
@@ -1721,7 +1826,7 @@ Excerpt from the capability table (Table 8.1.A, p.174; standard config: "adaptiv
 | GDPval-AA v2.1 (Elo) | 1846 | 1708 | 1735 | 1542 |
 | AutomationBench | 40.0 | 26.9 | 31.4 | 41.4 |
 
-**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (§ Diff 5 below covers what the default actually is), and "drawn from published cards" means the GPT-6 Astra column is not a number Anthropic measured — it's a number Anthropic transcribed.
+**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (the default is `medium`), and it may not apply to every row: Diff 3 below gives the Terminal-Bench 4.0 score at xhigh effort, so check each benchmark's own section in the card. Also, "drawn from published cards" means the GPT-6 Astra column is not a number Anthropic measured — it's a number Anthropic transcribed.
 
 ### Diff 2: The portfolio — what's genuinely new, and what dropped with no stated successor
 
@@ -1736,9 +1841,9 @@ Dropped from the headline table with no stated successor:
 | ARC-AGI-2 | 90.4 | Not obviously saturated |
 | ARC-AGI-3 | 30.2 (at high effort) | GPT-6 Astra scores 62.7 on the same benchmark — not saturated at all |
 | BrowseComp | 90.8 | Not obviously saturated |
-| IMO 2026 | (panel-judged, all 24 solutions correct) | Not obviously saturated |
+| IMO 2026 | (panel-judged, all 24 solutions correct) | At ceiling on this problem set (24 of 24); a new year's problems may differ |
 
-The card does not say why any of these were dropped. That is exactly the point at which a diff-reader has to stop inferring and go look for outside evidence: the dropped set mixes benchmarks that plausibly saturated (SWE-bench Verified, ARC-AGI-1) with at least one, ARC-AGI-3, where a competitor more than doubles Opus 5's score. The card gives no evidence either way about the reason. **Reader's action:** treat an unexplained drop as an open question, not a finding, and go check whether an independent leaderboard has since scored the new model. In this case: no — ARC-AGI-3 had no Opus 5.5 entry as of September 23, 2026, so the question stays open a while longer. Don't speculate about motive in the meantime; just mark the gap.
+The card does not say why any of these were dropped. That is exactly the point at which a diff-reader has to stop inferring and go look for outside evidence: the dropped set mixes benchmarks that plausibly saturated (SWE-bench Verified, ARC-AGI-1, IMO 2026) with at least one, ARC-AGI-3, where a competitor more than doubles Opus 5's score. The card gives no evidence either way about the reason. **Reader's action:** treat an unexplained drop as an open question, not a finding, and go check whether an independent leaderboard has since scored the new model. In this case: no — ARC-AGI-3 had no Opus 5.5 entry as of September 23, 2026, so the question stays open a while longer. Don't speculate about motive in the meantime; just mark the gap.
 
 ### Diff 3: Names and harnesses — same benchmark, different identity
 
@@ -1754,7 +1859,7 @@ The Opus 5 card states, verbatim: *"We assess that it does not exceed Mythos 5's
 
 ### Diff 5: Methodology — the ruler itself moved
 
-Three changes to *how* things are measured, not to what was measured:
+Four changes to how risk and capability are measured:
 
 - **Elicitation method reversed.** §2.2.1, verbatim: *"we have become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants."* Anthropic had used unsafeguarded "helpful-only" model variants to get a ceiling on dangerous-capability elicitation; this card says that ceiling can diverge from what the shipped product can actually do, and pulls back from it for capability evals.
 - **The capability index was refit.** Anthropic's own capabilities index, which the card calls the Anthropic ECI (AECI) and fits on "a fresh import of Epoch AI's public benchmark data as of September 16, 2026," grew its basket from 338 to 374 benchmarks and from 525 to 732 models between cards. That refit retroactively moved *prior* scores: Mythos 5.1's published 162.0 becomes 168.12 on the new fit, and Opus 5's published 160.7 becomes 165.18. Opus 5.5 itself scores 169.36 (global CI 165.23–177.05) on the new fit. **Reader's action:** never compare an index value computed under one fit to a value computed under a different fit — a refit index is a new ruler, and the old readings don't transfer.
@@ -1802,6 +1907,8 @@ Section 6.1.3 (p.95–97) describes something genuinely new as a disclosure prac
     a recommended default is a new instrument, not a drop-in upgrade
 ```
 
+*Update, December 24, 2026:* Claude's docs now suggest starting with Opus 5.6 (`claude-opus-5-6`, released December 21), not Opus 5.5. The advice in the last box is the same: re-run judge calibration before you switch. Also log which model served each call. Opus 5.6's safeguards can redirect some requests to an earlier model; this is automatic in Anthropic's apps and optional for API developers ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+
 Week one's entire independent evidence base is the vendor card plus one third-party aggregator. Every other leaderboard above lags the release by days to weeks, and each will fill in on its own schedule — check back rather than treating a blank row as a score of zero.
 
 ### Lessons for Eval Engineers (Case Study 11)
@@ -1819,7 +1926,7 @@ Week one's entire independent evidence base is the vendor card plus one third-pa
 
 ### 1. Start with the Right Dimensions
 Each use case has different priorities:
-- Customer support: Helpfulness + Empathy
+- Customer support: Accuracy + Escalation + Safety as gates; Helpfulness and Empathy as scored quality
 - Code generation: Correctness + Security
 - RAG: Groundedness + Attribution
 - Moderation: Precision vs Recall balance

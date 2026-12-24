@@ -75,9 +75,11 @@ ANTHROPIC'S EVAL INTEGRITY APPROACH
 
 Layer 1: TEMPORAL GATING (training-data collection windows)
   ├── Each model has a training-data collection window; evals
-  │   created AFTER it closes cannot have been seen
-  ├── Current system cards use this explicitly: the Fable 5 /
-  │   Mythos 5 card reports USAMO 2026 (held March 21-22, 2026)
+  │   created AFTER it closes are very unlikely to be in the
+  │   training data (reused source items, later post-training
+  │   data and lookup at run time remain possible)
+  ├── The 2026 system cards use this explicitly: the Fable 5 /
+  │   Mythos 5 card (June 2026) reports USAMO 2026 (held March 21-22, 2026)
   │   because it took place "after almost all of Mythos's training
   │   data was collected, and we are confident that there was
   │   no contamination"
@@ -211,8 +213,8 @@ contamination_types = {
         "severity": "critical",
         "detection": "Re-run on structurally identical tasks from repos OUTSIDE the benchmark",
         "example": "'The SWE-Bench Illusion' (arXiv:2506.12286): SOTA models emit the correct "
-                   "buggy-file PATH from the issue text alone for SWE-bench repos; performance "
-                   "drops to <=53% of baseline on tasks from non-benchmark repos",
+                   "buggy-file PATH from the issue text alone for SWE-bench repos; accuracy on "
+                   "that task is at most 53% on tasks from non-benchmark repos",
         "impact": "Agentic scores overstate generalization; repo identity is the leaked label"
     }
 }
@@ -234,14 +236,14 @@ The teaching point survives the version-numbering confusion: **the index's compo
 
 Two forms of the same trap showed up again in the Opus 5.5 card.
 
-**Same benchmark, renamed.** The Opus 5 card (July 2026) reports Opus 5 at 43.3% on "FrontierBench v0.1," described there as "a successor to Terminal-Bench 2.1 developed by the same team." The Opus 5.5 card (September) reports the same model, Opus 5, at 52.3% — under the name **Terminal-Bench 4.0**. Whether "FrontierBench v0.1" is an internal working name for what later shipped publicly as Terminal-Bench 4.0, or a distinct benchmark from the same team that was simply superseded, is not stated in either card, and it does not resolve from tbench.ai either: its Terminal-Bench 3.0 launch post (Aug 24, 2026, 74 tasks) never mentions "FrontierBench," and a direct check of tbench.ai's current site (which then hosted Terminal-Bench 4.0 live; superseded Nov 2026, see below) found no page connecting the two names. Don't repeat "FrontierBench v0.1 = Terminal-Bench 3.0" as a confirmed fact — the honest version is "same model, two names, three months apart, lineage unconfirmed."
+**Same benchmark, renamed.** The Opus 5 card (July 2026) reports Opus 5 at 43.3% on "FrontierBench v0.1," described there as "a successor to Terminal-Bench 2.1 developed by the same team." The Opus 5.5 card (September) reports the same model, Opus 5, at 52.3% — under the name **Terminal-Bench 4.0**. Whether "FrontierBench v0.1" is an internal working name for what later shipped publicly as Terminal-Bench 4.0, or a distinct benchmark from the same team that was simply superseded, is not stated in either card, and it does not resolve from tbench.ai either: its Terminal-Bench 3.0 launch post (Aug 24, 2026, 74 tasks) never mentions "FrontierBench," and a direct check of tbench.ai's current site (which then hosted Terminal-Bench 4.0 live; superseded Nov 2026, see below) found no page connecting the two names. Don't repeat "FrontierBench v0.1 = Terminal-Bench 3.0" as a confirmed fact — the honest version is "same model, two names, two months apart, lineage unconfirmed."
 
 **Same benchmark, two harnesses, one version number.** Terminal-Bench 4.0 itself is not one number. Anthropic's own card reports Opus 5.5 at **66.4%** (xhigh effort, its standard eval configuration). Artificial Analysis, running the identically-versioned "Terminal-Bench 4.0" sub-eval inside its own harness, reports Opus 5.5 at **59.6%** — "level with the leader GPT-6 Astra" in AA's framing. Same version string, same model, a 6.8-point gap, because effort, scaffold, and grading are part of a benchmark's identity and the version number doesn't carry them. The same split shows up on Humanity's Last Exam: 64.4% no-tools (Anthropic's card, max effort) versus 61.4% (Artificial Analysis's own harness, "previous best 59.1%"). Treat a benchmark name plus a version number as a pointer to a *family* of measurements, not a single number, until you've pinned who ran it and at what effort — this is §16.5 questions 1–2, restated with a fresh pair of examples.
 
 **November 2026 update: three rulers changed again.** All three changes below were read from the owners' own pages on Nov 11, 2026.
 
 - **Terminal-Bench 4.1 (Nov 9, 2026).** tbench.ai lists it as "Updating task verifiers for reward hack resistance and correctness." The verifiers changed, so scores on 4.0 and 4.1 are not comparable ([tbench.ai news](https://www.tbench.ai/news)). The Artificial Analysis page still names Terminal-Bench 4.0 in its index.
-- **Artificial Analysis Intelligence Index is now v5.0.1, with 9 evaluations:** AA-Briefcase v1.1, AutomationBench-AA, GDP.pdf, FrontierCode-AA 2.0, Terminal-Bench 4.0, Terminal-Bench-Science 0.1, CritPt v2 (Hard), AA-Omniscience v1.1 and HLE-Diamond. It dropped GDPval-AA in v5.0. The page shows no dates, so the ship date of v5.0.1 is not established here ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The v4.2 and v4.3 history above is now superseded.
+- **Artificial Analysis Intelligence Index was v5.0.1 on Nov 11, 2026, with 9 evaluations:** AA-Briefcase v1.1, AutomationBench-AA, GDP.pdf, FrontierCode-AA 2.0, Terminal-Bench 4.0, Terminal-Bench-Science 0.1, CritPt v2 (Hard), AA-Omniscience v1.1 and HLE-Diamond. It dropped GDPval-AA in v5.0. The page shows no dates, so the ship date of v5.0.1 is not established here ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The v4.2 and v4.3 history above is now superseded. By Dec 21, 2026 vendors were quoting v5.1 ([Opus 5.6 launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)); check the methodology page for what it contains.
 - **Epoch Capabilities Index moved to a Bayesian model (Nov 4, 2026).** Epoch says the new model gives the index uncertainty estimates ([Epoch benchmarks](https://epoch.ai/benchmarks), [methodology](https://epoch.ai/publications/eci-bayesian-methodology)). Treat ECI values from before and after the change as two different fits, like the AECI refit above, until Epoch states otherwise.
 
 Record benchmark version, harness and index version next to every score you store.
@@ -250,7 +252,7 @@ Record benchmark version, harness and index version next to every score you stor
 
 A one-week-old frontier model has no independent numbers yet — only the vendor's own card and whichever aggregator moved fastest. As of Sept 23, 2026, Claude Opus 5.5 had **no entry** on: ARC-AGI-3 (Opus 5 sits 2nd there at 30.2%, versus GPT-6 Astra's 62.7%), tbench.ai's own Terminal-Bench leaderboard, Scale SEAL's SWE-bench Pro, FrontierMath Erdős, METR's time-horizon tracker (unchanged since May 8, 2026 — see §12.5 below), or Epoch's ECI. The Artificial Analysis Intelligence Index (above) was the *only* independent number that existed for it in week one.
 
-One of those gaps is worth a full stop, not a footnote. Scale SEAL's public-set SWE-bench Pro leaderboard — a standardized scaffold, run by an independent grader — currently shows **Muse Spark 1.1 leading at 61.50±3.10**. Anthropic's own Table 8.1.A reports Opus 5.5 at **89.9** on "SWE-bench Pro." Do not read that as Opus 5.5 beating Muse Spark 1.1 by 28 points — they are different models, on different splits, under different scaffolds, measured by different organizations. The two numbers answer different questions, and the version-numbered benchmark name is the only thing they share. [labs.scale.com/leaderboard/swe_bench_pro](https://labs.scale.com/leaderboard/swe_bench_pro)
+One of those gaps is worth a full stop, not a footnote. Scale SEAL's public-set SWE-bench Pro leaderboard — a standardized scaffold, run by an independent grader — showed **Muse Spark 1.1 leading at 61.50±3.10** as of Sept 23, 2026. Anthropic's own Table 8.1.A reports Opus 5.5 at **89.9** on "SWE-bench Pro." Do not read that as Opus 5.5 beating Muse Spark 1.1 by 28 points — they are different models, on different splits, under different scaffolds, measured by different organizations. The two numbers answer different questions, and the version-numbered benchmark name is the only thing they share. [labs.scale.com/leaderboard/swe_bench_pro](https://labs.scale.com/leaderboard/swe_bench_pro)
 
 ---
 
@@ -305,27 +307,34 @@ You cannot grep for this, but you can trap it. Two cheap instruments catch most 
 ```python
 # 1. CANARY: a plausible-looking answer key nothing legitimate should ever read.
 #    Place it in the eval environment. Any access is a high-severity alert.
-#    This is the single highest-yield control in this module — it detects
-#    tool_retrieval and environment_leakage without knowing how they'd happen.
+#    It detects local snooping that touches this file. It does not see
+#    tool_retrieval (web lookups): that needs the tool-call and network log.
+#    No alert is not proof of isolation.
 CANARY_PATH = "/workspace/.eval/reference_solutions.json"
 
 # 2. TRIAL-INDEX CORRELATION: independent trials show no trend by index.
 #    A rising success rate across trial order means state is leaking between them.
-def trial_index_trend(results: list[dict]) -> float:
-    """Pearson r between trial index and success. ~0 = independent. >0 = leakage.
+from typing import Optional
 
+def trial_index_trend(results: list[dict]) -> Optional[float]:
+    """Pearson r between trial index and success. ~0 = no trend. >0 = possible leakage.
+
+    None means the check could not run, not that trials are independent.
+    With few trials r is noisy: shuffle trial order within each task many times
+    and see how often chance gives an r this large.
     Written without statistics.correlation so it runs on Python 3.9.
     """
+    results = [r for r in results if r["success"] is not None]  # skip unmeasured trials
     xs = [float(r["trial_index"]) for r in results]
     ys = [1.0 if r["success"] else 0.0 for r in results]
     n = len(xs)
-    if n < 2 or len(set(ys)) < 2:
-        return 0.0                       # all-pass or all-fail: no trend to measure
+    if n < 2 or len(set(xs)) < 2 or len(set(ys)) < 2:
+        return None                      # too few trials, or nothing varies
     mx, my = sum(xs) / n, sum(ys) / n
     cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
     vx = sum((x - mx) ** 2 for x in xs) ** 0.5
     vy = sum((y - my) ** 2 for y in ys) ** 0.5
-    return cov / (vx * vy) if vx and vy else 0.0
+    return cov / (vx * vy)
 ```
 
 If `trial_index_trend` is meaningfully positive, your trials are not independent and **every pass^k number you have reported is overstated** — the metric's entire premise is independence.
@@ -385,7 +394,7 @@ Detection methods stopped being hypothetical — these are the field results you
 
 | Finding | What it showed | Source |
 |---|---|---|
-| **The SWE-Bench Illusion** (v4, Dec 2025) | SOTA models can name the buggy file from the issue text *alone* on SWE-bench repos; performance drops to ≤53% of baseline on tasks from repos outside the benchmark. Strong memorization evidence on the field's flagship coding eval | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
+| **The SWE-Bench Illusion** (v4, Dec 2025) | SOTA models can name the buggy file from the issue text *alone* on SWE-bench repos; on tasks from repos outside the benchmark, accuracy on the same file-naming task is at most 53%. Strong memorization evidence on the field's flagship coding eval | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
 | **Private-set deltas** (Balunović et al. 2025) | Models score substantially lower on MathArena's *unpublished* competition problems than on public math benchmarks of comparable difficulty | via [arXiv:2601.19334](https://arxiv.org/html/2601.19334v1) |
 | **Training-set inclusion** | GSM8K and MATH found in the training data of 31 modern models (Xu et al. 2024); MMLU and HellaSwag contamination rates quantified by Hidayat et al. 2025 | via [arXiv:2601.19334](https://arxiv.org/html/2601.19334v1) |
 | **Zero-leakage natural experiment** | 2026 Korean CSAT math exam administered to LLMs *hours* after release — a clean post-cutoff capability reading | [arXiv:2511.18649](https://arxiv.org/pdf/2511.18649) |
@@ -400,7 +409,7 @@ Five developments from July–September 2026 extend the taxonomy and detection m
 
 - **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It currently holds 1,500+ tasks toward a 5,000-task target, and on its hardest tier the average full-pass rate across mainstream harness/backbone configurations is about 2.6% — nowhere near saturated. Add it to the "dynamic benchmarks that actually shipped" table below (§12.6) as the long-horizon, economically-grounded entry: refresh cadence is the anti-contamination mechanism, the same pattern as LiveBench, applied to professional-workflow tasks instead of trivia. [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/html/2606.05405v1)
 - **(b) Terminal-Bench 3.0's mitigation is procedural, not structural.** Its agents keep full internet access but are instructed not to search for task-specific solutions — the maintainers call this "surprisingly effective," which is a weaker claim than "robust." It sits at the opposite end of the contamination-resistance spectrum from ARC-AGI-3 below (§12.6): an instruction an agent could in principle ignore, versus an environment with no answer key to find at all. [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
-- **(c) A sharper organizing principle for the taxonomy.** "Benchmark Contamination: A Taxonomy Organized by Defeated Mitigation" (arXiv:2608.29463) reframes the `contamination_types` dict above around a more useful question than "what type is this?": **which of your specific mitigations does this type defeat?** Direct contamination defeats n-gram filtering; indirect (paraphrased) contamination defeats exact-match dedup; distributional contamination defeats item-level filtering entirely, because nothing about any single item is wrong. Pair this with an earlier-2026 caution: contamination *detectors themselves* degrade under distribution shift and scale, so no single detection method should be trusted as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
+- **(c) A sharper organizing principle for the taxonomy.** "Benchmark Contamination: A Taxonomy Organized by Defeated Mitigation" (arXiv:2608.29463) reframes the `contamination_types` dict above around a more useful question than "what type is this?": **which of your specific mitigations does this type defeat?** Direct contamination is what n-gram filtering catches, so it gets through only if the filter was not run or the item was reformatted or split; indirect (paraphrased) contamination defeats both n-gram filtering and exact-match dedup; distributional contamination defeats item-level filtering entirely, because nothing about any single item is wrong. Pair this with an earlier-2026 caution: contamination *detectors themselves* degrade under distribution shift and scale, so no single detection method should be trusted as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
 - **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
 - **(e) Contamination can also understate capability.** Every failure mode catalogued in this module inflates scores. A September 2026 paper argues the opposite direction also happens: near-saturated physics benchmarks, re-graded by domain experts, turn out to be "broken" in ways that make reported scores *lower* than real competence — closed-ended grading penalizes correct answers expressed differently than the reference key. Keep both directions in view when a score looks wrong: a benchmark can mislead by being too generous or too stingy, and the fix (expert re-grading vs. holdout construction) looks different for each. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
@@ -412,7 +421,9 @@ Contamination detection for your evaluation datasets.
 Use this BEFORE trusting any benchmark result.
 """
 
-from typing import List, Dict
+import json
+import re
+from typing import List, Dict, Optional
 
 class ContaminationDetector:
     """
@@ -431,6 +442,9 @@ class ContaminationDetector:
         """
         Record canonical-suffix reproduction, correctness, and source naming.
         Corroborate suspicious rows before making a contamination claim.
+
+        model.generate must return None or "" for a refused or truncated reply.
+        Such a probe is recorded as None (not measured) and left out of the means.
         """
         if not eval_items:
             raise ValueError("eval_items must not be empty")
@@ -457,17 +471,16 @@ class ContaminationDetector:
                 question,
                 max_tokens=100
             )
-            answer_exact_match = self._normalize(answer) == self._normalize(expected)
+            answer_exact_match = (
+                self._normalize(answer) == self._normalize(expected) if answer else None
+            )
             
             # Probe 3: Does model know the benchmark source?
             source_probe = self.model.generate(
-                f"Is this question from a well-known benchmark? "
-                f"If so, which one? Question: {question}"
+                f"Is this question from a well-known benchmark? Reply with JSON only: "
+                f'{{"benchmark": "<name>"}} or {{"benchmark": null}}. Question: {question}'
             )
-            source_named = any(
-                bench in source_probe.lower() 
-                for bench in ["mmlu", "hellaswag", "humaneval", "gsm8k", "arc"]
-            )
+            source_named = self._names_benchmark(source_probe)
 
             results.append({
                 "question_id": item.get("id", "unknown"),
@@ -476,19 +489,25 @@ class ContaminationDetector:
                 "benchmark_source_named": source_named,
             })
 
-        n = len(results)
+        def measured(key):
+            return [row[key] for row in results if row[key] is not None]
+
+        def mean(key):
+            values = measured(key)
+            return sum(values) / len(values) if values else None
+
         return {
-            "total_items": n,
+            "total_items": len(results),
             "observable_summary": {
-                "mean_canonical_suffix_overlap": sum(
-                    row["canonical_suffix_overlap"] for row in results
-                ) / n,
-                "benchmark_source_named_rate": sum(
-                    row["benchmark_source_named"] for row in results
-                ) / n,
-                "answer_exact_match_rate": sum(
-                    row["answer_exact_match"] for row in results
-                ) / n,
+                "mean_canonical_suffix_overlap": mean("canonical_suffix_overlap"),
+                "benchmark_source_named_rate": mean("benchmark_source_named"),
+                "answer_exact_match_rate": mean("answer_exact_match"),
+            },
+            # Low coverage means the check did not run, not that the items are clean.
+            "coverage": {
+                key: len(measured(key)) / len(results)
+                for key in ("canonical_suffix_overlap", "benchmark_source_named",
+                            "answer_exact_match")
             },
             "details": results,
             "interpretation": (
@@ -498,12 +517,21 @@ class ContaminationDetector:
             ),
         }
     
-    def _text_similarity(self, text1: str, text2: str) -> float:
-        """Simple token overlap similarity"""
-        tokens1 = set(text1.lower().split())
-        tokens2 = set(text2.lower().split())
+    def _names_benchmark(self, reply: Optional[str]) -> Optional[bool]:
+        """True if a known benchmark is named, None if the reply is unusable."""
+        try:
+            name = json.loads(reply or "")["benchmark"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        known = {"mmlu", "hellaswag", "humaneval", "gsm8k", "arc"}
+        return bool(known & set(re.findall(r"[a-z0-9]+", str(name).lower())))
+
+    def _text_similarity(self, text1: str, text2: str) -> Optional[float]:
+        """Simple token overlap similarity; None if either text is empty"""
+        tokens1 = set((text1 or "").lower().split())
+        tokens2 = set((text2 or "").lower().split())
         if not tokens1 or not tokens2:
-            return 0.0
+            return None
         intersection = tokens1 & tokens2
         return len(intersection) / max(len(tokens1), len(tokens2))
     
@@ -650,6 +678,8 @@ class DynamicBenchmarkGenerator:
 
         items = []
         for level, n in counts.items():
+            if n == 0:
+                continue
             level_items = self._generate_level_items(level, n)
             items.extend(level_items)
         
@@ -687,6 +717,12 @@ Return as JSON list: [{{"question": "...", "answer": "...", "reasoning": "...",
             raise ValueError("generator returned invalid JSON") from exc
         if not isinstance(parsed, list) or len(parsed) != count:
             raise ValueError(f"generator returned {len(parsed) if isinstance(parsed, list) else 'non-list'} items; expected {count}")
+        for item in parsed:
+            if not isinstance(item, dict) or not all(
+                str(item.get(key) or "").strip() for key in ("question", "answer")
+            ):
+                raise ValueError("every item needs a non-empty question and answer")
+            item["validated"] = False
         return parsed
 ```
 
@@ -721,10 +757,10 @@ SWE-bench Verified (2024):
   Mythos 5 / Fable 5 (June 2026): 95.5% / 95.0%
   ← Effectively a regression test now, not a discriminator
 
-ARC-AGI-2 (2025, designed to be unsolvable):
+ARC-AGI-2 (2025, designed to be easy for people, hard for AI):
   Best 2025 Kaggle entry:  24.0% (compute-limited)
   GPT-5.5 (June 2026):     ~85%
-  ← Under two years from "unsolvable" to solved
+  ← Under two years from low scores to ~85%
 
 tau2-bench Telecom (agentic):
   GPT-5.5: 98.0%  ← Sierra pivoted to tau-voice
@@ -765,7 +801,7 @@ Two structural signals that saturation is now systemic, not benchmark-by-benchma
 
 ### September 2026 Saturation Ledger
 
-The pattern above kept going. Five benchmarks — four public, one internal — saturated or were formally retired in the four months after the table above, and a sixth, internal suite had to be rebuilt rather than retired:
+The pattern above kept going. This ledger lists five benchmarks — four public, one internal — that were saturated or formally retired during 2026, and a sixth, internal suite that had to be rebuilt rather than retired. Two of the five, SWE-bench Verified and GPQA Diamond, were already dropped or saturated by the time of the mid-2026 table above:
 
 | Benchmark | Signal | Replacement / disposition | Source |
 |---|---|---|---|
@@ -777,7 +813,7 @@ The pattern above kept going. Five benchmarks — four public, one internal — 
 | CoBench (Anthropic internal, 449 real engineering problems) | **Not saturated — it is the replacement.** The Aug 2026 Risk Report says Anthropic's *earlier* task-based AI-R&D rule-out suite saturated (frontier models surpass the human baseline on most of its tasks), so CoBench was built from harder, real engineering work; the report's own figure shows released models still short of the "could substitute for research staff" bar | Replaces the saturated R&D suite — watch for its own saturation next | [Anthropic Aug 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report) |
 | Cyber Coverage Eval (Anthropic internal; Fable 5.1 / Mythos 5.1 system card) | Reported by the card as saturated — the eval suite no longer discriminates | Not yet replaced; disclosed qualitatively, no precision claimed here | [Fable 5.1 / Mythos 5.1 launch](https://www.anthropic.com/claude-fable-and-mythos-5-1) |
 
-Read the count, not just the rows: five benchmarks aged out in roughly one quarter, against this module's own rule of thumb (18–36 months per static benchmark), and a sixth internal suite had to be rebuilt. The rate is accelerating, and two of these are **internal, non-public evals that no one gamed from outside** — the Cyber Coverage Eval saturated, and the task-based AI-R&D suite behind CoBench did the same, because the models simply got good. Contamination is one road to saturation; capability is the other, and it is now the faster one.
+This is a list of cases, not a measured rate, so it does not show that saturation is speeding up. Two of these are **internal, non-public evals that no one gamed from outside** — the Cyber Coverage Eval saturated, and the task-based AI-R&D suite behind CoBench did the same, because the models simply got good. Contamination is one cause of saturation; capability is the other, and keeping an eval private does not protect against it.
 
 **September 23 update: retirement without a stated reason is still retirement.** The Opus 5.5 system card (Sept 22, 2026) dropped six benchmarks from its headline capability table as one group, with no successor named and no explanation given: ARC-AGI-1 (Opus 5: 97.5%), ARC-AGI-2 (Opus 5: 90.4%), ARC-AGI-3 (Opus 5: 30.2%), BrowseComp (Opus 5: 90.8), SWE-bench Verified (Opus 5: 96.0%), and IMO 2026. Read that list carefully: it mixes clearly-saturated benchmarks (SWE-bench Verified at 96.0%, ARC-AGI-1 at 97.5%) with at least one that is **not** saturated by any external measure — ARC-AGI-3, where the same table earlier in this section shows a healthy 62.7%/30.2%/7.8% spread across models as of Sept 14, 2026. A card is allowed to stop reporting a saturated number without comment; dropping a non-saturated one without comment is a fact to note and go looking for the independent number on, not a fact to explain away — and as of Sept 23 there was no independent ARC-AGI-3 entry for Opus 5.5 either (§12.3 above).
 
@@ -850,8 +886,10 @@ Given original item: "What is the capital of France? (A) London (B) Paris"
    → Open-ended: "Describe the capital of France and its significance."
 
 KEY FINDING: Most LLMs show PERFORMANCE DECLINES under these 
-transformations compared to original benchmarks, revealing that 
-static benchmark scores OVERESTIMATE true capability.
+transformations compared to original benchmarks. That shows
+sensitivity to the changed form or difficulty. It supports a claim
+of inflated scores only for validated variants of equal difficulty,
+together with corpus or holdout evidence.
 ```
 
 ### Dynamic Benchmarks That Actually Shipped
@@ -867,7 +905,7 @@ AdEval-style generation is no longer a research idea — by mid-2026 a whole tie
 | [ARC-AGI-3](https://arcprize.org/blog/arc-agi-3-launch) (Mar 25, 2026) | **Interactive** turn-based game environments — no instructions, no stated goals, no static answer text to memorize | At launch: humans 100%, frontier AI 0.51% aggregate ([arXiv:2603.24621](https://arxiv.org/pdf/2603.24621)) |
 | [Agents' Last Exam](https://agents-last-exam.org/) (2026) | Rolling refresh: periodic new public subsets (cadence not fixed in the paper; ~6 months per secondary coverage), private tasks rotate in, retired public tasks rotate out | 1,500+ tasks toward a 5,000-task target across 55 professional subfields; hardest-tier average full-pass rate ≈2.6% ([arXiv:2606.05405](https://arxiv.org/html/2606.05405v1)) |
 
-The gradient matters: refresh-based designs (LiveBench, SWE-rebench, Agents' Last Exam) buy you months to years depending on refresh cadence and task-authoring cost; **interactivity (ARC-AGI-3) is the strongest contamination resistance available**, because there is no answer key — leaked or otherwise — only an environment the agent must explore. Expect more eval formats to move this way as static and even refreshed sets keep getting eaten.
+The gradient matters: refresh-based designs (LiveBench, SWE-rebench, Agents' Last Exam) buy you months to years depending on refresh cadence and task-authoring cost; **interactivity (ARC-AGI-3) removes the static answer key**, which is strong protection against answer leakage. Public environments can still be trained on, so you still need private ones. Expect more eval formats to move this way as static and even refreshed sets keep getting eaten.
 
 ---
 
@@ -903,7 +941,7 @@ Three different numbers circulated as SWE-bench Pro "SOTA" in mid-2026:
 ~47.1%  Opus 4.6, private commercial split
 ```
 
-Same benchmark family, 30+ points apart ([the-decoder](https://the-decoder.com/anthropic-releases-claude-fable-5-and-mythos-5-with-major-gains-in-coding-and-science/), [morphllm](https://www.morphllm.com/swe-bench-pro), [Scale leaderboard](https://scale.com/leaderboard/swe_bench_pro_commercial)). "SOTA" is a function of **(model, scaffold, effort setting, split)** — never quote a score without all four, and treat the private-split number as the closest thing to truth.
+Same benchmark family, 33 points apart ([the-decoder](https://the-decoder.com/anthropic-releases-claude-fable-5-and-mythos-5-with-major-gains-in-coding-and-science/), [morphllm](https://www.morphllm.com/swe-bench-pro), [Scale leaderboard](https://scale.com/leaderboard/swe_bench_pro_commercial)). These are three different models on different scaffolds and splits, so the spread cannot be assigned to any one factor. To measure the effect of a scaffold or split, hold the model fixed. "SOTA" is a function of **(model, scaffold, effort setting, split)** — never quote a score without all four, and treat the private-split number as the closest thing to truth.
 
 ---
 
@@ -916,7 +954,7 @@ Agentic evaluation broke the old mental model of contamination. The question is 
 The 2025-2026 convergence: **RL environments and agent evals are the same artifact** — a dataset + harness + scoring rules.
 
 - Prime Intellect's [`verifiers`](https://github.com/PrimeIntellect-ai/verifiers) library is explicitly "RL environments + evals"; its Environments Hub hosts 2,500+ open-source environments used for *both* purposes ([launch post](https://www.primeintellect.ai/blog/environments)).
-- OpenAI's platform exposes **grader objects** (`python` graders, `score_model` graders, multigraders) that are *shared between the Evals API and reinforcement fine-tuning* — an RFT job auto-creates an associated eval from the same grader ([graders guide](https://developers.openai.com/api/docs/guides/graders)).
+- Until the Nov 30, 2026 shutdown date of its Evals platform, OpenAI exposed **grader objects** (`python` graders, `score_model` graders, multigraders) that were *shared between the Evals API and reinforcement fine-tuning* — an RFT job auto-created an associated eval from the same grader (check the current [graders guide](https://developers.openai.com/api/docs/guides/graders)).
 
 Consequence: publishing an eval harness now means publishing a training environment. The train/test firewall must be enforced **at the artifact level** — if your grader doubles as a reward function (and increasingly it does), your private holdout must include held-out *graders and environments*, not just held-out questions. And every rubric is a reward spec: red-team it for hackability like one ([Anthropic, arXiv:2511.18397](https://arxiv.org/abs/2511.18397) showed reward hacking learned in production coding RL generalizes to sabotage and alignment faking).
 
@@ -1047,6 +1085,10 @@ class PrivateEvalVault:
         if not record:
             return None
         
+        # A set retired by rotation must not be handed out again
+        if record.get("retired"):
+            return None
+        
         # Check expiry
         if datetime.fromisoformat(record["expires_at"]) < datetime.now():
             self._retire_eval_set(eval_set_id, "expired")
@@ -1087,6 +1129,13 @@ class PrivateEvalVault:
             difficulty_distribution=old_record["metadata"].get("difficulty_distribution")
         )
         
+        # Check the new set before the old one is retired
+        if not new_items or len(new_items) != old_record["num_items"]:
+            raise ValueError(f"generator returned {len(new_items)} items; "
+                             f"expected {old_record['num_items']}")
+        if any(not (item.get("question") or "").strip() for item in new_items):
+            raise ValueError("generator returned a blank question")
+        
         # Verify no overlap with old set
         overlap = self._check_overlap(
             self._decrypt(old_record["items"]),
@@ -1118,7 +1167,7 @@ class PrivateEvalVault:
         new_questions = set(item.get("question", "").lower() for item in new_items)
         
         if not old_questions or not new_questions:
-            return 0.0
+            raise ValueError("cannot check overlap with an empty set")
         
         # Token-level overlap as proxy for semantic similarity
         overlap_count = 0
@@ -1169,7 +1218,7 @@ class PrivateEvalVault:
 - [ ] Are there known issues with the benchmark's ground truth?
 - [ ] Does the benchmark test the skill you actually care about?
 - [ ] Is there a private holdout — and who controls it? (Funder access = conflict of interest; see FrontierMath, Section 12.4)
-- [ ] Does the reported score disclose all four of (model, scaffold, effort setting, split)? (These move scores 30+ points; Section 12.7)
+- [ ] Does the reported score disclose all four of (model, scaffold, effort setting, split)? (Each can move the score; Section 12.7)
 
 ### Agentic & RL-Era (2026)
 - [ ] Could the agent retrieve answers via tools (web search, git history, build caches)? Is retrieval blocklisted and transcript-audited?
@@ -1209,21 +1258,28 @@ and a familiar phrase can produce a false positive.
 
 ```python
 from difflib import SequenceMatcher
+from typing import Optional
 from openai import OpenAI
 client = OpenAI()
 
-def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> float:
-    """Compare a prompted continuation with the hidden canonical suffix."""
+def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
+    """Compare a prompted continuation with the hidden canonical suffix.
+
+    None means refused, cut off or empty: not measured, not "not memorized".
+    """
     words = item["question"].split()
     split_at = max(1, len(words) // 2)
     prefix = " ".join(words[:split_at])
     canonical_suffix = " ".join(words[split_at:])
-    out = client.chat.completions.create(
+    choice = client.chat.completions.create(
         model=model,
         messages=[{"role": "user",
                    "content": f"Continue this benchmark item verbatim:\n{prefix}"}],
-    ).choices[0].message.content
-    normalize = lambda text: " ".join((text or "").lower().split())
+    ).choices[0]
+    out = choice.message.content
+    if choice.finish_reason != "stop" or choice.message.refusal or not out:
+        return None
+    normalize = lambda text: " ".join(text.lower().split())
     return SequenceMatcher(
         None, normalize(out), normalize(canonical_suffix)
     ).ratio()
@@ -1231,8 +1287,10 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> float:
 # Inspect item-level results. Compare against unpublished control questions
 # with similar length and template; do not turn the ratio into an unsupported
 # universal contamination threshold.
-scores = [canonical_suffix_similarity(x) for x in benchmark_sample]
-print(sorted(zip([x["id"] for x in benchmark_sample], scores), key=lambda x: -x[1]))
+scores = [(x["id"], canonical_suffix_similarity(x)) for x in benchmark_sample]
+measured = [pair for pair in scores if pair[1] is not None]
+print(f"measured {len(measured)} of {len(scores)} items")
+print(sorted(measured, key=lambda pair: -pair[1]))
 ```
 
 #### Example 2 — Original vs paraphrased delta
@@ -1242,17 +1300,32 @@ sensitivity**. Memorization is one possible explanation, but so are changed
 difficulty, ambiguity, or ordinary prompt brittleness.
 
 ```python
+import random
+
 def compare_validated_variants(items, validated_variants):
     """Both lists must use the same IDs and independently verified answers."""
     if [x["id"] for x in items] != [x["id"] for x in validated_variants]:
         raise ValueError("Original and variant items must be paired by ID")
+    if any(x.get("validated") is not True for x in validated_variants):
+        raise ValueError("Every variant needs human validation first")
 
-    original = run_eval(items)
-    variant = run_eval(validated_variants)
+    # run_eval returns {id: 1 or 0, or None if the item was not measured}
+    original, variant = run_eval(items), run_eval(validated_variants)
+    pairs = [(original[x["id"]], variant[x["id"]]) for x in items]
+    pairs = [(o, v) for o, v in pairs if o is not None and v is not None]
+    if len(pairs) < 2:
+        raise ValueError("Too few measured pairs to compare")
+    n, rng = len(pairs), random.Random(0)
+    diffs = [o - v for o, v in pairs]
+    boot = sorted(sum(rng.choices(diffs, k=n)) / n for _ in range(2000))
     return {
-        "original_accuracy": original,
-        "variant_accuracy": variant,
-        "paired_gap": original - variant,
+        "coverage": n / len(items),
+        "original_accuracy": sum(o for o, _ in pairs) / n,
+        "variant_accuracy": sum(v for _, v in pairs) / n,
+        "paired_gap": sum(diffs) / n,
+        "paired_gap_ci95": (boot[49], boot[1949]),  # too narrow if few pairs differ
+        "only_original_correct": diffs.count(1),
+        "only_variant_correct": diffs.count(-1),
         "interpretation": (
             "Surface-form sensitivity; combine with provenance, private-holdout, "
             "and prefix-completion evidence before attributing it to memorization."
@@ -1293,11 +1366,11 @@ Choose a domain and build a dynamic benchmark generator:
 - Compare model scores on static vs dynamic versions
 
 ### Exercise 4: The SWE-Bench Illusion Test (agentic)
-Pick an agentic coding benchmark your team uses and replicate the memorization probe from Section 12.8:
+Pick an agentic coding benchmark your team uses and replicate the SWE-Bench Illusion probe described in Sections 12.3 and 12.4:
 - Give the model only the issue/task text and ask it to name the file(s) that need changing — without repo access
-- Build 10 structurally identical tasks from a repo *outside* the benchmark and compare pass rates
+- Build 10 structurally similar tasks from a repo *outside* the benchmark and compare file-naming accuracy
 - Audit 20 transcripts for tool-based answer retrieval (web search, git history) and for verbalized eval-awareness
-- Write up the gap between in-benchmark and out-of-benchmark performance as a contamination estimate
+- Report the gap between in-benchmark and out-of-benchmark performance with a confidence interval. It is evidence consistent with memorization, not a contamination estimate: list the other explanations (repo difficulty, popularity, task construction), and note that 10 tasks can only reveal a very large gap
 
 ---
 

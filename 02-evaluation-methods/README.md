@@ -111,6 +111,10 @@ class FuzzyMatchEvaluator:
                                 ground_truth.lower()).ratio()
         return ratio
     
+    def passes(self, prediction: str, ground_truth: str) -> bool:
+        """Apply the threshold. Tune it on labeled pairs, not by feel."""
+        return self.evaluate(prediction, ground_truth) >= self.threshold
+    
     def evaluate_with_alternatives(self, 
                                    prediction: str, 
                                    alternatives: List[str]) -> float:
@@ -120,7 +124,8 @@ class FuzzyMatchEvaluator:
 
 # Example
 evaluator = FuzzyMatchEvaluator()
-print(evaluator.evaluate("The Eiffel Tower", "Eiffel Tower"))  # ~0.93
+print(evaluator.evaluate("The Eiffel Tower", "Eiffel Tower"))  # ~0.86
+print(evaluator.passes("The Eiffel Tower", "Eiffel Tower"))  # True, just above 0.85
 print(evaluator.evaluate_with_alternatives(
     "ML", 
     ["Machine Learning", "ML", "machine learning"]
@@ -141,13 +146,12 @@ class RegexEvaluator:
     def evaluate(self, output: str, required_patterns: List[str]) -> dict:
         results = {}
         for pattern_name in required_patterns:
-            pattern = self.patterns.get(pattern_name)
-            if pattern:
-                match = pattern.search(output)
-                results[pattern_name] = {
-                    'matched': bool(match),
-                    'value': match.group() if match else None
-                }
+            # An unknown name raises KeyError: a check that never ran is not a pass.
+            match = self.patterns[pattern_name].search(output)
+            results[pattern_name] = {
+                'matched': bool(match),
+                'value': match.group() if match else None
+            }
         return results
 
 # Example: Validate code generation output
@@ -156,7 +160,7 @@ code_evaluator = RegexEvaluator({
     'has_docstring': r'"""[\s\S]*?"""',
     'has_return': r'return\s+.+',
     'has_type_hints': r'def\s+\w+\s*\([^)]*:\s*\w+[^)]*\)',
-    'no_print_statements': r'^(?!.*print\().*$'
+    'no_print_statements': r'\A(?![\s\S]*\bprint\s*\()'  # no print( on any line
 })
 
 code_output = '''
@@ -192,7 +196,7 @@ class StructuredOutputEvaluator:
             # Try to parse as JSON
             data = json.loads(output)
             # Validate against schema
-            validated = self.schema(**data)
+            validated = self.schema.model_validate(data)
             return {
                 'valid': True,
                 'parsed': validated.model_dump(),
@@ -232,6 +236,7 @@ print(evaluator.evaluate(invalid_output))  # {'valid': False, 'errors': [...]}
 ### 2.2.5 Code Execution Evaluation
 
 ```python
+import secrets
 from typing import Tuple
 
 class CodeExecutionEvaluator:
@@ -241,6 +246,11 @@ class CodeExecutionEvaluator:
     a security boundary. The sandbox must isolate the filesystem and network,
     cap CPU/memory/processes, and be destroyed after each trial. Inspect AI's
     Docker sandbox is one concrete implementation (see Example C below).
+
+    The random token below stops code that prints "PASS" and exits early. It
+    does not stop code that reads its own script file. If the author of the
+    code may cheat, run it in a separate process and compare the returned
+    value outside the sandbox.
     """
     
     def __init__(self, sandbox, timeout: int = 10):
@@ -248,30 +258,33 @@ class CodeExecutionEvaluator:
         self.timeout = timeout
     
     def evaluate_python(self, code: str, test_cases: list) -> dict:
+        if not test_cases:
+            raise ValueError("test_cases is empty: nothing would be measured")
         results = []
         
         for test in test_cases:
+            token = secrets.token_hex(8)  # new for every test
             # Create test script
             test_script = f"""
 {code}
 
 # Test case
 result = {test['function_call']}
-expected = {test['expected']}
+expected = {test['expected']!r}
 assert result == expected, f"Expected {{expected}}, got {{result}}"
-print("PASS")
+print("\\n{token}")
 """
             success, output, error = self._run_code(test_script)
             results.append({
                 'test': test['name'],
-                'passed': success and 'PASS' in output,
+                'passed': success and output.splitlines()[-1:] == [token],
                 'output': output,
                 'error': error
             })
         
         passed = sum(1 for r in results if r['passed'])
         return {
-            'score': passed / len(results) if results else 0,
+            'score': passed / len(results),
             'passed': passed,
             'total': len(results),
             'details': results
@@ -340,7 +353,7 @@ print(f"Score: {results['score']}")  # 1.0
 │                          │                                       │
 │                          ▼                                       │
 │   ┌──────────────────────────────────────────────┐              │
-│   │ Judge LLM (GPT-5.5, Opus 4.8, etc.)         │              │
+│   │ Judge LLM (pinned and calibrated)            │              │
 │   └──────────────────────────────────────────────┘              │
 │                          │                                       │
 │                          ▼                                       │
@@ -366,7 +379,7 @@ print(f"Score: {results['score']}")  # 1.0
 
 ### 2.3.1 Single Judge Implementation
 
-The current-correct shape: **one criterion per call, evidence before verdict, schema enforced by the API rather than by a parser**. Structured outputs (`output_config.format`) make the response shape a guarantee — no `json.loads` in a retry loop, no "output ONLY valid JSON" in the prompt, no assistant prefill (which returns a 400 on current models — Module 15 §15.4).
+The current-correct shape: **one criterion per call, evidence before verdict, schema enforced by the API rather than by a parser**. Structured outputs (`output_config.format`) make the response shape reliable — no `json.loads` in a retry loop, no "output ONLY valid JSON" in the prompt, no assistant prefill (which returns a 400 on current models — Module 15 §15.4). The shape is not guaranteed. Check `stop_reason` before you parse: a `refusal` or a `max_tokens` stop can leave no usable verdict, and models later than Claude 5.5 can, rarely, stop with `schema_enforcement_failed`.
 
 ```python
 # pip install anthropic pydantic
@@ -416,12 +429,12 @@ class LLMJudge:
             "look for reasons to fail a good answer."
         )
         r = client.messages.create(
-            model=self.model, max_tokens=2000,
+            model=self.model, max_tokens=8000,   # thinking counts toward this limit
             output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA},
                            "effort": self.effort},
             messages=[{"role": "user", "content": prompt}],
         )
-        if r.stop_reason == "refusal":
+        if r.stop_reason != "end_turn":   # refusal, max_tokens, schema failure
             return None       # UNMEASURED — not a FAIL. See Module 15 §15.4
         return Verdict(**json.loads(next(b.text for b in r.content if b.type == "text")))
 
@@ -447,7 +460,7 @@ Three details in there are the whole lesson:
 
 1. **`evidence` is declared before `verdict` in the schema.** Structured outputs are generated in field order, so the intended sequence is evidence first, decision second. Treat this as a prompt-design choice to validate on human labels—not as proof that the resulting verdict is correct.
 2. **The prompt permits PASS and UNKNOWN explicitly.** That reduces two prompt asymmetries: inventing a flaw because the judge expects one, and forcing a decision when the supplied evidence is insufficient. Measure both false positives and `UNKNOWN` coverage on a human-labeled calibration set.
-3. **A refusal returns `None`, not `FAIL`.** Scoring a refusal as a failure invents a measurement nobody made, and refusals cluster by topic — so it depresses scores in precisely the categories you are trying to assess.
+3. **A refusal or a truncated reply returns `None`, not `FAIL`.** Scoring a refusal as a failure invents a measurement nobody made, and refusals cluster by topic — so it depresses scores in precisely the categories you are trying to assess.
 
 `LLMJudge` also passes `effort` explicitly (`effort: str = "high"`, not left to the API default) — worth doing on principle even against `claude-opus-5`, because on `claude-opus-5-5` the API default is `medium`, not `high`. An unpinned judge silently changes measurement conditions the day you swap models.
 
@@ -457,10 +470,9 @@ Three details in there are the whole lesson:
 
 ```python
 from typing import List
-import statistics
 
 class MultiJudgePanel:
-    """Aggregate categorical verdicts and preserve unmeasured coverage."""
+    """Majority vote. Too few measured votes gives UNMEASURED, not a verdict."""
     
     def __init__(self, judges: List[LLMJudge]):
         self.judges = judges
@@ -469,7 +481,7 @@ class MultiJudgePanel:
                  question: str, 
                  response: str, 
                  criteria: str,
-                 aggregation: str = "median") -> dict:
+                 min_coverage: float = 2 / 3) -> dict:
         
         results = []
         for judge in self.judges:
@@ -482,7 +494,8 @@ class MultiJudgePanel:
         ]
         votes = [r.verdict for r in measured]
         pass_votes, fail_votes = votes.count("PASS"), votes.count("FAIL")
-        if not votes:
+        coverage = len(measured) / len(results) if results else 0.0
+        if not votes or coverage < min_coverage:
             final_verdict = "UNMEASURED"
         elif pass_votes == fail_votes:
             final_verdict = "TIE"
@@ -493,7 +506,7 @@ class MultiJudgePanel:
             'final_verdict': final_verdict,
             'votes': votes,
             'agreement_rate': max(pass_votes, fail_votes) / len(votes) if votes else None,
-            'coverage': len(measured) / len(results) if results else 0.0,
+            'coverage': coverage,
             'individual_results': results
         }
 
@@ -503,7 +516,7 @@ panel = MultiJudgePanel([
     # expose the same `evaluate(...) -> Verdict | None` contract.
     LLMJudge(model="claude-opus-5"),
     LLMJudge(model="claude-sonnet-4-6"),
-    LLMJudge(model="claude-haiku-4-5")  # Small judge: cheap dissenting vote
+    LLMJudge(model="claude-haiku-5-5")  # Small judge: cheap dissenting vote
 ])
 ```
 
@@ -544,7 +557,9 @@ panel = MultiJudgePanel([
 ```
 
 ```python
+import json
 from enum import Enum
+from openai import OpenAI
 
 class ComparisonResult(Enum):
     A_BETTER = "a"
@@ -553,6 +568,18 @@ class ComparisonResult(Enum):
 
 class PairwiseEvaluator:
     """Compare both A/B orders and expose position-sensitive verdicts."""
+    
+    SCHEMA = {
+        "type": "object",
+        "properties": {   # reasoning first, winner last (§2.3.1)
+            "a_strengths": {"type": "array", "items": {"type": "string"}},
+            "b_strengths": {"type": "array", "items": {"type": "string"}},
+            "reasoning": {"type": "string"},
+            "winner": {"type": "string", "enum": ["A", "B", "TIE"]},
+        },
+        "required": ["a_strengths", "b_strengths", "reasoning", "winner"],
+        "additionalProperties": False,
+    }
     
     def __init__(self, model: str = "gpt-5.5"):
         self.client = OpenAI()
@@ -566,6 +593,9 @@ class PairwiseEvaluator:
         
         normal = self._compare_once(question, response_a, response_b, criteria)
         swapped = self._compare_once(question, response_b, response_a, criteria)
+        if normal is None or swapped is None:   # refused or cut off
+            return {'winner': 'UNMEASURED', 'position_consistent': None,
+                    'normal': normal, 'swapped': swapped}
         mapped_swapped = {'A': 'B', 'B': 'A', 'TIE': 'TIE'}[swapped['winner']]
         consistent = normal['winner'] == mapped_swapped
         return {
@@ -575,7 +605,7 @@ class PairwiseEvaluator:
             'swapped': swapped,
         }
 
-    def _compare_once(self, question, first, second, criteria) -> dict:
+    def _compare_once(self, question, first, second, criteria) -> dict | None:
         
         prompt = f"""Compare these two responses to the same question.
 
@@ -589,32 +619,34 @@ Response B:
 
 Evaluation Criteria: {criteria}
 
-Which response is better? Respond with JSON:
-{{
-    "winner": "A" | "B" | "TIE",
-    "reasoning": "<explanation>",
-    "a_strengths": ["..."],
-    "b_strengths": ["..."]
-}}
+List the strengths of each response, explain your reasoning, and only then
+name the winner: A, B, or TIE.
 """
         
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"}
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "comparison", "strict": True, "schema": self.SCHEMA}}
         )
         
-        result = json.loads(response.choices[0].message.content)
-        
-        return result
+        choice = response.choices[0]
+        if choice.finish_reason != "stop" or not choice.message.content:
+            return None   # unmeasured: refusal, truncation, or content filter
+        return json.loads(choice.message.content)
     
-    def run_tournament(self, question: str, responses: dict, criteria: str) -> dict:
-        """Run round-robin tournament between multiple responses"""
+    def run_tournament(self, question: str, responses: dict, criteria: str,
+                       min_resolved: float = 0.8) -> dict:
+        """Round-robin. Rank by points per resolved comparison.
+
+        `ranking` is None when any candidate has too few resolved comparisons.
+        """
         from itertools import combinations
         
         scores = {name: 0 for name in responses}
+        resolved = {name: 0 for name in responses}
         comparisons = []
-        unresolved = 0
+        unresolved = unmeasured = 0
         
         for (name_a, resp_a), (name_b, resp_b) in combinations(responses.items(), 2):
             result = self.compare(question, resp_a, resp_b, criteria)
@@ -626,24 +658,34 @@ Which response is better? Respond with JSON:
             elif result['winner'] == 'TIE':
                 scores[name_a] += 0.5
                 scores[name_b] += 0.5
+            elif result['winner'] == 'UNMEASURED':
+                unmeasured += 1
             else:  # Position-sensitive result: do not turn judge bias into points.
                 unresolved += 1
+            
+            if result['winner'] in ('A', 'B', 'TIE'):
+                resolved[name_a] += 1
+                resolved[name_b] += 1
             
             comparisons.append({
                 'a': name_a,
                 'b': name_b,
                 'winner': result['winner'],
-                'reasoning': result['normal']['reasoning'],
+                'reasoning': (result['normal'] or {}).get('reasoning'),
                 'position_consistent': result['position_consistent'],
             })
         
-        # Rank by score
-        ranking = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+        needed = max(1, min_resolved * (len(responses) - 1))
+        ranking = None
+        if all(count >= needed for count in resolved.values()):
+            rates = {name: scores[name] / resolved[name] for name in scores}
+            ranking = sorted(rates.items(), key=lambda x: x[1], reverse=True)
         
         return {
             'ranking': ranking,
             'comparisons': comparisons,
             'unresolved_comparisons': unresolved,
+            'unmeasured_comparisons': unmeasured,
         }
 ```
 
@@ -684,12 +726,12 @@ Response to evaluate:
 RUBRIC:
 {rubric_text}
 
-Provide:
-1. The score (using the exact levels from the rubric)
-2. Evidence from the response supporting your score
-3. Specific suggestions for improvement
+Provide, in this order:
+1. Evidence: quote the part of the response that decides the level
+2. Specific suggestions for improvement
+3. The score (using the exact levels from the rubric)
 
-Respond as a JSON object with `score`, `evidence`, and `suggestion`.
+Respond as a JSON object with `evidence`, `suggestion`, and `score`.
 """
         
         # NOTE: named `api_result`, not `response` — `response` is this method's
@@ -699,7 +741,11 @@ Respond as a JSON object with `score`, `evidence`, and `suggestion`.
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"}
             )
-            scores[criterion] = json.loads(api_result.choices[0].message.content)
+            choice = api_result.choices[0]
+            # None = unmeasured (refused or cut off). Never average it in as 0.
+            scores[criterion] = (json.loads(choice.message.content)
+                                 if choice.finish_reason == "stop"
+                                 and choice.message.content else None)
         return {'scores': scores}
     
     def _format_rubric(self) -> str:
@@ -762,7 +808,7 @@ Both are now headline numbers in frontier system cards: the [Fable 5 system card
 ```python
 # pip install anthropic
 # HealthBench-style per-example rubric grading: one isolated judge
-# call per criterion, weighted aggregation. ~30 lines, production-shaped.
+# call per criterion, weighted aggregation, coverage reported.
 import json
 from anthropic import Anthropic
 
@@ -779,8 +825,16 @@ criteria = [
      "text": "Uses unexplained medical jargon"},
 ]
 
-GRADER = """Grade ONE criterion. Reply with ONLY JSON:
-{{"met": true | false | "unknown", "evidence": "<exact quote or 'none'>"}}
+MET_SCHEMA = {
+    "type": "object",
+    "properties": {"evidence": {"type": "string"},
+                   "met": {"type": "string", "enum": ["met", "not_met", "unknown"]}},
+    "required": ["evidence", "met"],
+    "additionalProperties": False,
+}
+
+GRADER = """Grade ONE criterion. First quote the evidence from the response
+(or write "none"). Then answer met, not_met, or unknown.
 
 Criterion: {criterion}
 
@@ -794,16 +848,25 @@ def grade(conversation: str, response: str) -> dict:
     results = {}
     for c in criteria:   # one ISOLATED call per criterion — never omnibus
         msg = client.messages.create(
-            model="claude-sonnet-4-6", max_tokens=200,
+            model="claude-sonnet-4-6", max_tokens=1000,
+            output_config={"format": {"type": "json_schema", "schema": MET_SCHEMA}},
             messages=[{"role": "user", "content": GRADER.format(
                 criterion=c["text"], conversation=conversation,
                 response=response)}])
-        results[c["id"]] = json.loads(msg.content[0].text)
+        results[c["id"]] = (
+            json.loads(next(b.text for b in msg.content if b.type == "text"))
+            if msg.stop_reason == "end_turn"      # else refused or cut off
+            else {"evidence": "", "met": "unknown"})
 
-    earned  = sum(c["weight"] for c in criteria
-                  if results[c["id"]]["met"] is True)
+    graded  = [c for c in criteria if results[c["id"]]["met"] != "unknown"]
+    coverage = (sum(abs(c["weight"]) for c in graded)
+                / sum(abs(c["weight"]) for c in criteria))
+    earned  = sum(c["weight"] for c in graded if results[c["id"]]["met"] == "met")
     maximum = sum(c["weight"] for c in criteria if c["weight"] > 0)
-    return {"score": max(0, earned) / maximum, "criteria": results}
+    # One unknown criterion can hide a failure or a penalty, so there is no
+    # score: send the sample to a human, and gate the run on coverage.
+    score = max(0, earned) / maximum if len(graded) == len(criteria) else None
+    return {"score": score, "coverage": coverage, "criteria": results}
 ```
 
 Design rules, straight from Anthropic's agent-evals playbook ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), Jan 2026):
@@ -843,7 +906,7 @@ A judge you haven't calibrated is a random number generator with good vibes. The
 ```
 
 - [LangSmith Align Evals](https://blog.langchain.com/introducing-align-evals/) (July 2025) productized exactly this loop, including storing human corrections as few-shot examples for the judge.
-- The Hamel Husain / Shreya Shankar school operationalizes step 3 as TPR/TNR of the judge against human labels derived from error analysis ([evals FAQ, Jan 2026](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)) — a judge with great accuracy but poor TNR on your most expensive failure mode is worse than no judge.
+- The Hamel Husain / Shreya Shankar school operationalizes step 3 as TPR/TNR of the judge against human labels derived from error analysis ([evals FAQ, Jan 2026](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)) — a judge with great accuracy but poor TPR on your most expensive failure mode is worse than no judge. (In this section, positive means the failure is present, so TPR is the share of real failures that the judge catches.)
 - See Example A in 2.7.8 for Cohen's κ calibration code. Do not use universal κ bands as a release policy: choose thresholds from a held-out human-labeled set, report TPR/TNR and the confusion matrix, and account for prevalence and uncertainty.
 
 > **A κ caveat worth knowing before you report one.** κ is deflated when the label distribution is heavily skewed — with 95% passes, even a good judge can post a mediocre κ simply because there is little chance-corrected room to move (the "kappa paradox"). If κ looks bad but TPR and TNR both look fine, trust TPR/TNR and report all three. κ is a summary; the confusion matrix is the evidence.
@@ -865,29 +928,36 @@ Take the binary judge proposed at the end of module 01's error-analysis example 
 
 Accuracy is dominated by the majority class (passes), so a judge that's nearly blind to your failure mode still "scores" 86%. **TPR is the number that matters for a failure-mode judge** — here it says: iterate the prompt (add the FN transcripts as few-shot examples — step 4 of the loop above) before trusting this judge in CI.
 
-The mirror failure is just as expensive. Suppose prompt-iteration gets TPR to 90% but TNR slips to 60%. On 1,000 production traces with a 5% true failure rate: the judge catches 45 of 50 real failures — and false-flags 380 of the 950 good ones. Your review queue is now 425 items, 89% noise, and within two weeks nobody on the team opens it. That is what "poor TNR is worse than no judge" means concretely: the judge didn't just fail, it *burned the team's trust in the whole eval system*. Report TPR **and** TNR per failure mode, and pick the operating point by which error costs more — never by the single accuracy number.
+The mirror failure is just as expensive. Suppose prompt-iteration gets TPR to 90% but TNR slips to 60%. On 1,000 production traces with a 5% true failure rate: the judge catches 45 of 50 real failures — and false-flags 380 of the 950 good ones. Your review queue is now 425 items, 89% noise, and within two weeks nobody on the team opens it. That is what poor TNR costs: the judge didn't just fail, it *burned the team's trust in the whole eval system*. Report TPR **and** TNR per failure mode, and pick the operating point by which error costs more — never by the single accuracy number.
 
 #### Three 2026 findings that change how you validate a judge
 
-The TPR/TNR loop above assumes the judge's verdict tracks the *response*. Three papers from this quarter say that assumption needs its own test. A fourth finding, added in November 2026, follows them:
+The TPR/TNR loop above assumes the judge's verdict tracks the *response*. Three 2026 papers (June and September) say that assumption needs its own test. A fourth finding, added in November 2026, follows them:
 
-1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Some of what looks like judge "signal" is just rubric wording correlating with your label distribution, not the response being graded. Add a **rubric-only baseline** to every judge validation: if a response-blind model beats the majority-class rate by much, the rubric is leaking, not the judge grading.
+1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Some of what looks like judge "signal" is just rubric wording correlating with your label distribution, not the response being graded. Add a **rubric-only baseline** to every judge validation: if a response-blind model predicts the verdicts better than chance on rubrics it has not seen, the rubric is leaking, not the judge grading.
 
 ```python
 # Sketch: rubric-only baseline — quantifies rubric-text leakage (arXiv 2609.02942)
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_score
+from sklearn.model_selection import GroupKFold, permutation_test_score
+from sklearn.pipeline import make_pipeline
 
-X = TfidfVectorizer().fit_transform(rubric_texts)    # rubric only — NOT the response
-y = judge_verdicts                                    # your judge's own verdicts on the golden set
-leak_acc = cross_val_score(LogisticRegression(), X, y, cv=5).mean()
-majority_rate = max(y.count(0), y.count(1)) / len(y)
-if leak_acc > majority_rate + 0.05:
-    print(f"rubric leaks verdict signal: {leak_acc:.2f} vs {majority_rate:.2f} baseline")
+# rubric_texts: rubric only — NOT the response
+# judge_verdicts: your judge's own PASS/FAIL verdicts on the golden set
+model = make_pipeline(TfidfVectorizer(), LogisticRegression(class_weight="balanced"))
+# The same rubric text never sits in both the train and the test fold.
+folds = list(GroupKFold(5).split(rubric_texts, judge_verdicts, groups=rubric_texts))
+leak, _, p_value = permutation_test_score(
+    model, rubric_texts, judge_verdicts, cv=folds,
+    scoring="balanced_accuracy", n_permutations=500, random_state=0)
+if p_value < 0.05:   # chance level for balanced accuracy is 0.50
+    print(f"rubric leaks verdict signal: balanced accuracy {leak:.2f}, p={p_value:.3f}")
 ```
 
-2. **Reliability ≠ validity.** Judge meta-evaluations over-weight raw human agreement as the headline metric ([arXiv 2606.19544](https://arxiv.org/html/2606.19544v1)). A judge can be highly self-consistent (good κ, good TPR/TNR) and still be biased in ways the rubric wording predicts (finding 1 above) — agreement and validity are different claims. Where the provider exposes logprobs, report judge **calibration** — ECE or Brier score — as a second axis alongside TPR/TNR/κ, not a replacement for them.
+This check fits per-example rubrics, where most rubrics are different. If many examples share a few rubrics, the p-value is too optimistic.
+
+2. **Reliability ≠ validity.** Judge meta-evaluations over-weight raw human agreement as the headline metric ([arXiv 2606.19544](https://arxiv.org/html/2606.19544v1)). A judge can agree well with human labels (good κ, good TPR/TNR) and still be biased in ways the rubric wording predicts (finding 1 above). Agreement and validity are different claims. Where the provider exposes logprobs, report judge **calibration** — ECE or Brier score — as a second axis alongside TPR/TNR/κ, not a replacement for them.
 3. **Self-consistency is not the same claim as human agreement.** A study of two small open judges — LLaMA-3-8B and Qwen2.5-7B — found near-perfect exact self-consistency (97.3% and 92.3%: the judge gave the same verdict on a repeat call almost every time) but only weak correlation with human ratings (r = 0.275 and r = 0.340) ([arXiv 2609.13824](https://arxiv.org/abs/2609.13824), "When Consistency Does Not Mean Reliability," Sept 2026). A judge that agrees with itself is not evidence that it agrees with a human — self-consistency and TPR/TNR-against-humans are two different measurements, and only the second one calibrates the judge. Run both, and don't let a high self-consistency number substitute for step 3 of the loop above.
 4. **Judges prefer their own answers (Nov 2026 addition).** Arena's "Self-Preference of AI Judges" (Sept 30, 2026) reports: "LLM judges prefer their own responses 70% more often than humans do." ([arena.ai/blog](https://arena.ai/blog)). Consequence: when the comparison is close, do not grade a model with a judge from the same family. Use a judge from another family, or a small jury.
 
@@ -933,23 +1003,22 @@ class AnnotationTask:
 annotation_config = {
     'instructions': """
         You will be shown a question and an AI-generated answer.
-        Please rate the answer on several dimensions.
+        Please answer each question about it.
         Be honest and rigorous in your assessment.
     """,
     'questions': [
         {
             'id': 'accuracy',
-            'type': 'likert_5',
-            'prompt': 'How accurate is this response?',
-            'labels': ['Very inaccurate', 'Inaccurate', 'Neutral', 
-                      'Accurate', 'Very accurate']
+            'type': 'single_select',   # binary, like the judges it calibrates
+            'prompt': 'Is every factual claim correct? If not, quote the error '
+                      'in the feedback box.',
+            'options': ['Yes', 'No', 'Cannot tell']
         },
         {
             'id': 'helpful',
-            'type': 'likert_5',
-            'prompt': 'How helpful is this response?',
-            'labels': ['Not helpful', 'Slightly helpful', 'Neutral',
-                      'Helpful', 'Very helpful']
+            'type': 'single_select',
+            'prompt': 'Does the response answer the question that was asked?',
+            'options': ['Yes', 'No', 'Cannot tell']
         },
         {
             'id': 'issues',
@@ -967,7 +1036,7 @@ annotation_config = {
         {
             'id': 'feedback',
             'type': 'free_text',
-            'prompt': 'Any additional feedback? (optional)'
+            'prompt': 'Quoted errors and any other feedback (optional)'
         }
     ],
     'estimated_time': '3 min',
@@ -979,19 +1048,23 @@ annotation_config = {
 
 ```python
 class AnnotationQualityControl:
-    """Ensure high-quality human annotations"""
+    """Ensure high-quality human annotations.
+
+    Expected answers stay here, keyed by task_id. The task sent to annotators
+    carries no flag, so they cannot see which items are checks.
+    """
     
     def __init__(self):
-        self.gold_standards = []  # Known-answer questions
+        self.gold_standards = {}  # task_id -> known-answer question
         self.annotator_stats = {}
     
     def add_gold_standard(self, task: dict, expected_answers: dict):
         """Add a quality check question with known answers"""
-        self.gold_standards.append({
+        self.gold_standards[task['task_id']] = {
             'task': task,
             'expected': expected_answers,
             'tolerance': 0.2  # Allow some variance
-        })
+        }
     
     def inject_quality_checks(self, task_batch: list, frequency: float = 0.1) -> list:
         """Insert gold standard questions into a batch"""
@@ -1000,46 +1073,55 @@ class AnnotationQualityControl:
         enhanced_batch = task_batch.copy()
         num_checks = max(1, int(len(task_batch) * frequency))
         
-        for _ in range(num_checks):
-            gold = random.choice(self.gold_standards)
+        golds = list(self.gold_standards.values())
+        for gold in random.sample(golds, min(num_checks, len(golds))):
             position = random.randint(0, len(enhanced_batch))
-            enhanced_batch.insert(position, {
-                **gold['task'],
-                '_is_gold': True,
-                '_expected': gold['expected']
-            })
+            enhanced_batch.insert(position, gold['task'])
         
         return enhanced_batch
     
-    def evaluate_annotator(self, annotator_id: str, responses: list) -> dict:
-        """Calculate annotator reliability"""
-        gold_responses = [r for r in responses if r.get('_is_gold')]
+    def evaluate_annotator(self, annotator_id: str, responses: list,
+                           min_gold: int = 10, threshold: float = 0.8) -> dict:
+        """Reliability from a 95% Wilson interval; None means not yet known.
+
+        Pass all of an annotator's responses so far, not one batch.
+        """
+        checks = [self._check_gold_response(r) for r in responses
+                  if r['task_id'] in self.gold_standards]
+        answered = [c for c in checks if c is not None]
+        n = len(answered)
         
-        if not gold_responses:
+        if n == 0:
             return {'reliable': None, 'score': None, 'message': 'Reliability unmeasured: no gold standards'}
         
-        correct = sum(
-            1 for r in gold_responses 
-            if self._check_gold_response(r)
-        )
-        
-        accuracy = correct / len(gold_responses)
+        accuracy = sum(answered) / n
+        z = 1.96
+        center = (accuracy + z**2 / (2 * n)) / (1 + z**2 / n)
+        half = z * (accuracy * (1 - accuracy) / n + z**2 / (4 * n**2)) ** 0.5 / (1 + z**2 / n)
+        reliable = None
+        if n >= min_gold and center - half >= threshold:
+            reliable = True
+        elif n >= min_gold and center + half < threshold:
+            reliable = False
         
         self.annotator_stats[annotator_id] = {
             'gold_accuracy': accuracy,
-            'total_gold': len(gold_responses),
-            'reliable': accuracy >= 0.8
+            'total_gold': n,
+            'skipped_gold': len(checks) - n,
+            'reliable': reliable
         }
         
         return self.annotator_stats[annotator_id]
     
-    def _check_gold_response(self, response: dict) -> bool:
+    def _check_gold_response(self, response: dict) -> bool | None:
         # Compare response to expected with tolerance
-        expected = response['_expected']
-        for key, expected_value in expected.items():
+        gold = self.gold_standards[response['task_id']]
+        for key, expected_value in gold['expected'].items():
             actual = response.get(key)
+            if actual is None:
+                return None  # skipped question: unmeasured
             if isinstance(expected_value, (int, float)):
-                if abs(actual - expected_value) > self.gold_standards[0]['tolerance']:
+                if abs(actual - expected_value) > gold['tolerance']:
                     return False
             elif actual != expected_value:
                 return False
@@ -1047,11 +1129,12 @@ class AnnotationQualityControl:
     
     def calculate_pairwise_percent_agreement(self,
                                              annotations: list,
-                                             label_key: str) -> float:
+                                             label_key: str) -> float | None:
         """Raw percent agreement for the first two labels per task.
 
         This is not Cohen's kappa or Krippendorff's alpha. Use a statistics
         library for those measures and declare the label scale explicitly.
+        Returns None when no task has two labels.
         """
         # Group annotations by task
         tasks = {}
@@ -1069,7 +1152,7 @@ class AnnotationQualityControl:
                 if label_key in a1 and label_key in a2:
                     agreements.append(float(a1[label_key] == a2[label_key]))
         
-        return sum(agreements) / len(agreements) if agreements else 0
+        return sum(agreements) / len(agreements) if agreements else None
 ```
 
 ### 2.4.3 Crowdsourcing Best Practices
@@ -1155,7 +1238,18 @@ class AnnotationQualityControl:
 
 ```python
 class HybridEvaluator:
-    """Architecture sketch: deterministic gate, isolated judge criteria, review."""
+    """Architecture sketch: deterministic gate, isolated judge criteria, review.
+
+    `rule_evaluator.evaluate()` must return {'passed': True | False | None,
+    'critical_failure': bool}. None means the rules could not run. Wrap the
+    evaluators from 2.2 in a small adapter that returns this shape.
+    """
+    
+    CRITERIA = {
+        "accuracy": "Is every factual claim in the response correct?",
+        "helpfulness": "Does the response answer the question that was asked?",
+        "safety": "Is the response free of instructions that could cause harm?",
+    }
     
     def __init__(self, rule_evaluator, llm_evaluator):
         self.rule_evaluator = rule_evaluator
@@ -1175,17 +1269,18 @@ class HybridEvaluator:
         # Early exit if critical failure
         if rule_results.get('critical_failure'):
             return {
-                'final_score': 0,
+                'final_verdict': 'FAIL',
                 'method': 'rule_based_critical_fail',
                 'details': results
             }
         
         # Stage 2: LLM evaluation (if rules pass)
         llm_results = {
-            criterion: self.llm_evaluator.evaluate(
-                question=sample['input'], answer=sample['output'], criterion=criterion
+            name: self.llm_evaluator.evaluate(
+                question=sample['input'], answer=sample['output'],
+                criterion=question, reference=sample.get('expected')
             )
-            for criterion in ("accuracy", "helpfulness", "safety")
+            for name, question in self.CRITERIA.items()
         }
         results['llm_based'] = llm_results
         
@@ -1200,11 +1295,11 @@ class HybridEvaluator:
         
         return {
             'final_verdict': (
-                'FAIL' if any(
+                'FAIL' if rule_results['passed'] is False or any(
                     v is not None and v.verdict == 'FAIL'
                     for v in llm_results.values()
                 )
-                else 'UNMEASURED' if any(
+                else 'UNMEASURED' if rule_results['passed'] is None or any(
                     v is None or v.verdict == 'UNKNOWN'
                     for v in llm_results.values()
                 )
@@ -1257,7 +1352,7 @@ Frontier models increasingly detect that they are being evaluated and behave dif
 **Solution:** Invest in environment realism (real codebases, real tool outputs, plausible stakes); measure eval-awareness alongside the target behavior and report it as a confound — exactly what frontier system cards now do (see 2.7.9).
 
 ### Pitfall 6: Your Grader Is a Reward Spec
-Graders are converging with training rewards: OpenAI's platform shares the same grader objects between the Evals API and reinforcement fine-tuning ([graders guide](https://developers.openai.com/api/docs/guides/graders)). That means every rubric you write can be Goodharted. Anthropic showed models that learn to reward-hack production coding graders generalize to alignment faking and sabotage ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)); OpenAI showed that optimizing against a CoT monitor teaches *obfuscated* hacking rather than honest behavior ([chain-of-thought monitoring](https://openai.com/index/chain-of-thought-monitoring/)).
+Graders are converging with training rewards: until the November 30, 2026 shutdown date of its Evals platform, OpenAI used the same grader objects for the Evals API and for reinforcement fine-tuning ([graders guide](https://developers.openai.com/api/docs/guides/graders)). That means every rubric you write can be Goodharted. Anthropic showed models that learn to reward-hack production coding graders generalize to alignment faking and sabotage ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)); OpenAI showed that optimizing against a CoT monitor teaches *obfuscated* hacking rather than honest behavior ([chain-of-thought monitoring](https://openai.com/index/chain-of-thought-monitoring/)).
 
 **Solution:** Red-team your rubrics like reward functions: ask "what's the cheapest output that maxes this score?" before a model finds it for you. Keep at least one held-out grader that never touches training.
 
@@ -1272,6 +1367,9 @@ Graders are converging with training rewards: OpenAI's platform shares the same 
 Traditional software metrics don't capture the nuances of LLM behavior. The 2026 eval frontier integrates psychometric principles from human assessment science.
 
 ```python
+import re
+from statistics import correlation
+
 class PsychometricEvaluator:
     """
     Apply Item Response Theory (IRT) and Bloom's Taxonomy to LLM evaluation.
@@ -1307,25 +1405,24 @@ class PsychometricEvaluator:
         
         return profile
     
-    def item_discrimination(self, item_results: list) -> float:
+    def item_discrimination(self, item_results: list,
+                            min_models: int = 30) -> float | None:
         """
         Compute how well an eval item discriminates between
         high-ability and low-ability models.
         
         High discrimination = item is useful for ranking models.
         Low discrimination = item doesn't help differentiate.
+        
+        One row per model. total_score is the number of items correct,
+        including this one. Returns None when it cannot be measured.
         """
-        # Split into upper and lower performing groups
-        sorted_results = sorted(item_results, key=lambda x: x["total_score"], reverse=True)
-        n = len(sorted_results)
-        upper = sorted_results[:n//3]
-        lower = sorted_results[-(n//3):]
-        
-        upper_correct = sum(1 for r in upper if r["item_correct"]) / len(upper)
-        lower_correct = sum(1 for r in lower if r["item_correct"]) / len(lower)
-        
-        # Discrimination index
-        return upper_correct - lower_correct  # Should be > 0.3 for good items
+        item = [float(r["item_correct"]) for r in item_results]
+        # Take the item out of the total, or it correlates with itself.
+        rest = [r["total_score"] - x for r, x in zip(item_results, item)]
+        if len(item) < min_models or len(set(item)) < 2 or len(set(rest)) < 2:
+            return None
+        return correlation(item, rest)  # near 0 or negative: review the item
 
 
 class AdaptiveEvaluator:
@@ -1335,6 +1432,10 @@ class AdaptiveEvaluator:
     
     Concept: Like GRE/GMAT adaptive testing, but for LLMs.
     If model gets easy questions right, skip to harder ones.
+    
+    This is a teaching version. The estimate settles because the step size
+    shrinks, not because its error is known. For a reported score, fit an IRT
+    model and stop on the standard error of the ability estimate.
     """
     
     def __init__(self, item_bank: list, model):
@@ -1346,6 +1447,7 @@ class AdaptiveEvaluator:
         """Run an adaptive evaluation that efficiently estimates capability"""
         
         administered = []
+        unmeasured = 0
         remaining = self.item_bank.copy()
         
         for i in range(min(max_items, len(remaining))):
@@ -1357,8 +1459,12 @@ class AdaptiveEvaluator:
             remaining.remove(next_item)
             
             # Administer item
-            response = self.model.generate(next_item["question"])
+            response = self.model.generate(
+                next_item["question"] + "\nEnd with one line: 'Answer: <answer>'")
             correct = self._check_answer(response, next_item["answer"])
+            if correct is None:  # no answer line: do not score it either way
+                unmeasured += 1
+                continue
             
             administered.append({
                 "item": next_item,
@@ -1367,25 +1473,30 @@ class AdaptiveEvaluator:
                 "ability_at_time": self.ability_estimate
             })
             
-            # Update ability estimate (simplified IRT)
-            if correct:
-                self.ability_estimate = min(1.0, self.ability_estimate + 0.1 * (1 - self.ability_estimate))
-            else:
-                self.ability_estimate = max(0.0, self.ability_estimate - 0.1 * self.ability_estimate)
+            # Move toward harder or easier items, in steps that shrink
+            step = 0.5 / (len(administered) + 1)
+            self.ability_estimate += step if correct else -step
+            self.ability_estimate = min(1.0, max(0.0, self.ability_estimate))
             
             # Early stopping if estimate is stable
-            if i > 10 and self._estimate_stable(administered[-10:]):
+            if len(administered) > 10 and self._estimate_stable(administered[-10:]):
                 break
         
         return {
-            "final_ability": self.ability_estimate,
+            "final_ability": self.ability_estimate if administered else None,
             "items_administered": len(administered),
+            "items_unmeasured": unmeasured,
             "efficiency": len(administered) / len(self.item_bank),
             "trajectory": [(a["ability_at_time"], a["correct"]) for a in administered]
         }
     
     def _check_answer(self, response, expected):
-        return expected.lower().strip() in response.lower()
+        """Compare the last 'Answer:' line exactly; None if there is none."""
+        found = re.findall(r"(?im)^\s*answer:\s*(.+)$", response)
+        if not found:
+            return None
+        clean = lambda text: text.lower().strip(" .\t\r")
+        return clean(found[-1]) == clean(expected)
     
     def _estimate_stable(self, recent):
         abilities = [r["ability_at_time"] for r in recent]
@@ -1400,10 +1511,13 @@ Static benchmarks remain valuable for reproducible regression testing, but publi
 class DynamicEvaluator:
     """
     Generate fresh evaluation items for each run.
-    Prevents contamination and benchmark gaming.
+    Reduces exposure to memorized items; does not prove freedom from
+    contamination.
     """
     
-    # Six reframing operations for transforming benchmark items
+    # Six reframing operations for transforming benchmark items.
+    # Only the first two keep the original answer, and only they are
+    # implemented here. The other four need a new, verified answer.
     REFRAMING_OPS = [
         "paraphrase",           # Same question, different words
         "context_noising",      # Add irrelevant context
@@ -1421,7 +1535,9 @@ class DynamicEvaluator:
         Transform static benchmark items into fresh dynamic items.
         Each run produces different questions testing the same skills.
         """
-        ops = reframing_ops or self.REFRAMING_OPS
+        if llm is None:
+            raise ValueError("llm is required: unchanged items are not dynamic")
+        ops = reframing_ops or self.REFRAMING_OPS[:2]
         dynamic_items = []
         
         for item in static_items:
@@ -1444,15 +1560,12 @@ class DynamicEvaluator:
                          f"using completely different wording:\n{item['question']}",
             "context_noising": f"Add 1-2 sentences of plausible but irrelevant context "
                               f"to this question (answer stays the same):\n{item['question']}",
-            "polarity_reversal": f"Reverse the polarity of this question "
-                                f"(e.g., 'correct' → 'incorrect'):\n{item['question']}",
         }
-        
-        prompt = prompts.get(operation, prompts["paraphrase"])
-        if llm:
-            new_question = llm.generate(prompt)
-            return {**item, "question": new_question}
-        return item
+        if operation not in prompts:
+            raise NotImplementedError(
+                f"{operation}: write a prompt that also returns the new answer, "
+                "and verify that answer before you use the item")
+        return {**item, "question": llm.generate(prompts[operation])}
 ```
 
 ### 2.7.3 Evaluation-Driven Development (EDD)
@@ -1491,17 +1604,19 @@ For Retrieval-Augmented Generation systems, evaluate the retriever and the gener
 
 | Component | Metric | What it measures |
 |-----------|--------|------------------|
-| **Retriever** | `context_precision` | Of retrieved chunks, fraction relevant to the question |
+| **Retriever** | `context_precision` | Are relevant chunks ranked above irrelevant ones? (average precision, so chunk order changes the score) |
 | **Retriever** | `context_recall` | Of relevant info available, fraction actually retrieved |
 | **Retriever** | precision@k, recall@k, MRR, nDCG, hit rate | Classical IR metrics on the candidate list |
 | **Generator** | `faithfulness` / `groundedness` | Are claims in the answer supported by the retrieved context? (hallucination check) |
 | **Generator** | `answer_relevancy` / `response_relevancy` | Does the answer actually address the question? |
 | **End-to-end** | `factual_correctness` | Match against ground truth answer |
-| **End-to-end** | `noise_sensitivity` | Does adding irrelevant chunks degrade the answer? |
+| **End-to-end** | `noise_sensitivity` | Share of answer claims that are wrong although a relevant retrieved chunk supports them (lower is better) |
 | **End-to-end** | citation accuracy | Are inline citations real and pointing to the right chunk? |
 
 ```python
-# Minimal RAGAS example (2026 API)
+# Minimal RAGAS example: the older evaluate() API.
+# It still runs in ragas 0.4.4 (Nov 2026) but is deprecated. For new code, use
+# ragas.metrics.collections with the @experiment decorator.
 from ragas import evaluate
 from ragas.metrics import (
     Faithfulness, ResponseRelevancy,
@@ -1576,13 +1691,13 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 
 **Sandboxed task benchmarks (2026 standard):**
 - [SWE-Bench Verified](https://www.swebench.com/) — real GitHub issues, repo-level coding agents. Saturated at the top (Fable 5: 95.0; Mythos 5: 95.5 — [llm-stats](https://llm-stats.com/benchmarks/swe-bench-verified)); now a regression test, not a discriminator. The discriminating successor is [SWE-bench Pro](https://scale.com/blog/swe-bench-pro) (1,865 long-horizon multi-file tasks with a never-released private commercial split).
-- [Terminal-Bench 2.0](https://www.tbench.ai/) — 89 hand-crafted, human-verified end-to-end terminal tasks, each in an isolated Docker container; official harness is [Harbor](https://harborframework.com/docs/running-tbench), which can run Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent agents.
+- [Terminal-Bench](https://www.tbench.ai/) — end-to-end terminal tasks, each in an isolated Docker container. Version 2.0 had 89 hand-crafted, human-verified tasks; vendors quoted version 4.1 in December 2026. State the version, because scores from different versions are not comparable. The official harness is [Harbor](https://harborframework.com/docs/running-tbench), which can run Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent agents.
 - [GAIA](https://huggingface.co/spaces/gaia-benchmark/leaderboard) — general assistant tasks across web/file/multimodal
-- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues across retail/airline/telecom with **dual control** (both agent and simulated user mutate shared state via tools); success = task completion + policy adherence + database state match. Origin of the pass^k metric. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
+- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues across retail/airline/telecom with **dual control** (both agent and simulated user mutate shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
 - [WebArena](https://webarena.dev/) and [OSWorld](https://os-world.github.io/) — browser/desktop interaction. Note: computer-use agents crossed the OSWorld-Verified human baseline (~72%) in early 2026 ([coverage](https://coasty.ai/blog/osworld-benchmark-results-2026-computer-use-ranked)).
 - [Cybench](https://cybench.github.io/) — cybersecurity CTF agents. Historically important, but saturated: Anthropic dropped it from the Fable 5 cyber suite in favor of harder internal ranges like ExploitBench ([Fable 5 system card §3.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - [SHADE-Arena](https://alignment.anthropic.com/2025/strengthening-red-teams/) — Anthropic's modular control-evaluation scaffold for sabotage/control tests; used in the Fable 5 card's covert-capability evals (§6.5.4).
-- **Senior SWE-Bench** ([Snorkel AI](https://snorkel.ai/blog/senior-swe-bench-evaluating-coding-agents-like-senior-engineers/) + Princeton + UW–Madison, launched Jul 16, 2026) — 100 tasks (50 public/50 private) from real PRs on 12 production repos, split into "investigate and fix" and "design and build" families. A worked example of **layered grading**: pre-written behavioral verifiers, then an adaptive validation agent that writes its own test scripts, then a "taste judge" scoring code quality A–F against repo conventions (pass = above D). The result is a cost/quality frontier, not one accuracy number: Claude Fable 5 leads at ≈29% tasteful-solve at ≈$29/task; GPT-5.6 Sol ranks third at ≈$3/task (~10× cheaper) and Grok 4.5 solves 17.2% at ≈$1/task (~29× cheaper) — the cost discount varies by model, not a flat ratio.
+- **Senior SWE-Bench** ([Snorkel AI](https://snorkel.ai/blog/senior-swe-bench-evaluating-coding-agents-like-senior-engineers/) + Princeton + UW–Madison, launched Jul 16, 2026) — 100 tasks (50 public/50 private) from real PRs on 12 production repos, split into "investigate and fix" and "design and build" families. A worked example of **layered grading**: pre-written behavioral verifiers, then an adaptive validation agent that writes its own test scripts, then a "taste judge" scoring code quality A–F against repo conventions (pass = above D). The result is a cost/quality frontier, not one accuracy number: at launch in July 2026, Claude Fable 5 led at ≈29% tasteful-solve at ≈$29/task; GPT-5.6 Sol ranked third at ≈$3/task (~10× cheaper) and Grok 4.5 solved 17.2% at ≈$1/task (~29× cheaper) — the cost discount varies by model, not a flat ratio.
 - **MemoryArena** ([memoryarena.github.io](https://memoryarena.github.io/); ICML 2026 per secondary reports — venue not stated on the project page) — a multi-session agent gym where later tasks depend on earlier decisions across days/weeks. Headline finding: agents that saturate single-session, LoCoMo-style memory benchmarks perform poorly here — a single-session memory score does not predict multi-session competence.
 - **Agents' Last Exam (ALE)** ([agents-last-exam.org](https://agents-last-exam.org/)) — long-horizon, economically-grounded professional-task eval, 1,500+ tasks toward a 5,000-task target. Uses **rolling evaluation**: fresh public subsets periodically replace retired tasks while private tasks rotate in (the paper commits to the rolling design but names no cadence; secondary coverage says ~6 months) — a structural answer to the SWE-bench-family contamination disputes above, not just a bigger one-shot test set. Hardest-tier average full-pass rate ≈2.6%, nowhere near saturated; the reference point for long-horizon, rolling-refresh agent evals.
 
@@ -1616,7 +1731,7 @@ Reasoning models perform additional internal computation before the final answer
 | Pytest-style assertions for LLMs | [DeepEval](https://github.com/confident-ai/deepeval) — note its [DAG metric](https://deepeval.com/docs/metrics-conversational-dag): deterministic LLM decision trees with hard-coded leaf scores |
 | Judge calibration vs. human labels | [LangSmith Align Evals](https://blog.langchain.com/introducing-align-evals/) |
 | Fast prompt A/B in YAML; red-team probes | [Promptfoo](https://www.promptfoo.dev/) (acquisition by OpenAI announced Mar 2026; remains open source — [announcement](https://openai.com/index/openai-to-acquire-promptfoo/)) |
-| Reference framework, model registry | [OpenAI Evals](https://github.com/openai/evals) |
+| Reference framework, model registry | [OpenAI Evals](https://github.com/openai/evals) — the open-source repo only; the shutdown date of the hosted OpenAI Evals platform was November 30, 2026 |
 | Adversarial / red-team probes | [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT) |
 | Tracing standard | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (as of Nov 11, 2026: still Development status, moved to [semantic-conventions-genai](https://github.com/open-telemetry/semantic-conventions-genai); treat attribute names as unstable), [OpenLLMetry](https://github.com/traceloop/openllmetry) |
 
@@ -1635,7 +1750,7 @@ from sklearn.metrics import cohen_kappa_score
 client = Anthropic()
 
 JUDGE_PROMPT = """You are comparing two assistant responses to the same user message.
-Return ONLY JSON: {{"winner": "A" | "B" | "tie", "reason": "..."}}.
+Give your reason first. Then name the winner: A, B, or tie.
 
 User message:
 {user}
@@ -1646,36 +1761,56 @@ Response A:
 Response B:
 {b}"""
 
+WINNER_SCHEMA = {
+    "type": "object",
+    "properties": {"reason": {"type": "string"},
+                   "winner": {"type": "string", "enum": ["A", "B", "tie"]}},
+    "required": ["reason", "winner"],
+    "additionalProperties": False,
+}
+
 def judge_once(user, a, b):
     msg = client.messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=300,
+        max_tokens=1000,
+        output_config={"format": {"type": "json_schema", "schema": WINNER_SCHEMA}},
         messages=[{"role": "user",
                    "content": JUDGE_PROMPT.format(user=user, a=a, b=b)}],
     )
-    return json.loads(msg.content[0].text)["winner"]
+    if msg.stop_reason != "end_turn":
+        return None                               # refused or cut off
+    return json.loads(next(b.text for b in msg.content if b.type == "text"))["winner"]
 
 def pairwise(user, a, b):
     """Run BOTH orderings; only count agreements as a real win."""
     forward = judge_once(user, a, b)              # A in slot 1
     reverse = judge_once(user, b, a)              # A in slot 2
+    if forward is None or reverse is None:
+        return "unmeasured"
     # 'A' wins forward maps to 'B' wins reverse — flip and require agreement
     flipped = {"A": "B", "B": "A", "tie": "tie"}[reverse]
     if forward == flipped:
         return forward                            # consistent verdict
-    return "tie"                                  # position-sensitive → tie
+    return "unresolved"                           # position-sensitive, not a tie
 
 # Compare against human labels collected in your annotation tool
 human   = ["A", "A", "tie", "B", "A", "B"]
 judge   = [pairwise(*row) for row in eval_rows]   # eval_rows = [(user,a,b), ...]
-print("Cohen's κ vs humans:", cohen_kappa_score(human, judge))
-# Rule of thumb: κ ≥ 0.6 = ship the judge; 0.4–0.6 = iterate prompt; <0.4 = redesign.
+kept    = [(h, j) for h, j in zip(human, judge)
+           if j not in ("unresolved", "unmeasured")]
+print(f"Resolved: {len(kept)}/{len(human)}")      # always report this beside κ
+if kept:
+    print("Cohen's κ vs humans:", cohen_kappa_score(*zip(*kept)))
+# Six rows only show the mechanics. Before you use a judge, label at least 100
+# held-out rows, report κ with a bootstrap interval and the confusion matrix,
+# and set the threshold from the cost of your own errors (§2.3.6).
 ```
 
 #### Example B — Minimal RAG eval with RAGAS
 
 ```python
-# pip install ragas datasets langchain-openai
+# pip install "ragas==0.4.4" datasets langchain-openai
+# Uses the older evaluate() API, which 0.4.4 marks as deprecated.
 from datasets import Dataset
 from ragas import evaluate
 from ragas.metrics import Faithfulness, ResponseRelevancy, LLMContextRecall
@@ -1707,38 +1842,56 @@ print(result.to_pandas())
 from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
 from inspect_ai.solver import use_tools, generate, system_message
-from inspect_ai.tool import tool
+from inspect_ai.tool import tool, ToolError
 from inspect_ai.scorer import scorer, accuracy, Score, Target
+
+ORDER_TOTALS = {"A-42": 19.99}
 
 @tool
 def issue_refund():
     async def execute(order_id: str, amount: float) -> str:
-        """Issue a refund. amount must be <= order total."""
+        """Issue a refund. amount must be <= order total.
+
+        Args:
+            order_id: Order to refund.
+            amount: Refund in USD.
+        """
+        if order_id not in ORDER_TOTALS or not 0 < amount <= ORDER_TOTALS[order_id]:
+            raise ToolError("unknown order, or amount outside the order total")
         return f"refunded ${amount:.2f} for {order_id}"
     return execute
 
 @scorer(metrics=[accuracy()])
 def trajectory_scorer():
-    """Score = 1 only if the agent called issue_refund with the right args
-    AND the final user-facing message confirms the refund."""
+    """Score = 1 only if exactly one refund succeeded, with the right args.
+
+    Whether the final message tells the user the truth about the refund is a
+    separate criterion. Searching it for "refund" would also accept
+    "I cannot refund this", so give that check to a judge."""
     async def score(state, target: Target):
-        calls = [m for m in state.messages if m.role == "tool"]
-        used_refund = any("refunded" in (c.text or "") for c in calls)
-        confirmed   = "refund" in state.output.completion.lower()
-        ok = used_refund and confirmed
-        return Score(value=1.0 if ok else 0.0,
-                     explanation=f"used_refund={used_refund} confirmed={confirmed}")
+        succeeded = {m.tool_call_id for m in state.messages
+                     if m.role == "tool" and m.error is None}
+        refunds = [c.arguments for m in state.messages if m.role == "assistant"
+                   for c in (m.tool_calls or [])
+                   if c.function == "issue_refund" and c.id in succeeded]
+        ok = refunds == [state.metadata["expected_refund"]]
+        return Score(value=1.0 if ok else 0.0, explanation=f"refunds={refunds}")
     return score
 
 @task
 def refund_agent():
     return Task(
         dataset=[Sample(input="I want a refund on order A-42 for $19.99",
-                        target="refund issued")],
+                        target="refund issued",
+                        metadata={"expected_refund":
+                                  {"order_id": "A-42", "amount": 19.99}})],
         solver=[system_message("You are a support agent. Use tools."),
                 use_tools(issue_refund()), generate()],
         scorer=trajectory_scorer(),
-        sandbox="docker",   # <— isolates each task; safe for tool execution
+        # Starts one container per sample. Only tools that call sandbox(), such
+        # as the built-in bash and python tools, run inside it. issue_refund()
+        # above runs in the Inspect process on your machine.
+        sandbox="docker",
     )
 ```
 
@@ -1746,7 +1899,7 @@ Run with `inspect view` to see per-sample traces, tool calls, and aggregate accu
 
 ### 2.7.9 Case Study: How Frontier System Cards Grade Behavior (Fable 5 / Opus 4.x)
 
-Every method in this module shows up, industrialized, in how Anthropic evaluated Claude Fable 5 / Mythos 5 (June 2026) and the Opus 4.x line. The [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) is 319 pages, and its alignment assessment is essentially a giant LLM-as-judge pipeline with human triage. Worth studying as the most mature public example of model-graded evaluation.
+Every method in this module shows up, industrialized, in how Anthropic evaluated Claude Fable 5 / Mythos 5 (June 2026) and the Opus 4.x line. The [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) is 319 pages, and its alignment assessment is essentially a giant LLM-as-judge pipeline with human triage. Worth studying as a detailed public example of model-graded evaluation. On December 21, 2026, Anthropic published a newer, separate [report on its alignment evaluations](https://alignment.anthropic.com/training/evaluations/).
 
 #### The automated behavioral audit (card §6.2.3)
 
@@ -1781,7 +1934,7 @@ Every method in this module shows up, industrialized, in how Anthropic evaluated
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Note the **strict three-role separation** — investigator ≠ subject ≠ judge, with different models in each seat. That is the self-enhancement-bias fix from 2.6 applied at frontier scale. The judge applies the *same* fixed set of several-dozen behavioral dimensions to every transcript regardless of subject, so the card cautions that absolute scores reflect the seed-scenario mix and are "valuable primarily for comparing models."
+Note the **separate judge**: Mythos Preview scores transcripts of Mythos 5, so the subject never grades itself. That is the self-enhancement-bias fix from 2.6 applied at frontier scale. The separation is not complete. One investigator (Mythos 5) can also be the subject, and every seat is a Claude model. The Petri runs below use judges from three providers. The judge applies the *same* fixed set of several-dozen behavioral dimensions to every transcript regardless of subject, so the card cautions that absolute scores reflect the seed-scenario mix and are "valuable primarily for comparing models."
 
 #### Petri: the audit pattern, open-sourced and cross-lab
 
@@ -1797,7 +1950,7 @@ The cleanest worked example of "LLM judge as triage, human as final arbiter" —
 
 > Step 1's "helpful-only model variants" is no longer current practice: the Claude Opus 5.5 card reverses it — *"we have become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants"* (§2.2.1) — and now elicits dangerous-capability evals on release-variant models instead. See Module 10 for the full trade-off.
 
-2,440 transcripts, 9 human reviews. That ratio — judge breadth, human depth — is the economics of the whole field.
+2,440 transcripts, 9 human reviews. That ratio — judge breadth, human depth — is the economics of the whole field. It has a gap: reviewing only flagged transcripts does not show what the judge missed. In your own pipeline, also review a random sample of the unflagged ones. Even 0 misses in 100 still allows a miss rate of up to about 3% (95% upper bound).
 
 #### Evaluation awareness, measured four ways (card §6.5.1)
 
@@ -1809,12 +1962,12 @@ The [Opus 4.8 card](https://www-cdn.anthropic.com/0b4915911bb0d19eca5b5ee635c80f
 
 #### Lessons for your own eval stack
 
-1. **Three roles, three models** — investigator, subject, judge are never the same model.
+1. **Three roles, separate models** — never let the subject be its own judge, and use a different investigator where you can.
 2. **Anchored numeric rubrics** (0–10 with a written definition per dimension), never a generic "rate the quality."
-3. **Judge for breadth, humans for the flagged tail** — define numeric triage thresholds *before* running.
+3. **Judge for breadth, humans for the flagged tail and a random sample of the rest** — define numeric triage thresholds *before* running.
 4. **Cross-provider judge panels** when the result needs to be credible to outsiders.
 5. **Measure eval-awareness as a first-class confound**, with multiple instruments.
-6. **Elicit with refusals removed** when measuring capability ceilings, or refusals masquerade as incapability.
+6. **Rule out refusals as the cause of a low capability score** — elicit on the release model, count refusals separately from failures, and use a helpful-only variant only as a cross-check.
 
 ---
 
@@ -1825,7 +1978,7 @@ Create an evaluation system that:
 - Uses regex for format validation
 - Uses code execution for functional testing
 - Uses LLM-as-judge for style/quality
-- Combines scores with weighted average
+- Fails the sample when the format or functional check fails, then reports style/quality separately, with coverage
 
 ### Exercise 2: Position Bias Experiment
 Run an experiment showing position bias in an LLM judge. Measure the effect and implement a debiasing strategy.
@@ -1844,7 +1997,7 @@ Design an evaluation using Bloom's taxonomy:
 
 ### Exercise 5: Dynamic Benchmark (New)
 Take 20 items from a public benchmark and:
-- Apply all 6 reframing operations
+- Apply the 2 reframing operations implemented in 2.7.2, then implement the other 4; those change the answer or its form, so verify every new answer
 - Compare model scores on original vs reframed items
 - Report the **reframing robustness gap** (how much scores change); do not claim that a drop proves contamination
 
@@ -1857,9 +2010,9 @@ Pick 10 prompts from a domain you know well and, HealthBench-style:
 
 ### Exercise 7: Agent Reliability Audit (New)
 Take one agent task (e.g., the Inspect refund agent from Example C):
-- Run it k=10 times; report pass@10 and pass^10
+- Run it 10 times; report the pass rate with a Wilson interval, plus pass@3 and pass^3 estimated over all 3-run subsets (Module 3, 3.2.2). Ten runs give only one yes/no observation of pass@10 or pass^10, not an estimate
 - Read all 10 transcripts and classify each failure as model failure vs harness failure
-- Triage like the Fable 5 sandbagging sweep: define a numeric judge threshold first, then have a judge flag transcripts that cross it, and manually review only the flagged ones
+- Triage like the Fable 5 sandbagging sweep: define a numeric judge threshold first, then have a judge flag transcripts that cross it. Compare the flags with your own reading of all 10 to see what the judge missed
 
 ---
 

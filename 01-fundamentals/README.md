@@ -244,7 +244,7 @@ pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Naras
 | 90% | 99.9% | 72.9% | 43.0% |
 | 99% | ~100% | 97.0% | 92.3% |
 
-Read that middle row again: a "90% agent" has a **57% chance of at least one failure across 8 runs**. To ship an agent with pass^8 ≥ 90%, the per-trial success rate must exceed ~98.7%. This is why the 2026 benchmark wave (covered in [Module 2](../02-evaluation-methods/README.md)) reports reliability metrics, not just single-shot scores.
+Read that middle row again: a "90% agent" has a **57% chance of at least one failure across 8 runs**. For pass^8 ≥ 90% on a task, the success rate on that task must exceed ~98.7%. These figures are for one task with success rate p. Tasks in a suite differ in difficulty, so compute pass^k for each task and then average, as the code below does. Do not raise the suite's pooled success rate to the k-th power: if 9 tasks always succeed and 1 always fails, the pooled rate is 90%, but pass^8 is 90%, not 43%. This is why the 2026 benchmark wave (covered in [Module 2](../02-evaluation-methods/README.md)) reports reliability metrics, not just single-shot scores.
 
 ### Estimating these from logged trials (do not use the naive version)
 
@@ -270,11 +270,15 @@ pass^k  =  ─────────────
 from collections import defaultdict
 from math import comb
 
-def reliability_report(trial_results: list[dict], k: int) -> dict:
+def reliability_report(trial_results: list[dict], k: int,
+                       expected_task_ids: list[str] | None = None) -> dict:
     """Unbiased pass@k and pass^k from logged trials (Chen et al. 2021).
 
     trial_results: [{"task_id": "t1", "success": True}, ...]
     Uses ALL trials per task, not just the first k.
+    Pass expected_task_ids: a task whose trials all crashed leaves no rows, so
+    without this list it disappears and the averages rise. Rerun crashed trials;
+    do not log them as successes or failures.
     """
     if k <= 0:
         raise ValueError("k must be a positive integer")
@@ -284,6 +288,10 @@ def reliability_report(trial_results: list[dict], k: int) -> dict:
     by_task: dict[str, list[bool]] = defaultdict(list)
     for r in trial_results:
         by_task[r["task_id"]].append(r["success"])
+
+    absent = sorted(set(expected_task_ids or []) - set(by_task))
+    if absent:
+        raise ValueError(f"{len(absent)} task(s) have no logged trials: {absent[:3]}")
 
     skipped = [t for t, runs in by_task.items() if len(runs) < k]
     if skipped:                      # never silently average over under-sampled tasks
@@ -305,7 +313,7 @@ trials = (
     [{"task_id": "t1", "success": s} for s in (True, True, False, True)] +
     [{"task_id": "t2", "success": s} for s in (True, True, True, True)]
 )
-print(reliability_report(trials, k=3))
+print(reliability_report(trials, k=3, expected_task_ids=["t1", "t2"]))
 # {'pass@k': 1.0, 'pass^k': 0.625, 'k': 3, 'tasks': 2, ...}
 ```
 
@@ -510,7 +518,7 @@ broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
 | **Style / formatting bias** | Rewards confident tone, headers, and bullet-heavy formatting over plain-but-correct prose | Explicit rubric criteria for substance; strip or normalize formatting before judging |
 | **Self-enhancement bias** | May prefer responses produced by the same model family | Measure the effect on human-labeled data; a diverse panel (PoLL — Verga et al. 2024, [arXiv:2404.18796](https://arxiv.org/abs/2404.18796)) can be one mitigation |
 
-**The 2026 revision:** a systematic evaluation of bias mitigations (["Judging the Judges"](https://arxiv.org/html/2604.23178), 2026) found **style/formatting bias is the most robust bias across models (severity 0.76–0.92)** — and, surprisingly, all five judge models tested preferred *concise* responses over padded ones. The old "longer always scores higher" folklore is dead; what survives is a bias toward polished, confident *presentation*. Don't fight last year's bias: measure which biases *your* judge actually has against *your* data.
+**The 2026 revision:** a systematic evaluation of bias mitigations (["Judging the Judges"](https://arxiv.org/html/2604.23178), 2026) found **style/formatting bias is the most robust bias across models (severity 0.76–0.92)** — and, surprisingly, all five judge models tested preferred *concise* responses over padded ones. In that study the older "longer scores higher" pattern did not hold for the five judges tested, while a bias toward polished, confident *presentation* did. Your judge may differ. Don't fight last year's bias: measure which biases *your* judge actually has against *your* data.
 
 In the PoLL experiments, a panel of smaller judges matched or exceeded the tested single-judge baselines on several tasks at roughly one-seventh the cost of the GPT-4 comparator. That is a result for those models, tasks, and prices—not a universal panel guarantee. Calibrate any proposed panel against your own human labels.
 
@@ -624,10 +632,13 @@ class CustomerSupportEvaluator:
             'required_criteria',
             ['accuracy', 'helpfulness', 'safety', 'escalation'],
         )
-        unknown = [name for name in required if criteria[name]['verdict'] == 'UNKNOWN']
+        # Any verdict other than PASS or FAIL (UNKNOWN, ERROR) is unmeasured.
+        unknown = [name for name in required
+                   if criteria[name]['verdict'] not in ('PASS', 'FAIL')]
         failed = [name for name in required if criteria[name]['verdict'] == 'FAIL']
         return {
-            'passed': None if unknown else not failed,
+            # A proven failure stays a failure even if another criterion is unmeasured.
+            'passed': False if failed else (None if unknown else True),
             'failed_criteria': failed,
             'unmeasured_criteria': unknown,
             'coverage': (len(required) - len(unknown)) / len(required),
@@ -641,29 +652,27 @@ class CustomerSupportEvaluator:
             response=response,
             criteria=test_case['factual_criteria'],
         )
-        if not assessments or any(row['verdict'] == 'UNKNOWN' for row in assessments):
-            return {
-                'verdict': 'UNKNOWN',
-                'evidence': assessments,
-            }
-        return {
-            'verdict': (
-                'PASS' if all(row['verdict'] == 'PASS' for row in assessments)
-                else 'FAIL'
-            ),
-            'evidence': assessments,
-        }
+        verdicts = [row['verdict'] for row in assessments]
+        if 'FAIL' in verdicts:       # one false claim is enough
+            verdict = 'FAIL'
+        elif verdicts and all(v == 'PASS' for v in verdicts):
+            verdict = 'PASS'
+        else:                        # nothing assessed, or something unmeasured
+            verdict = 'UNKNOWN'
+        return {'verdict': verdict, 'evidence': assessments}
 ```
 
-> `evaluate_binary_criteria` is the judge adapter defined in [Module 2
-> §2.3.4](../02-evaluation-methods/README.md): one isolated structured verdict
-> and evidence field per anchored criterion. The composition sketch above keeps
+> `evaluate_binary_criteria` is a method you write on your own judge class. It
+> makes one isolated judge call for each string in `criteria` and returns a list
+> of `{"criterion", "verdict", "evidence"}` rows. The `RubricEvaluator` in
+> [Module 2 §2.3.4](../02-evaluation-methods/README.md) shows the
+> one-call-per-criterion pattern. The composition sketch above keeps
 > required failures separate instead of trading safety or accuracy against tone
 > in a weighted average.
 
 ### Step 4: Choose the Metric — A Worked Example (Escalation)
 
-The `escalation` dimension is scored "binary (correct/incorrect)" above — but *which* aggregate metric should gate the release? Walk the numbers. Suppose your test set has 1,000 conversations, of which 50 truly require escalation (5% — escalation is a rare class):
+The `escalation` dimension is scored "binary decision: PASS/FAIL/UNKNOWN + evidence" above — but *which* aggregate metric should gate the release? Walk the numbers. Suppose your test set has 1,000 conversations, of which 50 truly require escalation (5% — escalation is a rare class). All 1,000 were measured here; in a real run, report the UNKNOWN cases as lost coverage and leave them out of the table:
 
 | | Bot A: never escalates | Bot B: tuned to catch escalations |
 |---|---|---|
@@ -681,7 +690,7 @@ The right choice comes from the *cost asymmetry*:
 - **False negative** (missed escalation): furious customer, churn, possibly a regulatory complaint — expensive.
 - **False positive** (unnecessary escalation): a human agent spends two minutes confirming the bot could have handled it — cheap.
 
-So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
+So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. Do not apply the gate to the raw 90%. With only 50 escalation cases, 45/50 has a 95% Wilson interval of about 79% to 96%, so this test set cannot show that recall is at least 90%. Gate on the lower bound, and collect more escalation cases if it is too low. This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
 
 ---
 
@@ -700,7 +709,7 @@ For a code generation AI (like GitHub Copilot), list at least 10 potential failu
 A recommendation system shows users products they might like. Which metrics would you prioritize and why?
 
 ### Exercise 4: Agent Reliability
-Your agent succeeds on 85% of individual trials. (a) Compute pass@4 and pass^4 by hand, then verify with the `reliability_report` function from 1.3b. (b) Your PM wants "99% reliability over 10 consecutive runs" — what per-trial success rate does that require? (c) Name one product where pass@k is the honest metric and one where reporting it would be misleading.
+Your agent succeeds on 85% of individual trials. (a) Compute pass@4 and pass^4 by hand, then check them with the `reliability_report` function from 1.3b: simulate about 10,000 tasks with 20 trials each at p = 0.85 and compare the averages. (One task's log will not match exactly: 17 successes in 20 gives pass^4 = 0.491, because the estimator is right on average, not equal to p^k for each log.) (b) Your PM wants "99% reliability over 10 consecutive runs" — what per-trial success rate does that require? (c) Name one product where pass@k is the honest metric and one where reporting it would be misleading.
 
 ### Self-grading rubrics
 

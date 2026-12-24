@@ -82,36 +82,40 @@ Per-call costs are *derived*, not quoted — always compute them from per-millio
 |---|---|---|---|
 | `claude-haiku-5-5` | $0.10 (prompts up to 100,000 tokens; $0.50 above) | $0.50 ($2.50 above 100,000 prompt tokens) | Tier-1 screener since Oct 7, 2026; price depends on prompt length, so a flat per-token cost model is wrong for long prompts (see section 5.6c.7) |
 | `claude-haiku-4-5` | $1.00 | $5.00 | Prior-generation screener (tier-1, high-volume checks) |
-| `claude-sonnet-4-6` | $3.00 | $15.00 | Default production judge |
+| `claude-sonnet-4-6` | $3.00 | $15.00 | Prior-generation judge; used in the worked examples below |
+| `claude-sonnet-5-6` | $2.00 | $10.00 | High-volume judge candidate since Dec 21, 2026; thinking always on, default effort `medium`; cache read $0.10/MTok; re-calibrate before switching |
 | `claude-sonnet-5-5` | $2.00 | $10.00 | High-volume judge candidate since Sept 28, 2026; cache read $0.10/MTok; re-calibrate before switching from Sonnet 5 |
 | `claude-sonnet-5` | $2.00 | $10.00 | High-volume judge candidate; calibrate against human labels |
-| `claude-opus-5-5` | $4.00 | $20.00 | Recommended default arbiter since Sept 22; re-calibrate before switching judges |
-| `claude-opus-5` | $5.00 | $25.00 | Prior default arbiter; now listed as legacy (still Active) |
+| `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; thinking always on, default effort `medium`; re-calibrate before switching judges |
+| `claude-opus-5-5` | $4.00 | $20.00 | Default arbiter from Sept 22 to Dec 20, 2026 (still Active) |
+| `claude-opus-5` | $5.00 | $25.00 | Default arbiter before Opus 5.5; now listed as legacy (still Active) |
 | `claude-opus-4-8` | $5.00 | $25.00 | Prior-generation arbiter; useful as an A/B baseline and refusal fallback |
 | `claude-fable-5-2` | $8.00 | $40.00 | Frontier capability evals since Nov 9, 2026; cheaper than Fable 5.1; cache reads at $0.20/MTok; needs 30-day data retention |
 | `claude-fable-5-1` | $10.00 | $50.00 | Frontier capability evals; cache reads at $0.25/MTok (0.025× — vs the standard 0.1×) change the economics of replay-heavy long-context harnesses |
 | `claude-fable-5` | $10.00 | $50.00 | Capability evals — almost never a judge |
 
-Prices verified September 23, 2026 against the [Claude pricing docs](https://platform.claude.com/docs/en/about-claude/pricing); the three new rows (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`) were verified November 11, 2026 against the same pricing page and the model overview pages ([Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview), [Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview)); always re-check, as prices change. **Update, Sept 17, 2026:** Sonnet 5's $2/$10 rate — originally announced as introductory pricing through August 31, 2026 — is now **permanent**. Anthropic's pricing page states the scheduled September 1, 2026 increase to $3/$15 "will not occur," so stop budgeting for it ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). **Update, Sept 22, 2026:** Opus 5.5 fast mode is **$8/$40** — the same 2× multiplier over its own $4/$20 standard rate, "up to 2.5x" output speed, Claude API only, **research preview** (not on Batch, Bedrock, Vertex, or Foundry) — treat it as unstable for a production cost model until it graduates out of preview. Opus 5 and Opus 4.8 fast mode are both **$10/$50** — double the standard $5/$25 for the *same* model, Claude API only, not Batch — so the speed knob is a cost lever, not just a latency one; Opus 4.7 fast mode has since been **removed** — passing `speed: "fast"` on 4.7 now errors, so a harness that pinned fast mode to 4.7 will break on upgrade ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). Two more cost gotchas from the same docs: (1) **tokenizer drift** — Opus 4.7+ and Sonnet 5 use a newer tokenizer that produces **~30% more tokens for the same text** (Anthropic's pricing page names it for "Claude 4.7 and later models and Claude Mythos Preview"; Fable 5/5.1, Mythos 5/5.1 and Opus 5.5 aren't individually named in that footnote — as newer releases on the same tokenizer family they're very likely on it too, but verify before hard-coding a multiplier for them), so per-call costs don't scale down from older models the way the list price suggests; (2) **Batch API is a flat 50% off** input and output for every model. Worked example: a Sonnet 4.6 judge call at 2,000 input + 250 output tokens costs 2,000 × $3/1M + 250 × $15/1M ≈ **$0.0098**.
+Prices verified September 23, 2026 against the [Claude pricing docs](https://platform.claude.com/docs/en/about-claude/pricing); the three new rows (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`) were verified November 11, 2026 against the same pricing page and the model overview pages ([Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview), [Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview)); the `claude-opus-5-6` and `claude-sonnet-5-6` rows were verified December 24, 2026 against the pricing page; always re-check, as prices change. **Update, Sept 17, 2026:** Sonnet 5's $2/$10 rate — originally announced as introductory pricing through August 31, 2026 — is now **permanent**. Anthropic's pricing page states the scheduled September 1, 2026 increase to $3/$15 "will not occur," so stop budgeting for it ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). **Update, Sept 22, 2026:** Opus 5.5 fast mode is **$8/$40** — the same 2× multiplier over its own $4/$20 standard rate, "up to 2.5x" output speed, Claude API only, **research preview** (not on Batch, Bedrock, Vertex, or Foundry) — treat it as unstable for a production cost model until it graduates out of preview. Opus 5 fast mode is **$10/$50** — double the standard $5/$25 for the *same* model, not on Batch — so the speed knob is a cost lever, not just a latency one; fast mode has been **removed** on Opus 4.7 and, since Nov 30, 2026, on Opus 4.8 — passing `speed: "fast"` on either now errors, so a harness that pinned fast mode to one of them breaks ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). Two more cost gotchas from the same docs: (1) **tokenizer drift** — Opus 4.7+ and Sonnet 5 use a newer tokenizer that produces **~30% more tokens for the same text** (Anthropic's pricing page names it for "Claude 4.7 and later models and Claude Mythos Preview"; Fable 5/5.1, Mythos 5/5.1 and Opus 5.5 aren't individually named in that footnote — as newer releases on the same tokenizer family they're very likely on it too, but verify before hard-coding a multiplier for them), so per-call costs don't scale down from older models the way the list price suggests; (2) **Batch API is a flat 50% off** input and output for every model. Worked example: a Sonnet 4.6 judge call at 2,000 input + 250 output tokens costs 2,000 × $3/1M + 250 × $15/1M ≈ **$0.0098**.
 
 **Retirement heads-up:** Opus 4.1 was retired Aug 5, 2026 on Anthropic's own platforms (Claude API, Claude Platform on AWS, Microsoft Foundry) — replaced by Opus 4.8; Bedrock and Google Cloud set their own retirement schedules, so a Bedrock-pinned harness may not be affected yet. Opus 4.8 and Sonnet 4.6 are "Active" in Anthropic's deprecation-lifecycle terms but are labeled "Legacy" on the [models overview](https://platform.claude.com/docs/en/models/overview) page — Anthropic recommends migrating to Opus 5 / Sonnet 5 — with earliest retirement dates of May 28, 2027 and Feb 17, 2027 respectively ([model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations)). Pinning either in a harness today is safe, but date-bounded — put the retirement date in your upgrade backlog now.
 
-**Opus 5.5, Sept 22 — and what didn't retire:** `claude-opus-5-5` retires not before September 22, 2027. Opus 5 itself is unaffected on the lifecycle clock — still "Active," not sooner than July 24, 2027 — but the same [models overview](https://platform.claude.com/docs/en/models/overview) page moved it out of the headline model table and into a "Legacy models (still available)" footer the day Opus 5.5 shipped; Anthropic's own guidance is now "start with Claude Opus 5.5 for most workloads." **Nov 2026 update:** Sonnet 5.5 and Haiku 5.5 have both shipped (Sept 28 and Oct 7, 2026). Sonnet 5.5 is $2/$10 per MTok ([overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)). Haiku 5.5 is $0.10/$0.50 for prompts up to 100,000 tokens and $0.50/$2.50 above that ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). See section 5.6c.7 for the re-priced cascade. Fast mode also moved: Fable 5.2 fast mode is $16/$80 ([what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)), and fast mode on Opus 4.8 is deprecated with removal on Nov 30, 2026 ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Re-read the [fast mode page](https://platform.claude.com/docs/en/build-with-claude/fast-mode) before relying on the Sept 22 availability notes above.
+**Opus 5.5, Sept 22 — and what didn't retire:** `claude-opus-5-5` retires not before September 22, 2027. Opus 5 itself is unaffected on the lifecycle clock — still "Active," not sooner than July 24, 2027 — but the same [models overview](https://platform.claude.com/docs/en/models/overview) page moved it out of the headline model table and into a "Legacy models (still available)" footer the day Opus 5.5 shipped; Anthropic's own guidance then was "start with Claude Opus 5.5 for most workloads." Since Dec 21, 2026 that page says to start with Opus 5.6 instead; Opus 5.5 remains Active. **Nov 2026 update:** Sonnet 5.5 and Haiku 5.5 have both shipped (Sept 28 and Oct 7, 2026). Sonnet 5.5 is $2/$10 per MTok ([overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)). Haiku 5.5 is $0.10/$0.50 for prompts up to 100,000 tokens and $0.50/$2.50 above that ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). See section 5.6c.7 for the re-priced cascade. Fast mode also moved: Fable 5.2 fast mode is $16/$80 ([what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)), and fast mode on Opus 4.8 was removed on Nov 30, 2026 ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Re-read the [fast mode page](https://platform.claude.com/docs/en/build-with-claude/fast-mode) before relying on the Sept 22 availability notes above.
 
-**If your harness also uses OpenAI models as judges:** GPT-6 Astra (`gpt-6-astra`, OpenAI's flagship since Sept 3, 2026) prices at $10/$50 per MTok (cached input $1/MTok); GPT-5.6 Sol (`gpt-5.6-sol`) prices at $4/$20, but the pricing page marks that rate "promotional... through November 21, 2026" — the post-promo price was not published as of Sept 17, 2026, so don't bake $4/$20 into a cost model that runs past that date ([OpenAI pricing](https://developers.openai.com/api/docs/pricing)). Two more joined the lineup the same day as Opus 5.5: GPT-6 Sol (`gpt-6-sol`) at $2/$10 (cached input $0.20) and GPT-6 Luna (`gpt-6-luna`) at $0.10/$0.50 (cached input $0.01), both released Sept 22, 2026 — roughly half their GPT-5.6 namesakes' list prices ([OpenAI pricing](https://developers.openai.com/api/docs/pricing)).
+**If your harness also uses OpenAI models as judges:** GPT-6 Astra (`gpt-6-astra`, OpenAI's flagship since Sept 3, 2026) prices at $10/$50 per MTok (cached input $1/MTok); GPT-5.6 Sol (`gpt-5.6-sol`) had a $4/$20 rate that the pricing page marked "promotional... through November 21, 2026" — that date has passed, so look up the current rate before you use it in a cost model ([OpenAI pricing](https://developers.openai.com/api/docs/pricing)). Two more joined the lineup the same day as Opus 5.5: GPT-6 Sol (`gpt-6-sol`) at $2/$10 (cached input $0.20) and GPT-6 Luna (`gpt-6-luna`) at $0.10/$0.50 (cached input $0.01), both released Sept 22, 2026 — roughly half their GPT-5.6 namesakes' list prices ([OpenAI pricing](https://developers.openai.com/api/docs/pricing)).
 
 #### The prompt-cache minimum: a silent 90% discount you can miss entirely
 
 Prompt caching can be a large lever when a judge re-sends a long, stable rubric
-on every call: cache reads bill at roughly **0.1×** input price on most models —
-with two exceptions, both steeper discounts than that baseline. **Opus 5.5**
+on every call: cache reads bill at roughly **0.1×** input price on most models.
+As of December 24, 2026 the exceptions, all cheaper than that baseline, are
+**0.05×** on Opus 5.6, Opus 5.5, Sonnet 5.6 and Sonnet 5.5, and **0.025×** on
+Fable 5.2, Fable 5.1, Mythos 5.2 and Mythos 5.1. For example, **Opus 5.5**
 cache reads bill at **$0.20/MTok (0.05×)** — twice the standard discount, i.e.
 half the standard cache-read cost — while **Fable 5.1 and Mythos 5.1** cache
 reads bill at a flat **$0.25/MTok (0.025×)** — four times the standard
 discount — a 75% cut from Fable 5's $1/MTok cache-read rate. Opus 5.5 cache
 *writes* use the standard multipliers on its new $4 base:
-$5/MTok for the 5-minute TTL (1.25×) and $8/MTok for the 1-hour TTL (2×). All
-three rates meaningfully change the economics of a harness that replays a long
+$5/MTok for the 5-minute TTL (1.25×) and $8/MTok for the 1-hour TTL (2×). These
+rates meaningfully change the economics of a harness that replays a long
 rubric or transcript on every grading pass ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)).
 **Nov 2026 update:** cache-read rates are now $0.10/MTok on Sonnet 5.5 (cut from $0.20 on Oct 7, 2026), $0.01/MTok on Haiku 5.5 (up to 100,000 prompt tokens; $0.05 above) and $0.20/MTok on Fable 5.2 ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing), [release notes](https://platform.claude.com/docs/en/release-notes/overview)).
 A cached prefix must clear a **minimum token count**, and below it
@@ -130,7 +134,7 @@ The minimum is **not monotonic across model generations**, which is what catches
 
 A 3,000-token judge prompt caches on Opus 5 and Sonnet 5, and **silently does not cache on Haiku 4.5** — the exact model you chose to save money. Two consequences for harness design:
 
-1. **Assert on the cache, don't assume it.** `assert resp.usage.cache_read_input_tokens > 0` in your harness turns a silent cost leak into a loud failure. Classic invalidators: a timestamp or run-ID in the system prompt, `json.dumps()` without `sort_keys=True`, and a tool list whose order varies between runs.
+1. **Assert on the cache, don't assume it.** Send one warm-up call and wait for it. Then check the calls that follow, as a group: `assert sum(u.cache_read_input_tokens for u in usages[1:]) > 0`. This turns a silent cost leak into a loud failure. Do not assert on every response: the first call, and any call after the entry expires, correctly reads 0 because it writes the cache. Classic invalidators: a timestamp or run-ID in the system prompt, `json.dumps()` without `sort_keys=True`, and a tool list whose order varies between runs.
 2. **Re-check prompts you previously wrote off.** Judge prompts that were too short to cache on an older model may now cache on Opus 5 — with no code change beyond the model string.
 
 A 2026 heuristic for when to invest in the optimizations below: if judge spend exceeds roughly 10% of your total LLM bill, distill a smaller judge or sample by failure signal ([Confident AI](https://www.confident-ai.com/blog/llm-agent-evaluation-complete-guide) — treat the exact threshold as folklore, not a law).
@@ -165,8 +169,7 @@ Unexplained remainder:                 0.60 / 0.80          = 0.75   → ~25% fe
 That 0.75 is **our arithmetic**, not a published figure — Anthropic states the
 "40% less... on typical workloads" line and the per-token prices separately and
 never reconciles them. One plausible source of the missing 25%: the API default
-`effort` dropped from `high` (Opus 5) to `medium` (Opus 5.5) — see §5.2.1's
-model-role table above. Swap the model string without pinning `effort` and
+`effort` dropped from `high` (Opus 5) to `medium` (Opus 5.5). Swap the model string without pinning `effort` and
 you're measuring two variables at once, not one.
 
 **Lesson:** don't budget a migration from list price. Measure cost per usable
@@ -219,7 +222,7 @@ class CostOptimizedEvaluator:
             # Check cache first
             cache_key = self.get_cache_key(sample, tier)
             if cache_key in self.cache:
-                results.append(self.cache[cache_key])
+                results.append({**self.cache[cache_key], 'sample_id': sample['id']})
                 continue
             
             # Run evaluation
@@ -229,7 +232,8 @@ class CostOptimizedEvaluator:
                     'sample_id': sample['id'], 'status': 'budget_exceeded', 'score': None
                 })
                 continue
-            result = self.evaluate_single(sample, tier)
+            result = {**self.evaluate_single(sample, tier),
+                      'judge_model': self.models[tier]['name']}
             remaining_budget -= self.models[tier]['cost']
             self.daily_spend += self.models[tier]['cost']
             
@@ -288,6 +292,8 @@ class CostOptimizedEvaluator:
         )
         return hashlib.sha256(content.encode()).hexdigest()
 ```
+
+The tier depends on the remaining budget, so two runs can grade the same sample with different judges. Compare scores only between rows with the same `judge_model`. For a gate or a trend, fix the tier per category before the run.
 
 ### 5.2.3 Caching Strategies
 
@@ -513,14 +519,22 @@ class AsyncEvalPipeline:
             model="gpt-5.4-mini",
             messages=[{
                 "role": "user",
-                "content": f"Evaluate this output: {sample['output']}"
+                "content": "Is this output acceptable? Reply with one word: "
+                           f"PASS, FAIL or UNKNOWN.\n\n{sample['output']}"
             }]
         )
         
+        choice = response.choices[0]
+        verdict = (choice.message.content or '').strip().upper()
+        if (choice.finish_reason != 'stop' or choice.message.refusal
+                or verdict not in {'PASS', 'FAIL'}):
+            # Refused, truncated, unparseable or UNKNOWN: unmeasured.
+            return {'sample_id': sample['id'], 'status': 'unusable',
+                    'reason': choice.message.refusal or verdict or choice.finish_reason}
         return {
             'sample_id': sample['id'],
             'status': 'success',
-            'result': response.choices[0].message.content
+            'result': verdict
         }
 
 # Usage
@@ -534,8 +548,11 @@ async def main():
     results = await pipeline.evaluate_batch(samples)
     elapsed = time.time() - start
     
-    print(f"Evaluated {len(results)} samples in {elapsed:.2f}s")
-    print(f"Throughput: {len(results)/elapsed:.1f} samples/second")
+    usable = [r for r in results if r['status'] == 'success']
+    print(f"Usable verdicts: {len(usable)}/{len(results)} in {elapsed:.2f}s")
+    print(f"Throughput: {len(usable)/elapsed:.1f} usable verdicts/second")
+    if len(usable) < 0.95 * len(results):
+        raise RuntimeError("Coverage below 95%: do not report a pass rate")
 
 # asyncio.run(main())
 ```
@@ -649,13 +666,15 @@ class DistributedEvalRunner:
             'status': 'running'
         })
         
-        return DistributedEvalRun(run_id, all_tasks, self.redis)
+        return DistributedEvalRun(run_id, all_tasks, self.redis,
+                                  sample_ids=[s['id'] for s in samples])
 
 class DistributedEvalRun:
     """Track and manage a distributed eval run"""
     
-    def __init__(self, run_id: str, tasks: List, redis_client):
+    def __init__(self, run_id: str, tasks: List, redis_client, sample_ids: List):
         self.run_id = run_id
+        self.sample_ids = sample_ids  # Same order as tasks
         self.tasks = tasks
         self.redis = redis_client
         self.result_set = ResultSet(tasks)
@@ -677,19 +696,22 @@ class DistributedEvalRun:
     def wait_for_completion(self, timeout: int = None) -> List[dict]:
         """Block until all tasks complete"""
         
-        return self.result_set.join(timeout=timeout)
+        # propagate=False: one failed task must not discard the other results
+        self.result_set.join(timeout=timeout, propagate=False)
+        return self.get_results()
     
     def get_results(self) -> List[dict]:
-        """Get all results (only call after completion)"""
+        """Get one row per sample, including failed and pending ones"""
         
         results = []
-        for task in self.tasks:
+        for sample_id, task in zip(self.sample_ids, self.tasks):
             if task.successful():
                 results.append(task.result)
             else:
                 results.append({
-                    'status': 'failed',
-                    'error': str(task.result)
+                    'sample_id': sample_id,
+                    'status': 'failed' if task.failed() else 'pending',
+                    'error': str(task.result) if task.failed() else None
                 })
         
         return results
@@ -842,20 +864,9 @@ class SimilarityBatcher:
         
         all_results = []
         for batch in batches:
-            # Create context-aware prompt
-            common_theme = self._extract_common_theme(batch)
-            results = evaluator.evaluate_batch_with_context(batch, common_theme)
-            all_results.extend(results)
+            all_results.extend(evaluator.evaluate_batch(batch))
         
         return all_results
-    
-    def _extract_common_theme(self, batch: List[dict]) -> str:
-        """Extract common theme from a batch for better prompting"""
-        
-        # Simple: use most common category
-        categories = [s.get('category', 'general') for s in batch]
-        most_common = max(set(categories), key=categories.count)
-        return most_common
 ```
 
 ---
@@ -925,9 +936,9 @@ class ProgressiveEvalPipeline:
             LLMStage(name='full_llm', model='gpt-5.5')
         ]
         
-        # Thresholds for early exit
+        # Thresholds for early exit. Placeholders: set them from human labels.
         self.pass_thresholds = {
-            'heuristics': 1.0,  # Binary
+            'heuristics': float('inf'),  # Can only fail; a clean format is not a pass
             'classifier': 0.9,
             'quick_llm': 0.85,
             'full_llm': 0.5
@@ -937,7 +948,7 @@ class ProgressiveEvalPipeline:
             'heuristics': 0.0,
             'classifier': 0.1,
             'quick_llm': 0.2,
-            'full_llm': 0.0
+            'full_llm': 0.3  # Between 0.3 and 0.5: human review
         }
     
     def evaluate(self, samples: List[dict]) -> List[dict]:
@@ -961,8 +972,12 @@ class ProgressiveEvalPipeline:
                 
                 score = result['score']
                 
+                # No usable score: neither pass nor fail, so try the next stage
+                if score is None:
+                    next_samples.append(sample)
+                
                 # Early exit - pass
-                if score >= self.pass_thresholds[stage.name]:
+                elif score >= self.pass_thresholds[stage.name]:
                     results[sample['id']]['final_score'] = score
                     results[sample['id']]['final_stage'] = stage.name
                     results[sample['id']]['outcome'] = 'pass'
@@ -982,11 +997,12 @@ class ProgressiveEvalPipeline:
         # Any remaining samples get last stage score
         for sample in current_samples:
             last_stage = self.stages[-1].name
-            results[sample['id']]['final_score'] = results[sample['id']]['stages'][last_stage]['score']
+            score = results[sample['id']]['stages'][last_stage]['score']
+            results[sample['id']]['final_score'] = score
             results[sample['id']]['final_stage'] = last_stage
-            results[sample['id']]['outcome'] = 'review'
+            results[sample['id']]['outcome'] = 'unmeasured' if score is None else 'review'
         
-        return list(results.values())
+        return [{'sample_id': sid, **row} for sid, row in results.items()]
     
     def get_efficiency_report(self, results: List[dict]) -> dict:
         """Report on filtering efficiency"""
@@ -1118,15 +1134,17 @@ class InstrumentedEvaluator:
         try:
             result = self.evaluator.evaluate(sample)
             
-            # Record metrics
+            # Record metrics. A missing score is unmeasured, not a zero.
+            score = result.get('score')
             eval_requests_total.labels(
                 evaluator=self.name, 
-                status='success'
+                status='unmeasured' if score is None else 'success'
             ).inc()
             
-            eval_score_distribution.labels(
-                evaluator=self.name
-            ).observe(result.get('score', 0))
+            if score is not None:
+                eval_score_distribution.labels(
+                    evaluator=self.name
+                ).observe(score)
             
             return result
             
@@ -1174,7 +1192,7 @@ def cascading_judge(prompt: str, stages: list, calibrated_accept) -> dict:
 
 #### Example 2 — OpenAI Batch API + Anthropic Message Batches (50% off)
 
-Both providers offer ~50%-discounted batch endpoints with 24h SLA — perfect for nightly eval runs.
+Both providers offer batch endpoints at 50% off with a 24-hour processing window, which suits nightly eval runs. The window is not a guarantee: requests that do not finish in time expire, so plan to resubmit them.
 
 ```python
 # OpenAI Batch — prepare JSONL, submit, poll, download.
@@ -1202,15 +1220,24 @@ while (job := client.batches.retrieve(job.id)).status not in (
     time.sleep(60)
 if job.status != "completed":
     raise RuntimeError(f"Batch ended with status {job.status}")
-results = client.files.content(job.output_file_id).text
+# "completed" means processing ended, not that every request succeeded.
+if job.output_file_id is None:
+    raise RuntimeError(f"No request succeeded; see error file {job.error_file_id}")
+rows = [json.loads(line) for line in
+        client.files.content(job.output_file_id).text.splitlines()]
+results = {row["custom_id"]: row["response"]["body"] for row in rows}
+missing = {f"sample-{i}" for i in range(len(eval_dataset))} - set(results)
+print(f"Unmeasured: {len(missing)} (reasons in error file {job.error_file_id})")
+if len(missing) > 0.05 * len(eval_dataset):
+    raise RuntimeError("Coverage below 95%: resubmit the missing requests")
 # 50% off list price — use this for *any* eval that doesn't need synchronous results.
 ```
 
-For Anthropic, use `client.messages.batches.create(...)` with the same shape — also 50% off.
+Anthropic's batch endpoint is also 50% off, but the call is different. There is no file to upload: pass the requests directly, as `client.messages.batches.create(requests=[{"custom_id": ..., "params": {...}}])`. Poll until `processing_status == "ended"`. Then check each result's type: only `succeeded` has a message to grade, and `errored`, `canceled` and `expired` are unmeasured ([batch docs](https://platform.claude.com/docs/en/build-with-claude/batch-processing)).
 
 #### Example 3 — Prompt-cache aware judge (Anthropic prompt caching)
 
-If 90% of your judge prompt is a long rubric, *cache* it. You pay full price once, then 10% on subsequent calls within 5 minutes.
+If 90% of your judge prompt is a long rubric, *cache* it. You pay 1.25× the input price once, for the cache write. Later calls read it at 10% of the input price on Sonnet 4.6, and less on some newer models (see 5.2.1). The entry lasts 5 minutes, and each hit restarts that clock.
 
 ```python
 from anthropic import Anthropic
@@ -1221,7 +1248,7 @@ LONG_RUBRIC = open("rubric.md").read()   # 8–12k tokens of detailed criteria +
 def judge(sample_input: str, sample_output: str) -> str:
     msg = client.messages.create(
         model="claude-sonnet-4-6",
-        max_tokens=200,
+        max_tokens=1000,
         system=[
             {"type": "text",
              "text": LONG_RUBRIC,
@@ -1231,9 +1258,12 @@ def judge(sample_input: str, sample_output: str) -> str:
                    "content": f"INPUT:\n{sample_input}\n\nOUTPUT:\n{sample_output}\n\n"
                               "Score per the rubric. Return JSON."}],
     )
-    return msg.content[0].text
+    if msg.stop_reason != "end_turn":  # refused or truncated: unmeasured
+        raise RuntimeError(f"No usable verdict: {msg.stop_reason}")
+    # The first block can be a thinking block, so select by type.
+    return next(b.text for b in msg.content if b.type == "text")
 
-# First call:  full price on 12k system tokens + small user.
+# First call:  1.25× input price on 12k system tokens + small user at full price.
 # Calls 2..N within 5 min: 10% of system token price + full user.
 # On a 1,000-sample run → ~85% reduction in input-token spend.
 ```
@@ -1330,7 +1360,7 @@ def plan_cells(tasks: list, variants: list, reps: int, ledger: dict) -> dict:
     """
     if reps < 1:
         raise ValueError("reps must be >= 1")
-    done = {"completed", "truncated", "refused"}
+    done = {"completed", "truncated", "refused", "rerouted"}
     planned, todo, reused = set(), [], 0
     for task in tasks:
         for variant in variants:
@@ -1357,15 +1387,16 @@ What this buys, on the 30,000-cell suite:
 | A second team wants the same baseline | Pays for it again | Reads it, if the variant config is byte-identical |
 | A provider outage fails 2,000 calls | 2,000 zeros in the pass rate | 2,000 error rows. Coverage drops to 93%. The gate refuses to report until a resume fills them |
 
-Three statuses count as done, and each is a different measurement:
+Four statuses count as done, and each is reported separately:
 
 | Status | Meaning | How it is scored |
 |---|---|---|
 | `completed` | The model produced a full answer | Graded normally |
 | `truncated` | The response hit `max_tokens` | Shown and counted, not averaged in as wrong. Re-running the same config truncates again, so fix the config: that is a new variant |
 | `refused` | A safety classifier or the model declined | Its own metric. A refusal zero and a capability zero are never summed (Module 15 §15.4) |
+| `rerouted` | You turned on `fallbacks`, and an earlier model answered a request that the requested model refused | Counted, never averaged into the requested model's score. It lowers coverage. A retry is likely to be rerouted again |
 
-Everything else (timeout, 429 after retries, 5xx, sandbox failed to start, grader crashed, the response came from a different model than the one requested) is an **error row**, with a failure class and an attempt count. The last one matters more at scale than it sounds: read `model` from each response and compare it with the request. A fallback or reroute that serves a different model produces a score that measures nothing.
+Everything else (timeout, 429 after retries, 5xx, sandbox failed to start, grader crashed, the response came from a different model without a fallback you configured) is an **error row**, with a failure class and an attempt count. The last one matters more at scale than it sounds: read `model` from each response and compare it with the request. A score that mixes in another model's answers does not measure the model you named. This matters more since December 21, 2026: safeguards on Opus 5.6 and Sonnet 5.6 decline some biology and cryptography requests (Opus 5.6 also declines some LLM-pretraining requests), and with [`fallbacks`](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback) on, an earlier model answers them.
 
 **What goes in `variant`, and the bug this prevents.** If the sandbox image tag is `latest`, two runs a week apart share a cell id and measure different environments. The ledger then reuses a stale result with full confidence. Put digests in the variant, not tags: prompt hash, tool-list hash, image digest, scaffold commit.
 
@@ -1448,7 +1479,7 @@ Resource setting         Infra error rate     Task success
 Uncapped                      0.5%            +6 percentage points vs 1× (p < 0.01)
 ```
 
-Two different effects sit in that table. Up to about 3×, extra headroom removes pod failures and the score does not move. Beyond it, success rises faster than errors fall: the extra resources start helping the agent solve tasks. The post's summary: "Two agents with different resource budgets and time limits aren't taking the same test."
+Two different effects sit in that table. Up to about 3×, extra headroom cuts infrastructure errors by more than half, and no score change was detected (p = 0.40). That does not prove the score is unchanged. Beyond it, success rises faster than errors fall: the extra resources start helping the agent solve tasks. The post's summary: "Two agents with different resource budgets and time limits aren't taking the same test."
 
 What the platform does about it:
 
@@ -1494,15 +1525,16 @@ Anthropic's write-up reports that the correlation between frontier models' quest
 
 **More reps only fix one kind of noise.** Repeating a task K times shrinks the noise *within* that task by K. It does nothing for the spread *between* tasks. Miller's condition: once the within-task variance divided by K is small next to the between-task variance, more reps have little effect on the standard error. Past that point, spend on tasks.
 
-A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, bundled Nov 2026; a local file, no public URL): the noise floor on a pass rate is roughly `1/√(n·R)` for n tasks and R reps.
+A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, bundled Nov 2026; a local file, no public URL): the noise floor on a pass rate is roughly `1/√(n·R)` for n tasks and R reps. That is the best case. It treats every rep as independent, which the paragraph above says they are not. If each task nearly always passes or nearly always fails, reps add almost nothing and the floor is close to `1/√n`. Plan with `1/√n`.
 
 ```
- 25 tasks × 2 reps   →  about ±14 points
-100 tasks × 2 reps   →  about ±7 points
-2,000 tasks × 5 reps →  about ±1 point
+                        best case 1/√(n·R)    plan with 1/√n
+ 25 tasks × 2 reps         ±14 points           ±20 points
+100 tasks × 2 reps         ±7 points            ±10 points
+2,000 tasks × 5 reps       ±1 point             ±2 points
 ```
 
-If the smallest improvement you would ship on is 3 points and the floor is 7, no amount of careful grading helps. Change the design first.
+This is the error on one pass rate, not on a difference between two systems. To size a run that must detect an improvement, use the paired sample-size formula below. If it asks for far more tasks than you have, no amount of careful grading helps. Change the design first.
 
 ```python
 def paired_difference(scores_a: dict, scores_b: dict,
@@ -1530,18 +1562,24 @@ def paired_difference(scores_a: dict, scores_b: dict,
     variance = (g / (g - 1)) * sum(s * s for s in cluster_sums) / (n * n)
     se = math.sqrt(variance)
     low, high = mean - 1.96 * se, mean + 1.96 * se
-    if low > 0:
+    no_spread = se < 1e-12  # identical differences: the formula gives no interval
+    if unpaired:
+        decision = "incomplete: the arms cover different tasks"
+    elif no_spread or g < 30:
+        decision = "insufficient evidence"
+    elif low > 0:
         decision = "A better"
     elif high < 0:
         decision = "B better"
     else:
         decision = "no detectable difference"
     return {"n_tasks": n, "n_clusters": g, "unpaired_tasks": unpaired,
-            "mean_diff": mean, "se": se, "ci95": (low, high),
+            "mean_diff": mean, "se": se,
+            "ci95": None if no_spread else (low, high),
             "decision": decision}
 ```
 
-This is Miller's clustered error applied to per-task differences, with the usual `g/(g−1)` small-sample factor. With one task per cluster it equals his paired formula exactly. Two cautions. With fewer than about 30 clusters, 1.96 is optimistic: use a t quantile or bootstrap whole clusters. And `unpaired_tasks` above zero means the two arms did not cover the same tasks, which is a coverage problem to fix, not a number to ignore.
+This is Miller's clustered error applied to per-task differences, with the usual `g/(g−1)` small-sample factor. With one task per cluster it equals his paired formula exactly. The function names a winner only when the data allows it. With fewer than 30 clusters, 1.96 is optimistic, so it returns "insufficient evidence": use a t quantile or bootstrap whole clusters. If every difference is identical, the standard error is 0 and the formula gives no usable interval, so use an exact test such as McNemar's. And `unpaired_tasks` above zero means the two arms did not cover the same tasks. That is a coverage problem to fix before you read the result.
 
 **Size the run from the decision.** Miller's sample-size formula for a paired comparison:
 
@@ -1567,22 +1605,24 @@ All three learn which items are informative from *past* models. Use a subset for
 
 **Stopping early.** Stopping a run the moment the interval excludes zero looks efficient and inflates false positives, because you gave yourself many chances to be lucky. Either fix the looks in advance, or use a method built for continuous monitoring. Inspect now has the hook: "Early stopping enables you to skip samples or epochs during evaluation based on results observed so far" ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). The statistics for LLM evals specifically are young: [Hsu and Shekhar](https://arxiv.org/abs/2607.17409) (July 2026) build confidence sequences for this, mark the paper as preliminary, and test on synthetic data. Treat early stopping as a cost saver for the PR lane, not as evidence for a release.
 
-**Scaling the human labels.** Judges scale. Humans do not. Prediction-powered inference ([PPI](https://arxiv.org/abs/2301.09633), [PPI++](https://arxiv.org/abs/2311.01453)) combines a small human-labelled set with a large judge-scored set and still returns a valid interval, and PPI++ intervals "always improve on classical intervals using only the labeled data". On the platform this is a property of the results table: every scored row carries its judge verdict, and a random subset also carries a human label. Module 02 covers the method. The scaling point is that the human budget stays flat while the judged volume grows.
+**Scaling the human labels.** Judges scale. Humans do not. Prediction-powered inference ([PPI](https://arxiv.org/abs/2301.09633), [PPI++](https://arxiv.org/abs/2311.01453)) combines a small human-labelled set with a large judge-scored set and still returns a valid interval, and PPI++ intervals "always improve on classical intervals using only the labeled data". On the platform this is a property of the results table: every scored row carries its judge verdict, and a random subset also carries a human label. Module 02 section 2.3.6 covers the method. The scaling point is that the human budget stays flat while the judged volume grows.
 
 ### 5.6c.7 The economics, at November 2026 prices
 
 Claude Haiku 5.5 (released Oct 7, 2026) is priced at $0.10 input / $0.50 output per million tokens for prompts up to 100,000 tokens ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). That is a tenth of Haiku 4.5's $1 / $5. It changes which lever matters.
 
+Prices re-checked December 24, 2026. Opus 5.6 has the same input, output and cache-read rates as Opus 5.5, so the Opus rows below apply to both. Measure output tokens again before you switch: thinking is always on in Opus 5.6, and it bills as output.
+
 Same job as Module 15 §15.5: 10,000 judge calls, 2,000 input tokens (1,500 a stable rubric) and 300 output tokens each. List prices, token counts as stated.
 
 | Strategy | Cost | vs naive |
 |---|---:|---:|
-| Naive Opus 5.5 ($4 / $20) | $140.00 | 100% |
+| Naive Opus 5.6 or 5.5 ($4 / $20) | $140.00 | 100% |
 | + prompt caching (reads at $0.20) | $83.00 | 59% |
 | + batch (50% off) | $70.00 | 50% |
 | Caching + batch | $41.50 | 30% |
 | Haiku 5.5 screen only | $3.50 | 2.5% |
-| Cascade: Haiku 5.5, then Opus 5.5 on 20% | $31.50 | 22.5% |
+| Cascade: Haiku 5.5, then Opus 5.6 or 5.5 on 20% | $31.50 | 22.5% |
 | **Cascade + caching + batch** | **$9.38** | **6.7%** |
 
 The arithmetic for the first and last rows:
@@ -1645,7 +1685,7 @@ Four mechanisms carry most of the weight.
 3. **Showback per decision.** Report dollars per suite, per run, and per decision the run supported. "The nightly regression suite costs $41 and gated 12 merges" is a number a team can act on. A shared API bill is not.
 4. **Access control on rows, not on the cluster.** Hawk's README lists row-level security per model. The use is plain: results for an unreleased model should be readable only by people cleared for it. The same pattern protects holdouts.
 
-**Served model is part of tenancy.** Providers reroute. From Dec 1, 2026, Google routes requests for `gemini-2.5-pro` to `gemini-3.8-flash` ([Gemini changelog](https://aistudio.google.com/docs/changelog)). A baseline pinned to the old name becomes a different model on that date, with no error. Inspect changed its cost tracking in v0.3.277 (Oct 2026) to use the rates of the model that actually served the request ([changelog](https://inspect.aisi.org.uk/CHANGELOG.html)). Do the same for scores: store the served model on every row, and make a mismatch an error row.
+**Served model is part of tenancy.** Providers reroute. Google's changelog set December 1, 2026 as the date from which requests for `gemini-2.5-pro` go to `gemini-3.8-flash` ([Gemini changelog](https://aistudio.google.com/docs/changelog)). After that date, a baseline pinned to the old name measures a different model, with no error. Inspect changed its cost tracking in v0.3.277 (Oct 2026) to use the rates of the model that actually served the request ([changelog](https://inspect.aisi.org.uk/CHANGELOG.html)). Do the same for scores: store the served model on every row, and make a mismatch an error row.
 
 ### 5.6c.9 The online lane
 

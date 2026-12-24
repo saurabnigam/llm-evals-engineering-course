@@ -10,6 +10,7 @@ import ast
 from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
+import json
 from pathlib import Path
 import re
 from statistics import mean
@@ -102,6 +103,25 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         self.assertEqual(report["status"], "UNMEASURED")
         self.assertEqual(report["coverage"], 0.0)
         self.assertEqual(report["reviews"][0]["verdict"], "UNKNOWN")
+
+    def test_one_measured_refutation_is_a_veto(self):
+        verdicts = iter(["NOT_REFUTED", "REFUTED", "NOT_REFUTED"])
+
+        def create(**kwargs):
+            body = json.dumps({"verdict": next(verdicts), "evidence": "e"})
+            return SimpleNamespace(
+                stop_reason="end_turn", content=[SimpleNamespace(type="text", text=body)]
+            )
+
+        adversarially_verify = load_example_function("adversarially_verify")
+        adversarially_verify.__globals__.update({
+            "MODEL": "test-model",
+            "REFUTE_SCHEMA": {},
+            "json": json,
+            "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
+        })
+
+        self.assertEqual(adversarially_verify("claim")["status"], "FAIL")
 
 
 class LoopMetricsExampleTests(unittest.TestCase):
@@ -255,6 +275,47 @@ class LoopResultExampleTests(unittest.TestCase):
             )
 
 
+class LoopOutcomeExampleTests(unittest.TestCase):
+    @staticmethod
+    def run_with(verify):
+        _, _, run_loop = load_example_symbols("Attempt", "LoopResult", "run_loop")
+        outputs = iter(["one", "two", "three"])
+        return run_loop("r", lambda critique: (next(outputs), 1_000, 0, 0, 0, 100), verify)
+
+    def test_unmeasured_verdict_stops_the_loop_without_a_rejection(self):
+        result = self.run_with(lambda o: {"passed": None, "blocked_by": "unmeasured_faithfulness"})
+
+        self.assertEqual(result.outcome, "unmeasured")
+        self.assertEqual(len(result.attempts), 1)
+
+    def test_crashed_verifier_keeps_the_run_and_its_spend(self):
+        def verify(output):
+            raise TimeoutError("judge timed out")
+
+        result = self.run_with(verify)
+
+        self.assertEqual(result.outcome, "error")
+        self.assertIsNone(result.attempts[0].passed)
+        self.assertGreater(result.cost_usd, 0)
+
+    def test_verifier_spend_counts_and_alternating_blockers_oscillate(self):
+        blockers = iter(["lighting", "faithfulness", "lighting"])
+
+        result = self.run_with(
+            lambda o: {"passed": False, "blocked_by": next(blockers), "cost_usd": 0.05}
+        )
+
+        self.assertEqual(result.outcome, "oscillated")
+        self.assertAlmostEqual(result.cost_usd, 3 * (0.0075 + 0.05))
+
+    def test_attempt_nobody_reached_has_no_marginal_yield(self):
+        loop_metrics = load_example_function("loop_metrics")
+
+        report = loop_metrics([result("accepted", accepted_at=1, attempts=1)], k=2)
+
+        self.assertIsNone(report["marginal_yield"][2])
+
+
 class LayerCorrelationExampleTests(unittest.TestCase):
     def test_shared_gate_holes_use_symmetric_jaccard_overlap(self):
         """Swapping gate A and B must not change their reported miss overlap."""
@@ -267,8 +328,8 @@ class LayerCorrelationExampleTests(unittest.TestCase):
 
         self.assertAlmostEqual(overlap["miss_jaccard"], 1 / 3)
 
-    def test_all_clean_labels_have_zero_miss_rates(self):
-        """A clean calibration slice has no true defects for either gate to miss."""
+    def test_all_clean_labels_are_unmeasured(self):
+        """With no true defects in the slice, a miss rate was never measured."""
         layer_correlation = load_example_function("layer_correlation")
 
         overlap = layer_correlation(
@@ -277,9 +338,9 @@ class LayerCorrelationExampleTests(unittest.TestCase):
             layer_b=[True, False],
         )
 
-        self.assertEqual(overlap["a_miss_rate"], 0.0)
-        self.assertEqual(overlap["b_miss_rate"], 0.0)
-        self.assertEqual(overlap["miss_jaccard"], 0.0)
+        self.assertIsNone(overlap["a_miss_rate"])
+        self.assertIsNone(overlap["b_miss_rate"])
+        self.assertIsNone(overlap["miss_jaccard"])
 
 
 class StandaloneExampleTests(unittest.TestCase):
@@ -332,6 +393,27 @@ class PromotionGateExampleTests(unittest.TestCase):
 
         self.assertFalse(promoted)
         self.assertIn("cost regression", reason)
+
+    def test_promotion_needs_measurements_and_respects_direction(self):
+        can_promote = load_example_function("can_promote")
+        baseline = {"holdout_score": 0.80, "cost_per_accepted": 1.0}
+
+        def run(guardrails, **changes):
+            candidate = {
+                "holdout_score": 0.85, "holdout_delta_ci_low": 0.02,
+                "minimum_effect": 0.01, "cost_per_accepted": 1.0,
+                "max_cost_multiplier": 1.1, "required_guardrails": ["complaints"],
+                "holdout_coverage": 1.0, "minimum_coverage": 0.95, **changes,
+            }
+            return can_promote(candidate, baseline, guardrails)[0]
+
+        nan = float("nan")
+        good = {"complaints": (0.005, 0.01, "max")}
+        self.assertTrue(run(good))
+        self.assertFalse(run({}))
+        self.assertFalse(run(good, holdout_score=nan, holdout_delta_ci_low=nan))
+        self.assertFalse(run({"complaints": (0.40, 0.01, "max")}))
+        self.assertFalse(run(good, holdout_coverage=0.5))
 
 
 if __name__ == "__main__":

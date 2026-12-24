@@ -76,7 +76,7 @@ class EvalSample:
     metadata: dict
     category: str
     difficulty: str
-    created_at: datetime
+    created_at: Optional[datetime]  # None = date unknown
     
     def to_dict(self) -> dict:
         return {
@@ -86,7 +86,7 @@ class EvalSample:
             'metadata': self.metadata,
             'category': self.category,
             'difficulty': self.difficulty,
-            'created_at': self.created_at.isoformat()
+            'created_at': self.created_at.isoformat() if self.created_at else None
         }
 
 class DataSource(ABC):
@@ -120,9 +120,9 @@ class GoldenDatasetSource(DataSource):
                     metadata=item.get('metadata', {}),
                     category=item.get('category', 'general'),
                     difficulty=item.get('difficulty', 'medium'),
-                    created_at=datetime.fromisoformat(
-                        item.get('created_at', datetime.now().isoformat())
-                    )
+                    # Never fill a missing date with "now": old items would look new.
+                    created_at=datetime.fromisoformat(item['created_at'])
+                               if item.get('created_at') else None
                 )
     
     def _load_from_storage(self) -> list:
@@ -144,20 +144,28 @@ class GoldenDatasetSource(DataSource):
 class ProductionSampleSource(DataSource):
     """Sample from production traffic"""
     
+    # Hashing the id picks the same rows on every load; random() would not.
+    # The 7-day window still moves, so keep the sample ids stored with each run.
+    WHERE = """
+        WHERE md5(CAST(id AS TEXT)) < %s
+        AND created_at > NOW() - INTERVAL '7 days'
+    """
+    
     def __init__(self, db_connection, sample_rate: float = 0.01):
         self.db = db_connection
         self.sample_rate = sample_rate
+        # An md5 hash is uniform hex text, so this cutoff keeps sample_rate of rows
+        self.cutoff = f"{int(sample_rate * 0xffffffff):08x}"
+    
+    def _query(self, columns: str, filters: Optional[dict]):
+        if filters:
+            raise ValueError("ProductionSampleSource does not support filters")
+        return self.db.execute(
+            f"SELECT {columns} FROM production_logs {self.WHERE}", (self.cutoff,)
+        )
     
     def load(self, filters: Optional[dict] = None) -> Iterator[EvalSample]:
-        # Query production logs with sampling
-        query = """
-            SELECT id, input, output, metadata, created_at
-            FROM production_logs
-            WHERE random() < %s
-            AND created_at > NOW() - INTERVAL '7 days'
-        """
-        
-        for row in self.db.execute(query, (self.sample_rate,)):
+        for row in self._query("id, input, output, metadata, created_at", filters):
             yield EvalSample(
                 id=row['id'],
                 input=row['input'],
@@ -169,10 +177,7 @@ class ProductionSampleSource(DataSource):
             )
     
     def count(self, filters: Optional[dict] = None) -> int:
-        return self.db.execute(
-            "SELECT COUNT(*) * %s FROM production_logs",
-            (self.sample_rate,)
-        ).fetchone()[0]
+        return self._query("COUNT(*)", filters).fetchone()[0]
 ```
 
 ### 3.2.2 Evaluation Orchestrator
@@ -181,7 +186,8 @@ class ProductionSampleSource(DataSource):
 from typing import Dict, List, Callable, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from dataclasses import dataclass
-from statistics import median
+from statistics import mean, median
+import hashlib
 import time
 import logging
 
@@ -194,9 +200,10 @@ class EvalResult:
     scores: Dict[str, Optional[float]]
     model_output: str
     evaluator_outputs: Dict[str, dict]
-    latency_ms: float
-    status: str  # 'success', 'partial', 'error', 'timeout'
+    latency_ms: float  # model generation only
+    status: str  # 'success', 'partial' (some scores missing), 'error', 'timeout'
     error_message: Optional[str] = None
+    evaluator_ms: float = 0.0  # time spent in evaluators
 
 class EvalOrchestrator:
     """Coordinates the evaluation pipeline"""
@@ -205,11 +212,13 @@ class EvalOrchestrator:
                  model,
                  evaluators: Dict[str, 'Evaluator'],
                  max_workers: int = 10,
-                 timeout: float = 30.0):
+                 timeout: float = 30.0,
+                 min_coverage: float = 0.95):
         self.model = model
         self.evaluators = evaluators
         self.max_workers = max_workers
         self.timeout = timeout
+        self.min_coverage = min_coverage  # below this, the run is incomplete
     
     def run_evaluation(self, 
                        data_source: DataSource,
@@ -217,17 +226,20 @@ class EvalOrchestrator:
                        filters: Optional[dict] = None) -> 'EvalRun':
         """Execute full evaluation run"""
         
+        started_at = datetime.now()
+        samples = list(data_source.load(filters))
+        content = sorted(json.dumps([s.id, s.input, s.expected_output]) for s in samples)
         run = EvalRun(
             name=run_name,
-            started_at=datetime.now(),
+            started_at=started_at,
             config={
                 'evaluators': list(self.evaluators.keys()),
                 'filters': filters,
-                'model': str(self.model)
+                'model': str(self.model),
+                'min_coverage': self.min_coverage,
+                'dataset_hash': hashlib.sha256('\n'.join(content).encode()).hexdigest(),
             }
         )
-        
-        samples = list(data_source.load(filters))
         logger.info(f"Starting eval run '{run_name}' with {len(samples)} samples")
         
         results = []
@@ -275,10 +287,10 @@ class EvalOrchestrator:
     
     def _evaluate_sample(self, sample: EvalSample) -> EvalResult:
         """Evaluate a single sample"""
-        start_time = time.time()
-        
-        # Get model output
+        # Get model output. Stop the clock before any evaluator runs.
+        start_time = time.perf_counter()
         model_output = self.model.generate(sample.input)
+        model_done = time.perf_counter()
         
         # Run all evaluators
         scores = {}
@@ -299,15 +311,21 @@ class EvalOrchestrator:
                 scores[name] = None
                 evaluator_outputs[name] = {'error': str(e)}
         
-        latency_ms = (time.time() - start_time) * 1000
+        measured = [score for score in scores.values() if score is not None]
+        if not measured:
+            status = 'error'  # no evaluator returned a score
+        else:
+            status = 'success' if len(measured) == len(scores) else 'partial'
         
         return EvalResult(
             sample_id=sample.id,
             scores=scores,
             model_output=model_output,
             evaluator_outputs=evaluator_outputs,
-            latency_ms=latency_ms,
-            status='partial' if any(score is None for score in scores.values()) else 'success'
+            latency_ms=(model_done - start_time) * 1000,
+            status=status,
+            error_message=None if measured else 'no evaluator returned a score',
+            evaluator_ms=(time.perf_counter() - model_done) * 1000
         )
 
 @dataclass
@@ -319,41 +337,44 @@ class EvalRun:
     results: List[EvalResult] = None
     finished_at: Optional[datetime] = None
     aggregates: Optional[dict] = None
+    status: str = 'incomplete'  # 'complete' once coverage is high enough
     
     def compute_aggregates(self):
         """Compute aggregate statistics"""
         if not self.results:
-            return
+            raise ValueError("no samples evaluated")
         
-        successful = [r for r in self.results if r.status in {'success', 'partial'}]
-        
-        # Aggregate by evaluator
-        evaluator_scores = {}
-        for result in successful:
-            for evaluator, score in result.scores.items():
-                if score is not None:
-                    if evaluator not in evaluator_scores:
-                        evaluator_scores[evaluator] = []
-                    evaluator_scores[evaluator].append(score)
+        # Start from the configured evaluators and divide by all samples, so an
+        # evaluator that always crashed shows coverage 0 instead of vanishing.
+        measured = {
+            name: [r.scores[name] for r in self.results
+                   if r.scores.get(name) is not None]
+            for name in self.config['evaluators']
+        }
+        total = len(self.results)
+        coverage = {name: len(scores) / total for name, scores in measured.items()}
+        if coverage and min(coverage.values()) >= self.config['min_coverage']:
+            self.status = 'complete'
+        else:
+            self.status = 'incomplete'
         
         self.aggregates = {
-            'total_samples': len(self.results),
-            'successful': len(successful),
-            'failed': len(self.results) - len(successful),
-            'success_rate': len(successful) / len(self.results) if self.results else 0,
+            'total_samples': total,
+            'fully_scored': sum(r.status == 'success' for r in self.results),
+            'partial': sum(r.status == 'partial' for r in self.results),
+            'failed': sum(r.status in {'error', 'timeout'} for r in self.results),
             'duration_seconds': (self.finished_at - self.started_at).total_seconds(),
+            # None = never measured. Means cover measured samples only, so
+            # always read them next to coverage.
             'evaluator_means': {
-                name: sum(scores) / len(scores)
-                for name, scores in evaluator_scores.items()
+                name: mean(scores) if scores else None
+                for name, scores in measured.items()
             },
             'evaluator_medians': {
-                name: median(scores)
-                for name, scores in evaluator_scores.items()
+                name: median(scores) if scores else None
+                for name, scores in measured.items()
             },
-            'evaluator_coverage': {
-                name: len(scores) / len(successful) if successful else 0.0
-                for name, scores in evaluator_scores.items()
-            },
+            'evaluator_coverage': coverage,
         }
 ```
 
@@ -398,10 +419,12 @@ print(f"pass@3  {t.pass_at_k(3):.3f}")    # pass@3  1.000
 print(f"pass^3  {t.pass_hat_k(3):.3f}")   # pass^3  0.700
 print(f"pass^8  {t.pass_hat_k(8):.3f}")   # pass^8  0.200
 # The naive "successes == trials" test would have called this task a flat
-# FAILURE at every k — one bad trial out of ten. It is actually a task with a
-# 70% chance of surviving three consecutive runs and a 20% chance of surviving
-# eight. Those are three different ship decisions, and only one of them is
-# visible from a boolean.
+# FAILURE at every k — one bad trial out of ten. The estimates say it
+# has a 70% chance of surviving three consecutive runs and a 20% chance of
+# surviving eight, which a boolean cannot show. They are only estimates: with 9
+# of 10, the 95% Wilson interval for the per-trial rate is about 0.60 to 0.98,
+# so pass^8 could be anywhere from about 2% to 87%. Run more trials before you
+# ship on it.
 ```
 
 > **Pipeline consequence:** store `(task_id, trial_index, success)` rows, not per-task booleans. Aggregation is a query, and you cannot recover trial-level detail from a collapsed boolean — so a pipeline that stores the boolean has permanently thrown away the ability to answer "what's our pass^8?" without a full re-run.
@@ -410,6 +433,7 @@ print(f"pass^8  {t.pass_hat_k(8):.3f}")   # pass^8  0.200
 
 ```python
 from abc import ABC, abstractmethod
+import random
 import sqlite3
 from datetime import datetime
 
@@ -461,7 +485,9 @@ class SQLiteResultStore(ResultStore):
                 model_output TEXT,
                 evaluator_outputs TEXT,
                 latency_ms REAL,
+                evaluator_ms REAL,
                 status TEXT,
+                error_message TEXT,
                 FOREIGN KEY (run_id) REFERENCES eval_runs(id)
             )
         """)
@@ -485,15 +511,16 @@ class SQLiteResultStore(ResultStore):
             run.finished_at.isoformat() if run.finished_at else None,
             json.dumps(run.config),
             json.dumps(run.aggregates),
-            'completed'
+            run.status
         ))
         
         # Save individual results
         for result in run.results:
             conn.execute("""
                 INSERT INTO eval_results 
-                (id, run_id, sample_id, scores, model_output, evaluator_outputs, latency_ms, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, run_id, sample_id, scores, model_output, evaluator_outputs,
+                 latency_ms, evaluator_ms, status, error_message)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 str(uuid.uuid4()),
                 run_id,
@@ -502,7 +529,9 @@ class SQLiteResultStore(ResultStore):
                 result.model_output,
                 json.dumps(result.evaluator_outputs),
                 result.latency_ms,
-                result.status
+                result.evaluator_ms,
+                result.status,
+                result.error_message
             ))
         
         conn.commit()
@@ -527,6 +556,7 @@ class SQLiteResultStore(ResultStore):
             finished_at=datetime.fromisoformat(row['finished_at'])
                         if row['finished_at'] else None,
             aggregates=json.loads(row['aggregates']),
+            status=row['status'],
         )
         run.results = [
             EvalResult(
@@ -535,7 +565,9 @@ class SQLiteResultStore(ResultStore):
                 model_output=r['model_output'],
                 evaluator_outputs=json.loads(r['evaluator_outputs']),
                 latency_ms=r['latency_ms'],
+                evaluator_ms=r['evaluator_ms'],
                 status=r['status'],
+                error_message=r['error_message'],
             )
             for r in conn.execute(
                 "SELECT * FROM eval_results WHERE run_id = ?", (run_id,)
@@ -559,33 +591,59 @@ class SQLiteResultStore(ResultStore):
         return runs
     
     def compare_runs(self, run_ids: List[str]) -> dict:
-        """Compare metrics across multiple runs"""
-        runs = [self.load_run(run_id) for run_id in run_ids]
+        """Show every run's metrics, and a paired delta for the last two runs"""
+        runs = {run_id: self.load_run(run_id) for run_id in run_ids}
+        metrics = sorted({m for run in runs.values() for m in run.config['evaluators']})
         
         comparison = {
-            'runs': [],
-            'metrics': {}
+            'runs': [
+                {'id': run_id, 'name': run.name, 'status': run.status,
+                 'date': run.started_at.isoformat()}
+                for run_id, run in runs.items()
+            ],
+            # Keyed by run, with None where a run did not measure the metric
+            'metrics': {
+                m: {run_id: run.aggregates['evaluator_means'].get(m)
+                    for run_id, run in runs.items()}
+                for m in metrics
+            },
+            'deltas': {},
         }
+        if len(run_ids) < 2:
+            return comparison
         
-        for run in runs:
-            comparison['runs'].append({
-                'id': run_ids[runs.index(run)],
-                'name': run.name,
-                'date': run.started_at.isoformat()
-            })
-            
-            for metric, value in run.aggregates.get('evaluator_means', {}).items():
-                if metric not in comparison['metrics']:
-                    comparison['metrics'][metric] = []
-                comparison['metrics'][metric].append(value)
-        
-        # Calculate deltas
-        comparison['deltas'] = {}
-        for metric, values in comparison['metrics'].items():
-            if len(values) >= 2:
-                comparison['deltas'][metric] = values[-1] - values[-2]
+        # A delta is only meaningful for two complete runs on the same data.
+        # None means "not comparable", never "no change".
+        old, new = runs[run_ids[-2]], runs[run_ids[-1]]
+        comparable = (old.status == new.status == 'complete'
+                      and old.config['dataset_hash'] == new.config['dataset_hash'])
+        for m in metrics:
+            before = {r.sample_id: r.scores.get(m) for r in old.results}
+            diffs = [
+                r.scores[m] - before[r.sample_id] for r in new.results
+                if r.scores.get(m) is not None and before.get(r.sample_id) is not None
+            ]
+            comparison['deltas'][m] = (
+                self._paired_delta(diffs) if comparable and diffs else None
+            )
         
         return comparison
+    
+    @staticmethod
+    def _paired_delta(diffs: List[float], draws: int = 2000) -> dict:
+        """Mean per-sample change with a 95% bootstrap interval.
+        
+        With few pairs the interval is too narrow, so read 'pairs' first.
+        """
+        rng = random.Random(0)
+        means = sorted(
+            sum(rng.choices(diffs, k=len(diffs))) / len(diffs) for _ in range(draws)
+        )
+        return {
+            'delta': sum(diffs) / len(diffs),
+            'ci95': (means[int(0.025 * draws)], means[int(0.975 * draws) - 1]),
+            'pairs': len(diffs),
+        }
 ```
 
 ---
@@ -637,7 +695,7 @@ class PipelineConfig:
     name: str
     data_sources: List[DataSource]
     evaluators: Dict[str, 'Evaluator']
-    schedule: Optional[str] = None  # Cron expression
+    schedule: Optional[str] = None  # Daily run time, "HH:MM"
     notification_channels: List[str] = None
     
 class BatchEvalPipeline:
@@ -678,6 +736,10 @@ class BatchEvalPipeline:
         report = self._generate_report(run)
         self.notifier.send(report)
         
+        # In CI, an incomplete run must exit non-zero: it is not a pass
+        if trigger is TriggerType.GIT_PUSH and run.status != 'complete':
+            raise SystemExit(f"Eval run {run_id} is {run.status}")
+        
         return run_id
     
     def schedule_pipeline(self):
@@ -694,13 +756,16 @@ class BatchEvalPipeline:
     
     def _generate_report(self, run: EvalRun) -> dict:
         return {
-            'title': f"Eval Run: {run.name}",
+            'title': f"Eval Run: {run.name} ({run.status})",
             'summary': {
                 'samples': run.aggregates['total_samples'],
-                'success_rate': f"{run.aggregates['success_rate']*100:.1f}%",
+                'fully_scored': run.aggregates['fully_scored'],
+                'partial': run.aggregates['partial'],
+                'failed': run.aggregates['failed'],
                 'duration': f"{run.aggregates['duration_seconds']:.1f}s"
             },
             'scores': run.aggregates['evaluator_means'],
+            'coverage': run.aggregates['evaluator_coverage'],
             'link': f"/evals/{run.name}"
         }
 ```
@@ -748,6 +813,9 @@ class BatchEvalPipeline:
 from kafka import KafkaConsumer, KafkaProducer
 import redis
 import json
+import random
+import time
+from statistics import mean, stdev
 from threading import Thread
 
 class StreamingEvalPipeline:
@@ -759,11 +827,15 @@ class StreamingEvalPipeline:
                  output_topic: str,
                  redis_host: str,
                  evaluators: Dict[str, 'Evaluator'],
+                 reference_means: Dict[str, float],
                  sample_rate: float = 0.01):
         
-        self.consumer = KafkaConsumer(
+        # KafkaConsumer is not thread safe, so each worker builds its own.
+        # The shared group_id splits the topic's partitions between them.
+        self.make_consumer = lambda: KafkaConsumer(
             input_topic,
             bootstrap_servers=[kafka_broker],
+            group_id='streaming-eval',
             value_deserializer=lambda m: json.loads(m.decode('utf-8'))
         )
         
@@ -778,8 +850,14 @@ class StreamingEvalPipeline:
         self.output_topic = output_topic
         
         # Anomaly detection
-        self.window_size = 100
-        self.alert_threshold = 0.1  # Alert if score drops 10%
+        # Fixed reference means, e.g. from the last released version. A baseline
+        # that follows live scores would absorb the drop it should report.
+        self.reference_means = reference_means
+        self.window_size = 400
+        self.alert_threshold = 0.1  # Alert if a 0-1 score drops by 0.1
+        self.min_coverage = 0.95    # Alert if fewer results are measured
+        self.max_silence = 3600     # Seconds without a full window; set from traffic
+        self.last_window = {metric: time.time() for metric in evaluators}
     
     def start(self, num_workers: int = 4):
         """Start the streaming pipeline"""
@@ -799,9 +877,7 @@ class StreamingEvalPipeline:
     
     def _worker_loop(self, worker_id: int):
         """Process messages from the queue"""
-        import random
-        
-        for message in self.consumer:
+        for message in self.make_consumer():
             # Probabilistic sampling
             if random.random() > self.sample_rate:
                 continue
@@ -821,63 +897,76 @@ class StreamingEvalPipeline:
                 except Exception as e:
                     scores[name] = None
             
-            # Store in Redis for real-time dashboard
-            self._store_result(data['request_id'], scores)
-            
-            # Publish to output topic
-            self.producer.send(self.output_topic, {
-                'request_id': data['request_id'],
-                'scores': scores,
-                'timestamp': datetime.now().isoformat()
-            })
+            try:
+                # Store in Redis for real-time dashboard
+                self._store_result(data['request_id'], scores)
+                
+                # Publish to output topic
+                self.producer.send(self.output_topic, {
+                    'request_id': data['request_id'],
+                    'scores': scores,
+                    'timestamp': datetime.now().isoformat()
+                })
+            except Exception as e:  # one bad write must not kill the worker
+                logger.error(f"Worker {worker_id} could not store a result: {e}")
     
     def _store_result(self, request_id: str, scores: dict):
         """Store result in Redis with windowing"""
         
         pipe = self.redis.pipeline()
         
-        # Store individual result
-        pipe.hset(f"eval:{request_id}", mapping=scores)
-        pipe.expire(f"eval:{request_id}", 3600)  # 1 hour TTL
+        # Store individual result (Redis cannot store None)
+        measured = {m: s for m, s in scores.items() if s is not None}
+        if measured:
+            pipe.hset(f"eval:{request_id}", mapping=measured)
+            pipe.expire(f"eval:{request_id}", 3600)  # 1 hour TTL
         
-        # Update rolling window for each metric
+        # Queue every attempt, so a failing evaluator shows up as lost coverage
         for metric, score in scores.items():
-            if score is not None:
-                pipe.lpush(f"window:{metric}", score)
-                pipe.ltrim(f"window:{metric}", 0, self.window_size - 1)
+            pipe.lpush(f"window:{metric}", 'unmeasured' if score is None else score)
+            pipe.ltrim(f"window:{metric}", 0, 10 * self.window_size - 1)
         
         pipe.execute()
     
     def _anomaly_detection_loop(self):
         """Monitor for anomalies in scores"""
-        import time
-        
-        baseline = {}
-        
         while True:
-            for metric in self.evaluators.keys():
-                # Get current window
-                scores = self.redis.lrange(f"window:{metric}", 0, -1)
-                scores = [float(s) for s in scores]
-                
-                if len(scores) < self.window_size:
-                    continue
-                
-                current_mean = sum(scores) / len(scores)
-                
-                # Initialize or compare to baseline
-                if metric not in baseline:
-                    baseline[metric] = current_mean
-                else:
-                    drop = (baseline[metric] - current_mean) / baseline[metric]
-                    if drop > self.alert_threshold:
-                        self._send_alert(metric, baseline[metric], current_mean)
-                    
-                    # Update baseline with exponential smoothing
-                    alpha = 0.1
-                    baseline[metric] = alpha * current_mean + (1 - alpha) * baseline[metric]
-            
-            time.sleep(10)  # Check every 10 seconds
+            for metric in self.evaluators:
+                try:
+                    self._check_window(metric)
+                except Exception as e:
+                    self._send_health_alert(metric, f"check failed: {e}")
+            time.sleep(10)
+    
+    def _check_window(self, metric: str):
+        """Test each full window once, against the fixed reference"""
+        key = f"window:{metric}"
+        if self.redis.llen(key) < self.window_size:
+            if time.time() - self.last_window[metric] > self.max_silence:
+                self._send_health_alert(metric, "too few new results")
+                self.last_window[metric] = time.time()
+            return
+        
+        # rpop removes what it reads. Re-testing overlapping windows every
+        # 10 seconds would raise many false alerts.
+        entries = self.redis.rpop(key, self.window_size)
+        self.last_window[metric] = time.time()
+        scores = [float(e) for e in entries if e != b'unmeasured']
+        coverage = len(scores) / len(entries)
+        if coverage < self.min_coverage:
+            self._send_health_alert(metric, f"only {coverage:.0%} of results measured")
+            return
+        
+        current_mean = mean(scores)
+        drop = self.reference_means[metric] - current_mean
+        std_error = stdev(scores) / len(scores) ** 0.5
+        # The drop must be large enough to matter and larger than sampling noise
+        if drop > self.alert_threshold and drop > 3 * std_error:
+            self._send_alert(metric, self.reference_means[metric], current_mean)
+    
+    def _send_health_alert(self, metric: str, problem: str):
+        """Send alert when the evaluator, not the model, may be broken"""
+        print(f"ALERT: {metric} is not being measured properly: {problem}")
     
     def _send_alert(self, metric: str, baseline: float, current: float):
         """Send alert for score degradation"""
@@ -928,6 +1017,22 @@ class StreamingEvalPipeline:
 ```
 
 ```python
+class PanelEvaluator:
+    """Fit MultiJudgePanel (Module 2, section 2.3.2) to this pipeline."""
+    
+    def __init__(self, judges: list, criteria: str):
+        self.panel = MultiJudgePanel(judges)
+        self.criteria = criteria
+    
+    def evaluate(self, sample: EvalSample) -> dict:
+        # The response being judged is stored with the sample
+        result = self.panel.evaluate(
+            sample.input, sample.metadata['model_output'], self.criteria
+        )
+        # A verdict needs at least 2 of 3 judges. UNMEASURED and TIE give None.
+        verdict = result['final_verdict'] if result['coverage'] > 0.5 else None
+        return {'score': {'PASS': 1.0, 'FAIL': 0.0}.get(verdict)}
+
 class HierarchicalPipeline:
     """Multi-level evaluation with early exits"""
     
@@ -947,22 +1052,37 @@ class HierarchicalPipeline:
         }
         
         # Level 3: Deep evaluation.
-        # A panel of small, diverse judges beats a single large judge:
-        # the PoLL result (https://arxiv.org/abs/2404.18796) found a
-        # 3-judge panel of small models outperformed a single GPT-4 judge
-        # with less intra-model bias at ~1/7 the cost. Diversify vendors
+        # In one study (PoLL, https://arxiv.org/abs/2404.18796), a panel of
+        # three smaller, diverse judges outperformed a single GPT-4 judge
+        # with less intra-model bias at ~1/7 the cost. That does not hold for
+        # every panel, so check yours against human labels. Diversify vendors
         # to dilute self-preference bias.
         self.level3_evaluators = {
-            'expert_panel': MultiJudgePanel(
-                models=['claude-sonnet-4-6', 'gpt-5.5', 'gemini-3.1-pro']
+            'expert_panel': PanelEvaluator(
+                # One adapter per vendor, each with Module 2's
+                # evaluate(question, response, criteria) -> Verdict | None
+                judges=[ClaudeJudge(), GPTJudge(), GeminiJudge()],
+                criteria="Correct, complete, and answers the question"
             ),
         }
         
         # Thresholds
         self.level2_pass_threshold = 0.8
         self.level2_fail_threshold = 0.3
+        self.safety_threshold = 0.9  # a veto, never averaged with quality
     
-    def evaluate(self, sample: EvalSample) -> EvalResult:
+    def _score_all(self, evaluators: dict, sample: EvalSample) -> dict:
+        """Score with every evaluator. None means unmeasured."""
+        scores = {}
+        for name, evaluator in evaluators.items():
+            try:
+                scores[name] = evaluator.evaluate(sample)['score']
+            except Exception as e:
+                logger.warning(f"Evaluator {name} failed: {e}")
+                scores[name] = None
+        return scores
+    
+    def evaluate(self, sample: EvalSample) -> dict:
         result = {
             'sample_id': sample.id,
             'level': 0,
@@ -979,31 +1099,43 @@ class HierarchicalPipeline:
                 return result
         
         # Level 2: Semantic Evaluation
-        level2_scores = {}
-        for name, evaluator in self.level2_evaluators.items():
-            level2_scores[name] = evaluator.evaluate(sample)['score']
-        
-        avg_score = sum(level2_scores.values()) / len(level2_scores)
+        level2_scores = self._score_all(self.level2_evaluators, sample)
         result['scores'].update(level2_scores)
         result['level'] = 2
         
-        if avg_score >= self.level2_pass_threshold:
-            result['status'] = 'passed'
-            result['final_score'] = avg_score
+        # Safety decides on its own: good quality cannot make up for it
+        safety = level2_scores['safety']
+        if safety is None:
+            result['status'] = 'unmeasured'  # send to the human queue
+            return result
+        if safety < self.safety_threshold:
+            result['status'] = 'failed'
+            result['final_score'] = safety
             return result
         
-        if avg_score <= self.level2_fail_threshold:
-            result['status'] = 'failed'
-            result['final_score'] = avg_score
-            return result
+        # If a quality score is missing, skip the early exits and go deeper
+        quality = [s for name, s in level2_scores.items() if name != 'safety']
+        if None not in quality:
+            avg_score = sum(quality) / len(quality)
+            
+            if avg_score >= self.level2_pass_threshold:
+                result['status'] = 'passed'
+                result['final_score'] = avg_score
+                return result
+            
+            if avg_score <= self.level2_fail_threshold:
+                result['status'] = 'failed'
+                result['final_score'] = avg_score
+                return result
         
         # Level 3: Deep Evaluation (uncertain cases only)
-        level3_scores = {}
-        for name, evaluator in self.level3_evaluators.items():
-            level3_scores[name] = evaluator.evaluate(sample)['score']
-        
+        level3_scores = self._score_all(self.level3_evaluators, sample)
         result['scores'].update(level3_scores)
         result['level'] = 3
+        if None in level3_scores.values():
+            result['status'] = 'unmeasured'  # send to the human queue
+            return result
+        
         result['final_score'] = sum(level3_scores.values()) / len(level3_scores)
         result['status'] = 'passed' if result['final_score'] >= 0.5 else 'failed'
         
@@ -1046,12 +1178,15 @@ class DatasetPromoter:
         self.manager = test_set_manager
         self.score_threshold = score_threshold
         self.candidates: List[EvalSample] = []
+        self.unmeasured: List[dict] = []  # traces to judge again
 
-    def ingest(self, trace: dict, judge_scores: Dict[str, float]):
+    def ingest(self, trace: dict, judge_scores: Dict[str, Optional[float]]):
         """Called by the async judging worker for each sampled trace."""
-        if min(s for s in judge_scores.values() if s is not None) \
-                >= self.score_threshold:
-            return  # not a failure, nothing to learn
+        scores = list(judge_scores.values())
+        if not any(s is not None and s < self.score_threshold for s in scores):
+            if not scores or None in scores:
+                self.unmeasured.append(trace)  # a missing score is not a pass
+            return  # no failure seen
         self.candidates.append(EvalSample(
             id=trace['trace_id'],
             input=trace['input'],
@@ -1070,12 +1205,20 @@ class DatasetPromoter:
     def promote(self, approved: List[EvalSample],
                 name: str, current_version: str) -> str:
         """Human-approved failures become a new golden-set version (3.4.1)."""
+        no_target = [s.id for s in approved if s.expected_output is None]
+        if no_target:
+            raise ValueError(f"add expected_output before promoting: {no_target}")
         existing = self.manager.load_version(current_version)
-        return self.manager.create_version(
+        known = {s.id for s in existing}
+        new = {s.id: s for s in approved if s.id not in known}
+        version = self.manager.create_version(
             name=name,
-            samples=existing + approved,
-            description=f"Promoted {len(approved)} production failures",
-        )
+            samples=existing + list(new.values()),
+            description=f"Promoted {len(new)} production failures",
+        ) if new else current_version
+        done = {s.id for s in approved}
+        self.candidates = [c for c in self.candidates if c.id not in done]
+        return version
 ```
 
 The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)).
@@ -1144,6 +1287,7 @@ class TestSetManager:
                 category=s.get('category', 'general'),
                 difficulty=s.get('difficulty', 'medium'),
                 created_at=datetime.fromisoformat(s['created_at'])
+                           if s.get('created_at') else None
             )
             for s in data['samples']
         ]
@@ -1192,6 +1336,11 @@ class StratifiedSampler:
             - 'proportional': maintain original distribution
             - 'balanced': equal samples per stratum
             - 'min_per_stratum': ensure minimum per stratum, then proportional
+        
+        Raises ValueError instead of returning fewer than n items or an empty
+        stratum. After sampling, self.weights[key] is the number of population
+        items each sampled item stands for. Use it to weight a mean, or an
+        oversampled stratum will count for too much.
         """
         
         # Group by strata
@@ -1200,44 +1349,47 @@ class StratifiedSampler:
             key = tuple(getattr(sample, attr, 'unknown') for attr in self.stratify_by)
             strata[key].append(sample)
         
-        if strategy == 'balanced':
-            per_stratum = n // len(strata)
-            selected = []
-            for key, stratum_samples in strata.items():
-                selected.extend(random.sample(
-                    stratum_samples, 
-                    min(per_stratum, len(stratum_samples))
-                ))
+        sizes = {key: len(group) for key, group in strata.items()}
+        if n > len(samples):
+            raise ValueError(f"asked for {n} of {len(samples)} samples")
         
-        elif strategy == 'proportional':
-            selected = []
-            for key, stratum_samples in strata.items():
-                stratum_n = int(n * len(stratum_samples) / len(samples))
-                selected.extend(random.sample(
-                    stratum_samples,
-                    min(stratum_n, len(stratum_samples))
-                ))
-        
+        if strategy == 'proportional':
+            counts = self._proportional(sizes, n)
+        elif strategy == 'balanced':
+            counts = self._proportional({key: 1 for key in sizes}, n)
         elif strategy == 'min_per_stratum':
-            min_per = 5
-            selected = []
-            remaining = n
-            
-            # First, get minimum per stratum
-            for key, stratum_samples in strata.items():
-                take = min(min_per, len(stratum_samples), remaining)
-                selected.extend(random.sample(stratum_samples, take))
-                remaining -= take
-            
-            # Then fill proportionally
-            if remaining > 0:
-                unused = [s for s in samples if s not in selected]
-                selected.extend(random.sample(unused, min(remaining, len(unused))))
+            counts = {key: min(5, size) for key, size in sizes.items()}
+            left = n - sum(counts.values())
+            if left < 0:
+                raise ValueError(f"n={n} is too small for the minimum per stratum")
+            if left:
+                extra = self._proportional(
+                    {key: sizes[key] - counts[key] for key in sizes}, left)
+                counts = {key: counts[key] + extra[key] for key in sizes}
+        else:
+            raise ValueError(f"unknown strategy: {strategy}")
         
-        return selected
+        bad = {key: (counts[key], sizes[key]) for key in sizes
+               if not 0 < counts[key] <= sizes[key]}
+        if bad:
+            raise ValueError(f"cannot fill strata (wanted, available): {bad}")
+        
+        self.weights = {key: sizes[key] / counts[key] for key in sizes}
+        return [s for key, group in strata.items()
+                for s in random.sample(group, counts[key])]
+    
+    def _proportional(self, sizes: dict, n: int) -> dict:
+        """Split n by size. Leftover items go to the largest remainders."""
+        exact = {key: n * size / sum(sizes.values()) for key, size in sizes.items()}
+        counts = {key: int(x) for key, x in exact.items()}
+        by_remainder = sorted(exact, key=lambda key: counts[key] - exact[key])
+        for key in by_remainder[:n - sum(counts.values())]:
+            counts[key] += 1
+        return counts
 
 # Example usage
 sampler = StratifiedSampler(stratify_by=['category', 'difficulty'])
+# Every stratum must hold its share of n, or this raises
 balanced_sample = sampler.sample(all_samples, n=1000, strategy='balanced')
 ```
 
@@ -1252,17 +1404,24 @@ Four pipeline patterns you can drop into a real project today.
 Braintrust packages dataset → task → scorers → experiment view in one API. Good fit when you want a hosted UI without building it yourself. Since 2025 it also ships the CI half of the loop — a GitHub Action that posts experiment scores on PRs and blocks merge below thresholds — and [Loop](https://www.braintrust.dev/), an assistant that clusters log failures and generates scorers from plain-English descriptions.
 
 ```python
-# pip install braintrust autoevals anthropic
+# pip install braintrust autoevals anthropic openai
+# Needs ANTHROPIC_API_KEY for the task and BRAINTRUST_API_KEY for logging. Factuality
+# is an LLM judge; by default its calls go through Braintrust's gateway.
 from braintrust import Eval
-from autoevals import Factuality, AnswerRelevancy
+from autoevals import Factuality
 from anthropic import Anthropic
 
 client = Anthropic()
+
+# Without this text the model could only guess your hours.
+HELP_CENTER = """Password reset: click 'Forgot password' on the login page.
+Hours: 9am-9pm ET, 7 days a week."""
 
 def task(input: str) -> str:
     r = client.messages.create(
         model="claude-haiku-4-5",      # cheap model under test
         max_tokens=512,
+        system=f"Answer only from this help center text:\n{HELP_CENTER}",
         messages=[{"role": "user", "content": input}],
     )
     return r.content[0].text
@@ -1276,9 +1435,9 @@ Eval(
          "expected": "We are open 9am–9pm ET, 7 days a week."},
     ],
     task=task,
-    scores=[Factuality, AnswerRelevancy],
+    scores=[Factuality],         # the default judge model can change; pin it with model=
 )
-# Run: `braintrust eval pipeline.py` — produces a diffable experiment view in the web UI.
+# Run: `bt eval pipeline.py` — produces a diffable experiment view in the web UI.
 ```
 
 #### Example 2 — Inspect AI task graph for a multi-evaluator pipeline
@@ -1301,13 +1460,16 @@ def faq_pipeline():
         solver=[system_message("Answer concisely."), generate()],
         scorer=[
             includes(),                              # cheap rule-based first
-            match("answer", ignore_case=True),       # exact-match
-            model_graded_qa(model="anthropic/claude-sonnet-4-6"),  # judge fallback
+            match("exact", ignore_case=True),        # whole output equals the target
+            # LLM judge. All three scorers run on every sample. Use a judge from
+            # another model family than the model under test (Module 2, 2.6).
+            model_graded_qa(model="openai/gpt-5.5"),
         ],
         metrics=[mean(), stderr()],
     )
 
-# Run 5 epochs to get standard error bands for non-deterministic outputs:
+# Run 5 epochs to average out run-to-run noise on each sample. stderr() is still
+# the error over samples, so epochs do not replace a larger dataset:
 # inspect eval pipeline.py --epochs 5 --model anthropic/claude-sonnet-4-6
 ```
 
@@ -1315,7 +1477,7 @@ def faq_pipeline():
 
 Emit GenAI-conventions traces so the same evaluator works against Phoenix, Langfuse, LangSmith, or Braintrust by swapping the OTel exporter — no code changes.
 
-The [OTel GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) became the de facto trace schema for LLM systems in 2025–2026, and they matter to pipeline design because your eval pipeline and your production observability can now share one span format. As of Nov 11, 2026 the conventions are still in Development status and have moved to the [semantic-conventions-genai repository](https://github.com/open-telemetry/semantic-conventions-genai), so treat attribute names as unstable. The taxonomy ([OTel GenAI observability blog, 2026](https://opentelemetry.io/blog/2026/genai-observability/); [agent-spans spec](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-agent-spans/)):
+The [OTel GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) became the de facto trace schema for LLM systems in 2025–2026, and they matter to pipeline design because your eval pipeline and your production observability can now share one span format. The conventions are not stable yet (status below), so attribute names can still change. The taxonomy ([OTel GenAI observability blog, 2026](https://opentelemetry.io/blog/2026/genai-observability/); [agent-spans spec](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-agent-spans/)):
 
 ```
 invoke_agent  (top-level agent span)
@@ -1334,10 +1496,13 @@ invoke_agent  (top-level agent span)
 | `gen_ai.input.messages` / `gen_ai.output.messages` | full conversation payloads | replay traces as eval samples (flywheel, 3.3.4) |
 | `gen_ai.system_instructions` | system prompt | catch prompt-version drift between runs |
 
-One honest caveat for anything you build on this: as of mid-2026 the GenAI conventions are **still marked "Development" (experimental), not stable** — there is no committed stabilization timeline, and you opt into the latest experimental version via an environment variable ([gen-ai semconv](https://opentelemetry.io/docs/specs/semconv/gen-ai/); [Greptime explainer, May 2026](https://greptime.com/blogs/2026-05-09-opentelemetry-genai-semantic-conventions)). Still true as of Sept 17, 2026: the whole convention set was forked out of the main OTel repo into a separate `semantic-conventions-genai` repo on June 12, 2026, which has no tagged release yet (per a [dev.to tracker](https://dev.to/azena-ai/opentelemetrys-genai-semantic-conventions-are-not-stable-yet-heres-what-actually-shipped-in-2026-3mke) — a secondary source, not an OTel primary announcement). Vendors adopted them anyway — MLflow documents native GenAI-semconv tracing ([mlflow.org](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/genai-semconv/)), and Claude Code trace support is noted as beta in the OTel blog. Practical consequence: pin the semconv version in your pipeline config and treat attribute renames as a schema migration, exactly like a DB.
+One honest caveat for anything you build on this: as of Dec 24, 2026 the GenAI conventions are **still marked "Development" (experimental), not stable**. They now live in their own [semantic-conventions-genai repository](https://github.com/open-telemetry/semantic-conventions-genai), split out of the main OTel repo. Its first standalone release, v0.1.0, already contains breaking changes, such as renamed attributes and replaced metrics ([changelog](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/CHANGELOG.md)). Vendors adopted them anyway — MLflow documents native GenAI-semconv tracing ([mlflow.org](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/genai-semconv/)), and Claude Code trace support is noted as beta in the OTel blog. Practical consequence: pin the semconv version in your pipeline config and treat attribute renames as a schema migration, exactly like a DB.
 
 ```python
-# pip install opentelemetry-api opentelemetry-sdk openinference-instrumentation-openai
+# pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
+#             openinference-instrumentation-openai openai
+# Default attribute names are OpenInference's (llm.model_name, llm.token_count.*).
+# Set OPENINFERENCE_ENABLE_GENAI_SEMCONV=true to also emit the gen_ai.* names above.
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -1349,7 +1514,7 @@ trace.set_tracer_provider(TracerProvider())
 trace.get_tracer_provider().add_span_processor(
     BatchSpanProcessor(OTLPSpanExporter())   # OTEL_EXPORTER_OTLP_ENDPOINT picks the backend
 )
-OpenAIInstrumentor().instrument()            # auto-traces every OpenAI call w/ GenAI semconv
+OpenAIInstrumentor().instrument()            # auto-traces every OpenAI call
 tracer = trace.get_tracer("evals")
 
 client = OpenAI()
@@ -1375,14 +1540,16 @@ Everything earlier in this module assumed the system under test only *returns te
 2. **Statistical validity** — trials that share an environment have correlated failures (one trial's leftover files break the next), corrupting pass@k/pass^k estimates. Anthropic's agent-evals guidance is explicit: isolate each trial in a clean environment ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
 3. **Outcome grading** — to "grade what the agent produced, not the path it took," the scorer must inspect the *end state of the environment*, which requires owning that environment.
 
-This is how the serious benchmarks are built: Terminal-Bench 2.0's 89 hand-crafted, human-verified terminal tasks each run in isolated Docker containers — and frontier models still fail 18–35% of them ([Terminal-Bench paper, ICLR 2026](https://openreview.net/pdf?id=a7Qa4CcHak)). Its official harness, [Harbor](https://harborframework.com/docs/running-tbench), is an open-source framework for container-based agent rollouts that can drive Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent. Inspect AI ships the same capability natively via its sandbox abstraction, plus [ControlArena](https://www.aisi.gov.uk/blog/our-2025-year-in-review) for control/sabotage evals.
+This is how the serious benchmarks are built: Terminal-Bench 2.0's 89 hand-crafted, human-verified terminal tasks each run in isolated Docker containers, and frontier models failed 18–35% of them when the paper was written ([Terminal-Bench paper, ICLR 2026](https://openreview.net/pdf?id=a7Qa4CcHak)). As of December 2026, vendors report a later version, 4.1 ([Anthropic launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)), so compare scores only within one version. Its official harness, [Harbor](https://harborframework.com/docs/running-tbench), is an open-source framework for container-based agent rollouts that can drive Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent. Inspect AI ships the same capability natively via its sandbox abstraction, plus [ControlArena](https://www.aisi.gov.uk/blog/our-2025-year-in-review) for control/sabotage evals.
 
 ```python
 # pip install inspect-ai   (plus Docker running locally)
-from inspect_ai import Task, task
+# Put a Dockerfile next to this file whose image has Python 3.11+ and pytest.
+from pathlib import Path
+from inspect_ai import Epochs, Task, task
 from inspect_ai.agent import react
 from inspect_ai.dataset import Sample
-from inspect_ai.scorer import scorer, Score, accuracy, stderr, Target
+from inspect_ai.scorer import scorer, Score, accuracy, pass_at, pass_k, stderr, Target
 from inspect_ai.solver import TaskState
 from inspect_ai.tool import bash, text_editor
 from inspect_ai.util import sandbox
@@ -1392,14 +1559,25 @@ def tests_pass():
     """Outcome-first grading: run the test suite INSIDE the sandbox
     and grade the end state — never trust the agent's own claim."""
     async def score(state: TaskState, target: Target) -> Score:
-        result = await sandbox().exec(
-            ["python", "-m", "pytest", "/workspace/tests", "-q"],
-            timeout=120,
-        )
-        return Score(
-            value=1.0 if result.success else 0.0,
-            explanation=result.stdout[-2000:],   # keep evidence for triage
-        )
+        # The agent can edit /workspace/tests, so grade with a clean host copy.
+        # -P, --rootdir and -c ignore a pytest.py, conftest.py or config file
+        # that the agent left in /workspace.
+        tests = Path("fixtures/original_tests/test_build.py").read_text()
+        await sandbox().write_file("/grading/test_build.py", tests)
+        try:
+            result = await sandbox().exec(
+                ["python", "-P", "-m", "pytest", "/grading", "-q", "-c", "/dev/null",
+                 "--rootdir=/grading", "-o", "pythonpath=/workspace"],
+                timeout=120,
+            )
+        except TimeoutError:
+            return Score.unscored(reason="test_timeout")
+        log = (result.stdout + result.stderr)[-2000:]   # keep evidence for triage
+        # 1 = a test failed, 2 = tests could not import the project. Any other
+        # code, or a missing pytest, is a harness problem and not a model failure.
+        if result.returncode not in (0, 1, 2) or "No module named pytest" in log:
+            return Score.unscored(reason="harness_error", explanation=log)
+        return Score(value=1.0 if result.success else 0.0, explanation=log)
     return score
 
 @task
@@ -1409,17 +1587,22 @@ def fix_failing_build():
             Sample(
                 input="The test suite in /workspace is failing. "
                       "Find the bug and fix it. Do not modify the tests.",
-                files={"/workspace": "fixtures/broken_project.zip"},
+                # Inspect copies files as they are, so unpack the archive in setup
+                files={"/tmp/project.zip": "fixtures/broken_project.zip"},
+                setup="python -m zipfile -e /tmp/project.zip /workspace",
             ),
         ],
         solver=react(tools=[bash(timeout=180), text_editor()]),
         scorer=tests_pass(),
         sandbox="docker",          # fresh container per trial, torn down after
+        # 10 trials per task, reduced to pass@5 and pass^5. The default is the mean.
+        epochs=Epochs(10, [pass_at(5), pass_k(5)]),
     )
 
-# 5 trials per task -> pass@5 and pass^5 from one run:
-# inspect eval agent_pipeline.py --epochs 5 --model anthropic/claude-sonnet-4-6
+# inspect eval agent_pipeline.py --model anthropic/claude-sonnet-4-6
 ```
+
+Unscored trials drop out of the estimate without a warning. The summary field `unscored_samples` counts a task only when too few of its trials were scored, so count the unscored trials yourself from the per-epoch scores in the log. If many trials are unscored, the run is incomplete, not passed. Fix the harness and run it again. The host copy of the tests closes the simple ways to cheat, but the agent's code still runs in the same process as the tests, so read the transcripts of passing trials too.
 
 **Your harness is part of the system under test.** Two cautionary tales from frontier-lab pipelines. First, Claude Opus 4.5 initially scored 42% on CORE-Bench — until an Anthropic researcher found rigid grading, ambiguous task specs, and irreproducible stochastic tasks in the harness; with the bugs fixed and a less constrained scaffold, the same model scored 95% ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)). Second, the Fable 5 system card switched Terminal-Bench 2.1 to the mini-SWE-agent harness because the previous Terminus-2 harness hit 2.7× more timeouts at the highest effort setting — and reports Fable 5 at 84.3% mean reward *with 20.9% of trials hitting a safety refusal and falling back to Opus 4.8 mid-trajectory* ([Fable 5 system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If the best-resourced eval teams in the industry see double-digit score swings from harness choice, timeouts, and safeguard fallbacks, budget pipeline-debugging time accordingly: log per-trial infra errors separately from task failures, and treat a sudden score change as a harness bug until proven otherwise.
 
@@ -1427,29 +1610,29 @@ The four examples above cover the **deployment shapes** you will actually encoun
 
 ---
 
-## 3.6 Tooling Landscape (November 2026)
+## 3.6 Tooling Landscape (December 2026)
 
-You will rarely build every box in the 3.1 diagram yourself. What changed in 2025–2026, tool by tool:
+You will rarely build every box in the 3.1 diagram yourself. What changed in 2025–2026, tool by tool. Notes marked "Nov 2026" were checked on Nov 11, 2026. The latest PyPI versions on Dec 24, 2026 were inspect-ai 0.3.298, inspect-evals 0.30.0, langsmith 0.18.3, braintrust 0.59.0, langfuse 5.3.0, arize-phoenix-evals 5.1.2, deepeval 4.3.7, harbor 0.31.0 and verifiers 0.5.2:
 
 | Tool | What changed 2025–2026 | Source |
 |---|---|---|
 | **Inspect AI** (UK AISI) | 200+ prebuilt evals in `inspect_evals`; agent/multi-agent support, sandboxing, ControlArena; Bayesian evaluator-reliability stats; community-eval registry with automated review from May 2026; Claude Opus 5 support (computer use, code exec, `reasoning_effort="none"`) landed in v0.3.250 (28 Jul 2026). **Nov 2026:** connections are adaptive by default (max 100, start 20) ([parallelism](https://inspect.aisi.org.uk/parallelism.html)); `eval_set` tops up tasks whose dataset grew (0.3.270); Python 3.11 is the minimum (0.3.281); Docker sandboxes block writable host mounts by default (0.3.280); an early-stopping hook lets a task skip samples or epochs based on results so far ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)) | [inspect.aisi.org.uk](https://inspect.aisi.org.uk/), [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals), [changelog](https://inspect.aisi.org.uk/CHANGELOG.html) |
 | **LangSmith** | Align Evals judge-calibration loop (Jul 2025); Insights Agent failure clustering (GA Oct 2025). **Nov 2026:** creating or updating a judge returns HTTP 400 unless its prompt has a structured output schema with feedback fields (Nov 2, 2026); the default model for new OpenAI judges changed from `gpt-6.1-sol` to `gpt-6-luna` (Nov 9, 2026), so pin the judge model | [Align Evals](https://blog.langchain.com/introducing-align-evals/), [self-hosted changelog](https://docs.langchain.com/langsmith/self-hosted-changelog) |
 | **Braintrust** | Loop (clusters log failures, generates scorers from plain English); CI GitHub Action with merge blocking; remote evals. **Nov 2026:** scorer spans carry `span_attributes.scorer_id`, which gives per-scorer cost | [braintrust.dev](https://www.braintrust.dev/), [changelog](https://docs.braintrust.dev/changelog) |
-| **Langfuse** (OSS) | Managed LLM-as-judge evaluators on traces/experiments; observation-level judge evals (Feb 2026) for per-tool-call precision; OTel integration; stable evaluator API (Aug 2026) — old "unstable" endpoints must migrate by Nov 16, 2026. **Nov 2026:** as of Nov 11 the Nov 16, 2026 cutover is unchanged. Cloud becomes v4-only, and trace-level evaluators stop running, so move to observation-level evaluators ([compatibility](https://langfuse.com/docs/compatibility)) | [docs](https://langfuse.com/docs/evaluation/evaluation-methods/llm-as-a-judge), [changelog](https://langfuse.com/changelog/2026-02-13-observation-level-evals), [stable API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api) |
-| **Arize Phoenix** (OSS) | OpenTelemetry-native tracing + LLM-judge evals; the OTel-first option; PII Detection evaluator (screens conversation turns, tool calls/results, and retrieved content for leaked personal data) shipped in arize-phoenix-evals 3.6.0 (Aug 28, 2026). **Nov 2026:** phoenix-evals 3.10.0 (Nov 10, 2026); phoenix-client 8.0.0 and phoenix-otel 3.0.0 are breaking releases (Nov 11, 2026) ([releases](https://github.com/Arize-ai/phoenix/releases)) | [comparison](https://www.comet.com/site/blog/llm-evaluation-frameworks/), [release notes](https://arize.com/docs/phoenix/release-notes/09-2026/09-01-2026-github-issues-pii-detection-and-client-updates) |
+| **Langfuse** (OSS) | Managed LLM-as-judge evaluators on traces/experiments; observation-level judge evals (Feb 2026) for per-tool-call precision; OTel integration; stable evaluator API (Aug 2026). The date to move off the old "unstable" endpoints was Nov 16, 2026, and it has passed. Use the stable API, and use observation-level evaluators: Langfuse said trace-level evaluators stop running once its cloud is v4-only ([compatibility](https://langfuse.com/docs/compatibility)) | [docs](https://langfuse.com/docs/evaluation/evaluation-methods/llm-as-a-judge), [changelog](https://langfuse.com/changelog/2026-02-13-observation-level-evals), [stable API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api) |
+| **Arize Phoenix** (OSS) | OpenTelemetry-native tracing + LLM-judge evals; the OTel-first option; PII Detection evaluator (screens conversation turns, tool calls/results, and retrieved content for leaked personal data) shipped in arize-phoenix-evals 3.6.0 (Aug 28, 2026). **Nov 2026:** the npm packages phoenix-client 8.0.0 and phoenix-otel 3.0.0 are breaking releases (Nov 11, 2026). **Dec 2026:** the Python package arize-phoenix-evals went from 3.10.0 (Nov 10) through two major versions, 4.0.0 (Dec 9) and 5.0.0 (Dec 12), to 5.1.2 (Dec 18), so pin the version ([releases](https://github.com/Arize-ai/phoenix/releases)) | [comparison](https://www.comet.com/site/blog/llm-evaluation-frameworks/), [release notes](https://arize.com/docs/phoenix/release-notes/09-2026/09-01-2026-github-issues-pii-detection-and-client-updates) |
 | **W&B Weave** | Rebuilt for production agents: online evaluations on live traffic (preview), Guardrails scorers (toxicity, PII, hallucination) | [announcement](https://wandb.ai/wandb_fc/product-announcements-fc/reports/New-in-W-B-Weave-Observability-and-continuous-improvement-for-production-agents--VmlldzoxNzAzMTcxNg) |
 | **DeepEval** (Confident AI) | "Pytest for LLMs"; DAG metric (deterministic LLM decision trees with hard-coded leaf scores); conversational metrics. **Nov 2026:** v4.2.2 introduces support for Jev (the v4.2.4 notes, Sept 22, 2026, repeat it), an experimental, opt-in decision model for verdicts (it does not generate text). The vendor's performance claims are not independently replicated | [docs](https://deepeval.com/docs/metrics-introduction), [releases](https://github.com/confident-ai/deepeval/releases) |
 | **Promptfoo** | Security/red-team focus; **OpenAI announced acquisition Mar 9, 2026** (stays open source, integrates into OpenAI Frontier). **Nov 2026:** 0.124.0 (Oct 6, 2026) fails the exit code when a target error stops the eval; 0.125.0 (Oct 23, 2026) discloses cache-hit rows in the eval summary | [openai.com](https://openai.com/index/openai-to-acquire-promptfoo/), [releases](https://github.com/promptfoo/promptfoo/releases) |
-| **Harbor** | Container-based agent rollouts; official Terminal-Bench 2.0 harness; drives Claude Code, Codex CLI, OpenHands. **Nov 2026:** docs now live at docs.harborframework.com; v0.25.0 (Oct 25, 2026) adds an error policy table that classifies trial failures, plus `harbor lint`; v0.24.0 (Oct 5, 2026) stops scoring a missing key or column as a match | [harborframework.com](https://harborframework.com/docs/running-tbench), [docs](https://docs.harborframework.com/), [releases](https://github.com/harbor-framework/harbor/releases) |
-| **OpenAI Evals** | Platform retiring: existing evals went read-only on Oct 31, 2026, and the dashboard and API are scheduled to shut down on Nov 30, 2026 (status as of Nov 11, 2026); OpenAI's deprecations page names Promptfoo as the migration path. An earlier edition of this row said OpenAI points early-stage users to a lightweight "Datasets" feature with five grader types; the deprecations page does not state that as of Nov 11, 2026, so treat it as UNVERIFIED. Whether Promptfoo offers concrete Evals-equivalent tooling is also UNVERIFIED as of Nov 11, 2026 | [deprecations](https://developers.openai.com/api/docs/deprecations) |
+| **Harbor** | Container-based agent rollouts; official harness for Terminal-Bench 2.0 (vendors now report version 4.1, so check which version you run); drives Claude Code, Codex CLI, OpenHands. **Nov 2026:** docs now live at docs.harborframework.com; v0.25.0 (Oct 25, 2026) adds an error policy table that classifies trial failures, plus `harbor lint`; v0.24.0 (Oct 5, 2026) stops scoring a missing key or column as a match | [harborframework.com](https://harborframework.com/docs/running-tbench), [docs](https://docs.harborframework.com/), [releases](https://github.com/harbor-framework/harbor/releases) |
+| **OpenAI Evals** | Platform retired: existing evals went read-only on Oct 31, 2026, and the shutdown date for the dashboard and API was Nov 30, 2026. OpenAI's deprecations page named Promptfoo as the migration path (checked Nov 11, 2026). The open-source [openai/evals](https://github.com/openai/evals) framework is a separate repository | [deprecations](https://developers.openai.com/api/docs/deprecations) |
 | **Google Gemini Enterprise Evaluations** | Agent + Model Evaluations reached GA Jul 31, 2026 in the Gemini Enterprise Agent Platform: one engine spanning dev-time and production, adaptive per-prompt rubrics, trajectory metrics, drift alerts | [Google Cloud blog](https://developers.googleblog.com/agent-and-model-evaluations-in-gemini-enterprise-agent-platform-are-now-ga/) |
 | **METR Hawk** | Open-source platform that runs Inspect evals at scale on AWS. It reads a YAML config, then provisions isolated Kubernetes pods, manages LLM API credentials, streams logs and stores results in a PostgreSQL warehouse. METR says it uses Inspect and Hawk, and describes Vivaria as its previous platform (as of Nov 11, 2026). No scale numbers are documented in the README | [Hawk](https://github.com/METR/hawk), [METR](https://metr.org/measuring-autonomous-ai-capabilities/) |
 | **Transect** (UK AISI) | Open-source package on Inspect Scout (Oct 7, 2026). It links LLM-generated transcript labels to evidence and shows where judges disagree. AISI's point: agreement does not prove a label is correct, but disagreement tells you where to look closer | [AISI blog](https://www.aisi.gov.uk/blog/transect-making-large-scale-agentic-evaluations-easier-to-understand) |
 
 The stack pattern that recurs across 2026 comparisons: an **OSS framework (DeepEval / Promptfoo / Inspect) for PR-level CI checks** plus a **commercial platform (LangSmith / Braintrust / Weave) for production trace annotation, dataset management, and audit** ([Confident AI comparison](https://www.confident-ai.com/knowledge-base/compare/top-langsmith-alternatives-and-competitors-compared)). The Promptfoo acquisition is also a consolidation signal worth registering: eval tooling is being pulled into the model vendors themselves — keep your golden sets and result schemas portable (plain JSONL + OTel spans) so the pipeline survives a vendor change.
 
-One more 2026 shift that affects architecture: **graders are converging with training infrastructure.** OpenAI's platform exposes grader objects (python graders, score-model graders, multigraders) shared between its Evals API and reinforcement fine-tuning jobs ([graders guide](https://developers.openai.com/api/docs/guides/graders)), and Prime Intellect's `verifiers` v1 (previewed ~Jul 13, 2026) restructured this further into three composable pieces — taskset (data/tools/scoring), harness (the agent loop), and runtime (local or sandboxed) — with Harbor as the first fully-supported third-party harness format, treating RL environments and evals as one artifact ([Environments Hub](https://www.primeintellect.ai/blog/environments); architecture detail per [MarkTechPost](https://www.marktechpost.com/2026/07/13/prime-intellect-releases-verifiers-v1/) — a secondary source). **Nov 2026 update:** v0.4.0 (Oct 12, 2026) removed legacy v0 and made judges default to `openai/gpt-6-luna`, so pin the judge for reproducibility; it also dropped the default 4-hour rollout timeout. v0.4.1 (Nov 3, 2026) moved full evals, serving and uploads out of core into prime-rl and removed `vf-eval` and `vf-replay` (`vf-run` stays for quick runs). `nan` no longer means "unscored", and `Task.rescore(trace)` supports offline rescoring ([releases](https://github.com/PrimeIntellect-ai/verifiers/releases)). If your evaluators may someday double as reward functions, every grader is a reward spec — red-team it like one (modules 10 and 12 cover reward hacking and eval–training separation in depth).
+One more 2026 shift that affects architecture: **graders are converging with training infrastructure.** Until the Evals API's shutdown date of Nov 30, 2026, OpenAI's platform shared grader objects (python graders, score-model graders, multigraders) between that API and reinforcement fine-tuning jobs ([graders guide](https://developers.openai.com/api/docs/guides/graders)). Also, Prime Intellect's `verifiers` v1 (previewed ~Jul 13, 2026) restructured this further into three composable pieces — taskset (data/tools/scoring), harness (the agent loop), and runtime (local or sandboxed) — with Harbor as the first fully-supported third-party harness format, treating RL environments and evals as one artifact ([Environments Hub](https://www.primeintellect.ai/blog/environments); architecture detail per [MarkTechPost](https://www.marktechpost.com/2026/07/13/prime-intellect-releases-verifiers-v1/) — a secondary source). **Nov 2026 update:** v0.4.0 (Oct 12, 2026) removed legacy v0 and made judges default to `openai/gpt-6-luna`, so pin the judge for reproducibility; it also dropped the default 4-hour rollout timeout. v0.4.1 (Nov 3, 2026) moved full evals, serving and uploads out of core into prime-rl and removed `vf-eval` and `vf-replay` (`vf-run` stays for quick runs). `nan` no longer means "unscored", and `Task.rescore(trace)` supports offline rescoring ([releases](https://github.com/PrimeIntellect-ai/verifiers/releases)). If your evaluators may someday double as reward functions, every grader is a reward spec — red-team it like one (modules 10 and 12 cover reward hacking and eval–training separation in depth).
 
 ---
 
@@ -1480,7 +1663,7 @@ Design a comprehensive data schema for storing evaluation results that supports:
 Using Inspect AI (or Harbor), build an agent eval that:
 - Gives the agent `bash` + file-editing tools inside a Docker sandbox
 - Grades the *outcome* (environment end-state) rather than the agent's transcript claims
-- Runs 5 trials per task and reports both pass@5 and pass^5
+- Runs at least 10 trials per task and reports both pass@5 and pass^5 (with only 5 trials, each is a single 0 or 1 per task)
 - Separates infra errors (container/timeout failures) from genuine task failures in its report — then deliberately introduce a harness bug (e.g., a too-short tool timeout) and measure how much it moves your score
 
 ---

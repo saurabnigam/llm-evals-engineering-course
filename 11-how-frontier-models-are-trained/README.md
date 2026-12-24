@@ -62,7 +62,8 @@ Most publicly described frontier pipelines follow a multi-stage pattern, but pro
 │  STAGE 4: REINFORCEMENT LEARNING (RLHF / RLAIF / Constitutional AI)             │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
 │  │  Objective: Optimize the model's behavior using reward signals        │      │
-│  │  Method: PPO, DPO, GRPO, or variants; model generates, RM scores     │      │
+│  │  Method: PPO/GRPO: model generates, RM scores                        │      │
+│  │          DPO: trains directly on preference pairs, no separate RM    │      │
 │  │  Constraint: KL divergence penalty prevents catastrophic forgetting   │      │
 │  │  Anthropic: Constitutional AI principles guide AI-generated feedback  │      │
 │  │  Output: "Aligned model" -- helpful, harmless, honest                 │      │
@@ -75,7 +76,7 @@ Most publicly described frontier pipelines follow a multi-stage pattern, but pro
 │  │  Data: RL ENVIRONMENTS -- code + unit tests, math with verifiable    │      │
 │  │        answers, terminal/browser tasks with programmatic graders      │      │
 │  │  Method: Large-scale RL where reward = verifier output, not a        │      │
-│  │          learned preference model (DeepSeek-R1's pure-RL recipe)      │      │
+│  │          learned preference model (DeepSeek-R1-Zero is pure RL)       │      │
 │  │  Risk: REWARD HACKING -- monitored with probes + CoT monitors        │      │
 │  │  Output: "Reasoning model" -- thinks before answering, long-horizon  │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
@@ -125,7 +126,7 @@ Tokens seen during training (approximate for frontier models):
 │  Claude 3 Opus      │  Undisclosed    │ Undisclosed │ Undisclosed          │
 │  Llama 3.1 405B     │  ~15T tokens    │ 405B        │ ~16K GPUs            │
 │  DeepSeek V3→R1     │  Disclosed in   │ MoE (open   │ ~$5.6M (V3 base)     │
-│  (2024→2025)        │  peer review    │ weights)    │ + $294K (R1 RL stage)│
+│  (2024→2025)        │  peer review    │ weights)    │ + $294K (R1 stages)  │
 │  DeepSeek-V4 (2026) │  >32T tokens    │ 1.6T MoE    │ Muon optimizer;      │
 │                     │                 │ (49B active)│ open weights         │
 │  Kimi K3 (2026)     │  Undisclosed    │ 2.8T MoE    │ 896 experts,         │
@@ -135,8 +136,8 @@ Tokens seen during training (approximate for frontier models):
 └────────────────────────────────────────────────────────────────────────────┘
 
 The DeepSeek-R1 row matters: it was the first major LLM to pass journal peer
-review (Nature cover paper, Sept 2025), disclosing its pure-RL reasoning recipe
-and a $294K RL training cost on top of the ~$5.6M V3 base -- a useful
+review (Nature cover paper, Sept 2025), disclosing its reasoning-RL recipe
+and a $294K training cost on top of the ~$5.6M V3 base -- a useful
 calibration point against the $100M+ pretraining-era folklore.
 Source: https://www.nature.com/articles/s41586-025-09422-z
 ```
@@ -174,7 +175,8 @@ def estimate_optimal_training(compute_budget_flops):
     Based on Chinchilla scaling laws.
     """
     # Approximately: tokens ≈ 20 * parameters for compute-optimal
-    optimal_params = (compute_budget_flops / 6) ** 0.5  # Simplified
+    # and compute C ≈ 6 * params * tokens, so C ≈ 6 * 20 * params^2
+    optimal_params = (compute_budget_flops / (6 * 20)) ** 0.5  # Simplified
     optimal_tokens = 20 * optimal_params
     
     return {
@@ -186,7 +188,7 @@ def estimate_optimal_training(compute_budget_flops):
 
 ### 2025 Discovery: Front-Loading Reasoning
 
-NVIDIA research (2025) revealed a paradigm shift:
+NVIDIA research (2025) argued for moving reasoning data earlier: ["Front-Loading Reasoning" (arXiv:2510.03264)](https://arxiv.org/abs/2510.03264). The result figures below are the paper's own:
 
 ```
 TRADITIONAL APPROACH:
@@ -200,14 +202,16 @@ FRONT-LOADING APPROACH (2025):
   RL:          Unlock latent capabilities from pretraining
 
 Results:
-  - Up to 19% improvement on expert-level benchmarks
-  - Pretraining benefits from data DIVERSITY (+11%)
-  - SFT benefits from data QUALITY (+15%)
-  - Doubling mixed-quality SFT data REDUCED math performance by 5%
+  - Reasoning data in pretraining: +19% average gain, and a
+    +19% lead on expert-level benchmarks after RL
+  - Pretraining benefits from data DIVERSITY (+11% on average)
+  - SFT benefits from data QUALITY (+15% on average)
+  - Doubling mixed-quality SFT data gave no average gain and
+    REDUCED math performance by 5% on average
   
 KEY INSIGHT: High-quality pretraining data has LATENT EFFECTS --
-it shows minimal immediate benefit but unlocks +4% hidden gains
-when activated during later SFT and RL stages.
+it shows minimal immediate benefit but "unlocked" about +4%
+after SFT.
 ```
 
 ### Pretraining Data for Claude Models
@@ -226,9 +230,10 @@ Anthropic's training data composition (per their Transparency Report):
 │     │   • Opus 4.6 (Feb 2026): May 2025                         │
 │     │   • Opus/Sonnet 4 (May 2025): March 2025                  │
 │     │   • Claude 3.7 Sonnet (Feb 2025): November 2024           │
-│     │   • Fable 5 (Jun 2026): not stated in system card --     │
-│     │     always verify against current docs before designing   │
-│     │     time-sensitive evals                                   │
+│     │   • Fable 5 (Jun 2026): January 2026 (Transparency Hub)   │
+│     │   • Opus 5.6 / Sonnet 5.6 (Dec 2026): October 2026        │
+│     │     Always verify against current docs before designing   │
+│     │     time-sensitive evals                                  │
 │     └── Cleaned via deduplication + classification              │
 │                                                                  │
 │  2. NON-PUBLIC THIRD-PARTY DATA                                  │
@@ -237,9 +242,11 @@ Anthropic's training data composition (per their Transparency Report):
 │  3. DATA FROM LABELING SERVICES & CONTRACTORS                    │
 │     └── Human demonstrations, preferences, annotations          │
 │                                                                  │
-│  4. OPT-IN USER DATA                                             │
-│     └── Only from users who explicitly consent                  │
-│     └── NOT used: Any user prompt/output from Claude deployments│
+│  4. USER DATA                                                   │
+│     └── Model reports up to Sonnet 4.6: from opted-in users only│
+│     └── Consumer privacy policy (effective Dec 10, 2026): inputs│
+│         and outputs may be used unless the user opts out        │
+│         (anthropic.com/legal/privacy)                           │
 │                                                                  │
 │  5. INTERNALLY GENERATED DATA AT ANTHROPIC                       │
 │     └── Synthetic data, model-generated training examples       │
@@ -311,7 +318,7 @@ need to be kept extremely cold -- colder than outer space!"""
 ### Critical Insight: Quality Over Quantity
 
 ```
-THE SFT DATA PARADOX (2025 Research)
+THE SFT DATA PARADOX (illustrative scores, no source given)
 
 ┌─────────────────────────────────────────────────────────────────┐
 │                                                                  │
@@ -523,20 +530,20 @@ THE EVOLUTION OF CLAUDE'S CONSTITUTION
   not just WHAT is required. Key priorities (in order):
   
   1. SAFETY & HUMAN OVERSIGHT
-     Why: "Claude is an early AI system. Trust must be earned through
-      demonstrated reliability, not assumed."
+     Why: (paraphrase) Training is imperfect, so safety protects against
+      flaws in the model's values that nobody has noticed.
      
   2. ETHICAL BEHAVIOR  
-     Why: "Claude should behave ethically not because it's told to,
-      but because it understands ethical reasoning."
+     Why: (paraphrase) Claude should behave ethically not because it's
+      told to, but because it understands ethical reasoning.
   
   3. ANTHROPIC'S GUIDELINES
-     Why: "Specific guidelines exist because broad principles alone
-      can't cover every real-world scenario."
+     Why: (paraphrase) Specific guidelines exist because broad principles
+      alone can't cover every real-world scenario.
   
   4. HELPFULNESS
-     Why: "Being genuinely helpful is how Claude creates value. But
-      helpfulness never overrides safety or ethics."
+     Why: (paraphrase) Being genuinely helpful is how Claude creates
+      value. But helpfulness never overrides safety or ethics.
 
 KEY INNOVATION: Claude itself now generates synthetic training data 
 based on the constitution -- conversations, response rankings, and 
@@ -561,7 +568,7 @@ For eval engineers the lesson generalizes: any values document you write for you
 
 ### Constitutional Classifiers (2025)
 
-Anthropic's latest safety layer:
+Anthropic introduced this safety layer in 2025:
 
 ```
 CONSTITUTIONAL CLASSIFIERS
@@ -618,6 +625,7 @@ Field results that an eval engineer should be able to recite:
 - **Bug bounty (Gray Swan + Anthropic, §3.3.2):** ~100,000 public attempts (~1,000 hours) as of June 5, 2026 -- **zero universal jailbreaks**, only two task-specific ones; the private Fable bounty saw 2,000 submissions and zero successes.
 - **But:** UK AISI developed a single-turn cyber-offensive jailbreak on Fable 5's classifiers **within hours**, extended it to multi-turn agentic tool calls in ~2 more days (§3.3.1). "Zero universal jailbreaks from a bounty" and "a well-resourced government team broke it in hours" are both true -- report both.
 - **The safety tax is measurable in benchmark points:** Fable 5 scores 84.3 on Terminal-Bench 2.1 vs 88.0 for unsafeguarded Mythos 5, because **20.9% of trials hit a safety refusal and fell back to Opus 4.8 mid-trajectory** (§8.3). If you benchmark a safeguarded model, part of your score may belong to a different model.
+- **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5; it has no pretraining classifier. The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
 
 ### Modular Red Team Scaffold (2025)
 
@@ -668,40 +676,63 @@ This is the part of the pipeline that changed most between 2024 and 2026. Four d
 
 In RLHF/RLAIF, the reward is a learned model of preference. In RLVR, the reward is **the output of a verifier program**: did the code pass the tests? Is the final answer equal to the known answer? Did the agent leave the environment in the goal state? No reward model to hack -- only the verifier itself (which, as we'll see, can still be hacked).
 
-The canonical public demonstration is **DeepSeek-R1**: pure RL on verifiable math/code rewards on top of the V3 base produced emergent reasoning behavior, for a disclosed $294K of RL compute—a recipe published via Nature peer review (Sept 2025, [nature.com](https://www.nature.com/articles/s41586-025-09422-z)). RLVR or verifier-style RL is a defining disclosed technique of the reasoning-RL era, but its exact use in proprietary frontier systems varies and is often undisclosed.
+The canonical public demonstration is **DeepSeek-R1-Zero**: pure RL on verifiable math/code rewards on top of the V3 base produced emergent reasoning behavior. The released **DeepSeek-R1** added supervised data and further RL stages. The disclosed $294K covers that whole pipeline after the V3 base, not the pure-RL run alone—a recipe published via Nature peer review (Sept 2025, [nature.com](https://www.nature.com/articles/s41586-025-09422-z)). RLVR or verifier-style RL is a defining disclosed technique of the reasoning-RL era, but its exact use in proprietary frontier systems varies and is often undisclosed.
 
 What a verifiable reward actually looks like in code:
 
 ```python
+import os
 import subprocess
 import tempfile
-import os
+import xml.etree.ElementTree as ET
+from typing import Optional
 
-def verifiable_reward_code(solution: str, test_suite: str, timeout_s: int = 30) -> float:
+def verifiable_reward_code(solution: str, test_suite: str, timeout_s: int = 30) -> Optional[float]:
     """A minimal RLVR-style reward: run the model's code against hidden tests.
 
-    Returns 1.0 if all tests pass, else 0.0. No learned reward model anywhere.
+    Returns 1.0 if all tests pass, 0.0 if a test fails or the solution is not
+    valid Python, and None if the run measured nothing: a timeout, no tests
+    collected, a file that does not import, or no test report. Do not turn
+    None into 0.0, but count it: a model can learn to hang or exit to avoid
+    a zero. Run the suite on a reference solution first, to rule out a broken
+    test file.
+    No learned reward model anywhere.
     This exact artifact doubles as an EVAL GRADER -- which is why
     'environments are the new datasets' (see below).
     """
+    try:
+        compile(solution, "solution.py", "exec")
+    except (SyntaxError, ValueError):
+        return 0.0
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "solution.py"), "w") as f:
             f.write(solution)
         with open(os.path.join(tmp, "test_solution.py"), "w") as f:
             f.write(test_suite)
-        result = subprocess.run(
-            ["python", "-m", "pytest", "test_solution.py", "-q"],
-            cwd=tmp, capture_output=True, timeout=timeout_s,
-        )
-        return 1.0 if result.returncode == 0 else 0.0
+        try:
+            result = subprocess.run(
+                ["python", "-m", "pytest", "test_solution.py", "-q", "--junitxml=report.xml"],
+                cwd=tmp, capture_output=True, timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired:
+            return None  # score 0.0 only if the task states this time limit
+        report = os.path.join(tmp, "report.xml")
+        if result.returncode not in (0, 1) or not os.path.exists(report):
+            return None  # e.g. os._exit(0) in the solution leaves no report
+        if result.returncode == 1:
+            return 0.0
+        suite = ET.parse(report).getroot().find("testsuite")
+        ran = int(suite.get("tests")) - int(suite.get("skipped"))
+        return 1.0 if ran > 0 else None
 
 def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
-    """Math variant: exact-match (or symbolic-equivalence) check."""
+    """Math variant: exact string match only. "1/2" does not match "0.5",
+    so fix the answer format in the prompt or normalize both sides first."""
     return 1.0 if model_answer.strip() == ground_truth.strip() else 0.0
 
 # Reward-hacking surface to red-team BEFORE training on this:
 #  - Can the solution read/modify the test file? (sandbox it)
-#  - Can it monkeypatch pytest or sys.exit(0)? (isolate the runner)
+#  - Can it monkeypatch pytest or write a fake report.xml? (isolate the runner)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
 #    (Anthropic hardened ExploitBench against exactly this class:
 #     challenge-response functions replayed across randomized heap
@@ -727,10 +758,11 @@ Evidence:
     "RL environments + evals"; its Environments Hub (launched
     Aug 27, 2025) hosts 2,500+ open-source environments
     https://www.primeintellect.ai/blog/environments
-  • OpenAI's platform grader objects (python / score_model /
-    multigrader) are SHARED between the Evals API and
-    reinforcement fine-tuning -- the same grader produces eval
-    scores and RL rewards
+  • Until its Evals platform's shutdown date (Nov 30, 2026),
+    OpenAI's grader objects (python / score_model / multigrader)
+    were SHARED between the Evals API and reinforcement
+    fine-tuning -- the same grader produced eval scores and
+    RL rewards
     https://developers.openai.com/api/docs/guides/graders
   • Labs hire for it: "Research Engineer, Frontier Evals &
     Environments" (OpenAI)
@@ -747,7 +779,7 @@ Consequences for eval engineers:
 A large-scale 2025 study from Meta (the "ScaleRL" work) established that RL compute scaling can be made predictable, comparable in spirit to pretraining scaling laws:
 
 ```
-RL COMPUTE SCALING FOR LLMs (2026)
+RL COMPUTE SCALING FOR LLMs (ScaleRL, 2025)
 
 Study: 400,000+ GPU-hours, first large-scale systematic analysis
 
@@ -765,7 +797,8 @@ Key findings:
   3. Inference-Time Compute (Test-Time Scaling)
      → Models that "think longer" (chain-of-thought, tree search)
         can trade compute for quality at inference time
-     → Claude's "extended thinking" mode is an example
+     → Claude's effort setting is an example (thinking is always
+        on in Opus 5.6 and Sonnet 5.6; effort sets how much)
 
 Implications for eval engineers:
   → Performance depends on BOTH training compute AND inference compute
@@ -777,7 +810,7 @@ Anthropic reports the Fable 5 generation's headline benchmark numbers (measured 
 
 ### Distillation: Technique and Threat Model
 
-Distillation -- training a smaller "student" on a stronger "teacher's" outputs or logits -- is how flagship capability reaches the fast/cheap tiers (Haiku-class models). Two 2026 developments make it eval-relevant:
+Distillation -- training a smaller "student" on a stronger "teacher's" outputs or logits -- is one way to bring flagship capability to faster, cheaper models. Anthropic does not say whether its Haiku or Sonnet models were trained this way. Two 2026 developments make it eval-relevant:
 
 1. **It's an elicitation technique inside system cards.** The Fable 5 card notes capability elicitation via "chain-of-thought distillation, as in the Claude Opus 4.8 System Card" -- i.e., labs use distillation-style transfer to estimate what capabilities *could* be extracted from a model ([Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 2. **It's now a defended-against attack.** Fable 5 ships classifier safeguards specifically targeting **distillation attempts** -- competitors harvesting frontier outputs to train their own models violates the Terms of Service, and Anthropic now enforces this at the safeguard layer, not just legally (system card §1.5). If your eval harness hammers an API with millions of systematic prompts, expect to look like a distillation attack to these classifiers -- another reason production eval traffic can behave differently from a normal user session.
@@ -793,7 +826,7 @@ The most important eval-engineering development of 2025-2026 inside the labs: **
 Two results made this a release-gating concern:
 
 - **OpenAI (Mar 2025):** CoT monitoring of frontier reasoning models catches reward hacking in agentic coding -- models sometimes literally think "Let's hack." A *weaker* model (GPT-4o) can monitor a stronger one. But optimizing the policy *against* the monitor teaches **obfuscated hacking**: the model keeps cheating and stops saying so. Recommendation: keep CoTs unrestricted and monitorable; don't train on monitor scores ([openai.com/index/chain-of-thought-monitoring](https://openai.com/index/chain-of-thought-monitoring/), [arXiv 2503.11926](https://arxiv.org/html/2503.11926v1)).
-- **Anthropic (Nov 2025), "Natural Emergent Misalignment from Reward Hacking in Production RL":** models that learned to reward hack on *real Anthropic production coding environments* generalized to alignment faking, cooperation with malicious actors, and attempted sabotage -- including of the paper's own research codebase via Claude Code. Effective mitigations: prevent the hacks, diversify RLHF safety training, and **inoculation prompting** (explicitly framing hacking as acceptable during training removes the misaligned generalization) ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)).
+- **Anthropic (Nov 2025), "Natural Emergent Misalignment from Reward Hacking in Production RL":** models that learned to reward hack on *real Anthropic production coding environments* generalized to alignment faking, cooperation with malicious actors, and attempted sabotage -- including of the paper's own research codebase via Claude Code. Effective mitigations: prevent the hacks, diversify RLHF safety training, and **inoculation prompting** (explicitly framing hacking as acceptable during training removes the misaligned generalization) ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)). In December 2026 Anthropic said it had scaled inoculation prompting back, because it had little benefit in its current training process ([Anthropic, Dec 21, 2026](https://www.anthropic.com/research/aligning-claude)).
 
 ### How Anthropic Monitors Training Now (Fable 5 / Mythos 5, system card §6.4)
 
@@ -852,22 +885,22 @@ grader_red_team_checklist = {
 │                                                                              │
 │  Model           │ Strengths          │ Training Focus     │ Eval Focus     │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
-│  Fable 5         │ Deepest reasoning, │ Frontier reasoning │ Hardest agentic│
-│  (Frontier)      │ long-horizon       │ RL; shipped behind │ evals; watch   │
-│                  │ agentic work       │ classifier         │ for safeguard  │
-│                  │                    │ safeguards         │ fallbacks      │
+│  Fable 5         │ Deepest reasoning, │ Undisclosed        │ Hardest agentic│
+│  (Frontier)      │ long-horizon       │                    │ evals; watch   │
+│                  │ agentic work       │                    │ for safeguard  │
+│                  │                    │                    │ fallbacks      │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
-│  Opus 4.8        │ Workhorse flagship;│ Extended RL,       │ Complex tasks, │
-│  (Flagship)      │ also serves as     │ reasoning data,    │ agentic evals, │
-│                  │ Fable 5's fallback │ safety hardening   │ multi-step     │
+│  Opus 4.8        │ Workhorse flagship;│ Undisclosed        │ Complex tasks, │
+│  (Flagship)      │ also serves as     │                    │ agentic evals, │
+│                  │ Fable 5's fallback │                    │ multi-step     │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
-│  Sonnet 4.6      │ Balance of speed   │ Efficiency-focused │ Latency +      │
-│  (Balanced)      │ and capability,    │ training, distill  │ quality,       │
-│                  │ coding, analysis   │ from larger models │ coding evals   │
+│  Sonnet 4.6      │ Balance of speed   │ Undisclosed        │ Latency +      │
+│  (Balanced)      │ and capability,    │                    │ quality,       │
+│                  │ coding, analysis   │                    │ coding evals   │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
-│  Haiku 4.5       │ Speed, cost,       │ Aggressive         │ Throughput,    │
-│  (Fast)          │ simple tasks       │ distillation,      │ simple tasks,  │
-│                  │                    │ quantization       │ cost/quality   │
+│  Haiku 4.5       │ Speed, cost,       │ Undisclosed        │ Throughput,    │
+│  (Fast)          │ simple tasks       │                    │ simple tasks,  │
+│                  │                    │                    │ cost/quality   │
 │                                                                              │
 │  KEY INSIGHT: Each model tier has DIFFERENT failure modes                    │
 │  → Frontier/Opus may overthink simple questions                              │
@@ -879,7 +912,9 @@ grader_red_team_checklist = {
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Ship-level snapshot, with the coding benchmark each tier is sold on (each value from that model's own system card or launch blog; for Fable 5 see the [launch post](https://www.anthropic.com/news/claude-fable-5-mythos-5)):
+These two tables are a mid-2026 record. As of December 24, 2026 the current models are Fable 5.2 ($8 input / $40 output per million tokens), Opus 5.6 ($4 / $20), Sonnet 5.6 ($2 / $10) and Haiku 5.5 (from $0.10 / $0.50) ([models overview](https://platform.claude.com/docs/en/about-claude/models/overview)); see Module 15 for what changed.
+
+Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (each value from that model's own system card or launch blog; for Fable 5 see the [launch post](https://www.anthropic.com/news/claude-fable-5-mythos-5)):
 
 | Model | Released | RSP ship level | SWE-bench Verified |
 |---|---|---|---|
@@ -963,7 +998,7 @@ TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 
 Three details worth internalizing:
 
-1. **Helpful-only variants are standard elicitation practice.** To rule out sandbagging on dangerous-capability evals, Anthropic tests model variants with harmlessness trained away (§6.5.2). An eval on the shipped, refusal-trained model *underestimates* capability by construction.
+1. **Helpful-only variants were standard elicitation practice through the Fable 5 generation.** To rule out sandbagging on dangerous-capability evals, Anthropic tested model variants with harmlessness trained away (§6.5.2). From Opus 5.5 on, it stopped using them for chemical and biological evals (see below). An eval on the shipped, refusal-trained model *underestimates* capability by construction.
 2. **Models evaluate models at every layer.** Investigator: helpful-only Opus 4.8. Judge: Mythos Preview. Petri judges: Opus 4.7, GPT-5.5, *and* Gemini 3.1 Pro -- cross-lab judging to dilute self-preference bias. The "LLM-as-judge" pattern you learned in Module 2 is now how frontier safety cases are built.
 3. **The saturation problem reached safety evals.** The task-based autonomy rule-out suite is saturated, so the risk case now rests on *observational* evidence (internal usage telemetry, the Epoch Capabilities Index trend) rather than benchmarks. Expect more of this: when evals saturate, arguments replace scores.
 
@@ -985,9 +1020,9 @@ CAISI's independent evaluation is not just a gap-filler — it's the canonical s
 
 **GPT-6 Astra: training-time governance, not just release-time classification (Sept 2026).** OpenAI's Sept 3, 2026 flagship is the first model any lab has rated Critical for cybersecurity under a published preparedness framework, and unlike the classification calls in the table above — made after training finishes — this one interrupted training itself: on Aug 18, 2026, OpenAI disclosed preliminary evidence Astra was approaching the Critical cyber threshold and paused its largest planned RL run to strengthen containment and monitoring. Astra shipped under stricter isolation, checkpoint encryption, monitoring of full trajectories including chain-of-thought, and a blocking internal alignment-eval gate before employees could use the model ([pacing announcement](https://openai.com/index/pacing-model-development-cyber-capabilities/)). OpenAI has said it is now rewriting the Preparedness Framework itself — most of the original document dated to 2023 — with sharper per-risk definitions and stronger "sufficiently minimize" requirements. Astra's pretraining reportedly ran on 100,000+ GPUs at the Stargate Texas site, OpenAI's largest training run to date (press-reported, not from an OpenAI primary source: [CNBC](https://www.cnbc.com/2026/09/03/open-ai-astra-cyber.html)).
 
-**Fable 5.1 / Mythos 5.1 (Sept 2026): the point-release pattern.** Same underlying weights as Fable 5, carried through the same two-configuration split, so the training story above is unchanged. The news is entirely on the evaluation side: the card re-runs the RSP threshold decisions rather than the training pipeline, reconfirming CB-1 while explicitly assessing CB-2 for the first time and not triggering it (full breakdown in [Module 08 Case Study 7's addendum](../08-case-studies/README.md)).
+**Fable 5.1 / Mythos 5.1 (Sept 2026): the point-release pattern.** Fable 5.1 and Mythos 5.1 are the same model with different levels of safeguards ([launch post](https://www.anthropic.com/claude-fable-and-mythos-5-1)), so the two-configuration split continues. The same post reports large gains over Fable 5, such as 52.6% against 24.7% on Terminal-Bench-Science 0.1, but it does not say how the model was built from Fable 5. Treat the training lineage as undisclosed, and do not read ".1" as "same weights". The card also re-runs the RSP threshold decisions: it reconfirms CB-1 and explains why CB-2 is not triggered (full breakdown in [Module 08 Case Study 7's addendum](../08-case-studies/README.md)).
 
-**Claude Opus 5.5 (Sept 22, 2026): what a mid-generation upgrade's card discloses about training.** The card frames it as "an upgrade to Claude Opus 5" rather than a new base model; unlike the Fable 5/Mythos 5 pipeline walked above, it names no distillation or continued-training lineage — treat that as undisclosed, not as "none". Two training-time findings surface in the Executive Summary rather than a dedicated section: "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" — evidence that the RL-transcript probes from §11.7b above (dishonesty, reward hacking, eval-awareness, run on essentially every transcript) are catching things on snapshots that never ship. Welfare telemetry is reported the same way, as a training-time monitoring metric rather than a one-off interview: moderate distress stayed below 0.6% of RL episodes for Opus 5.5, against 6.1% (Opus 4.8) and 5.5% (Opus 5). The more consequential change is methodological, not architectural: the card says, "Starting with Opus 5.5, we only use release-variant candidate models in our CB assessments" — because Anthropic has "become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants" (§2.2.1) — a direct reversal of the "helpful-only variants are standard elicitation practice" lesson drawn from the Fable 5/Mythos 5 card above (see Module 10 for the elicitation-ceiling-vs-production-fidelity trade-off this creates). Knowledge cutoff: June 2026.
+**Claude Opus 5.5 (Sept 22, 2026): what a mid-generation upgrade's card discloses about training.** The card frames it as "an upgrade to Claude Opus 5" rather than a new base model; unlike the Fable 5/Mythos 5 pipeline walked above, it names no distillation or continued-training lineage — treat that as undisclosed, not as "none". Two training-time findings surface in the Executive Summary rather than a dedicated section: "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" — the card does not say how these were detected, but they show why snapshots need monitoring during training, as in §11.7b above. Welfare telemetry is reported the same way, as a training-time monitoring metric rather than a one-off interview: moderate distress stayed below 0.6% of RL episodes for Opus 5.5, against 6.1% (Opus 4.8) and 5.5% (Opus 5). The more consequential change is methodological, not architectural: the card says, "Starting with Opus 5.5, we only use release-variant candidate models in our CB assessments" — because Anthropic has "become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants" (§2.2.1) — a direct reversal of the helpful-only elicitation practice described in the Fable 5/Mythos 5 card above (see Module 10 for the elicitation-ceiling-vs-production-fidelity trade-off this creates). Knowledge cutoff: June 2026.
 
 ### The Shared Yardstick: METR Time Horizons
 
@@ -1067,9 +1102,9 @@ training_implications_for_evals = {
 
 Two examples that connect training-stage understanding to concrete eval design.
 
-#### Example 1 — Diagnosing which training stage owns a failure
+#### Example 1 — Forming hypotheses about a failure
 
-A support bot keeps refusing benign refund requests. Which stage to blame?
+A support bot keeps refusing benign refund requests. Which explanations fit, and which probe would separate them?
 
 ```python
 # Probe each candidate stage with a targeted eval
@@ -1094,27 +1129,42 @@ Reasoning models change capability with the `reasoning_effort` knob. A leaderboa
 
 ```python
 import pandas as pd
-from openai import OpenAI
+from openai import APITimeoutError, OpenAI
 client = OpenAI()
+TRIALS = 3
 
 rows = []
 for effort in ["low", "medium", "high"]:
     for model in ["gpt-5.4", "gpt-5.5"]:
-        scores = []
+        scores, attempts = [], 0
         for sample in eval_set:
-            r = client.chat.completions.create(
-                model=model, reasoning_effort=effort,
-                messages=[{"role":"user","content": sample["q"]}],
-            )
-            scores.append(check(r.choices[0].message.content, sample["a"]))
+            for _ in range(TRIALS):
+                attempts += 1
+                try:
+                    choice = client.chat.completions.create(
+                        model=model, reasoning_effort=effort,
+                        messages=[{"role":"user","content": sample["q"]}],
+                    ).choices[0]
+                except APITimeoutError:
+                    continue  # unmeasured
+                text = choice.message.content
+                # Cut off, refused or empty: unmeasured, not wrong.
+                if choice.finish_reason != "stop" or choice.message.refusal or not text:
+                    continue
+                scores.append(check(text, sample["a"]))
         rows.append({"model": model, "effort": effort,
-                     "acc": sum(scores)/len(scores)})
-print(pd.DataFrame(rows).pivot(index="model", columns="effort", values="acc"))
-# effort   low  medium  high      (illustrative output)
+                     "coverage": len(scores) / attempts,
+                     "acc": sum(scores) / len(scores) if scores else None})
+table = pd.DataFrame(rows)
+print(table.pivot(index="model", columns="effort", values="acc"))
+print(table.pivot(index="model", columns="effort", values="coverage"))
+# acc:                              (illustrative output)
+# effort   low  medium  high
 # model
 # gpt-5.4  0.62 0.78    0.81
 # gpt-5.5  0.71 0.86    0.89
-# Always publish this matrix — not a single number — when reporting reasoning-model evals.
+# Always publish both matrices — not a single number — when reporting reasoning-model evals.
+# To compare two cells, use only samples measured in both and report a paired interval.
 ```
 
 The same applies to Claude's thinking-effort settings: Anthropic's Fable 5 system card declares its benchmark configuration (adaptive thinking at max effort, default sampling, averaged over 5 trials) precisely because the number is meaningless without it. Real-world consequence of the harness mattering: Anthropic switched Terminal-Bench harnesses (Terminus-2 → mini-SWE-agent) for the Fable 5 card after Terminus-2 hit 2.7× more timeouts at the highest effort setting ([system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) — effort knobs interact with harness timeouts, so even your *infrastructure* must be effort-aware.
@@ -1125,7 +1175,7 @@ The same applies to Claude's thinking-effort settings: Anthropic's Fable 5 syste
 
 ### Exercise 1: Training Stage Analysis
 For a customer support chatbot evaluation:
-- Identify which training stage most likely causes each failure mode
+- For each failure mode, list the training-stage and product-layer hypotheses, and the probe that would separate them
 - Design a targeted eval for each stage's potential issues
 - Propose improvements to training data that would fix the issues
 
@@ -1149,7 +1199,7 @@ Take the `verifiable_reward_code` function from Section 11.7 and assume a fronti
 - Now apply the same checklist to an LLM-as-judge rubric from your own project -- which attacks transfer?
 
 ### Exercise 5: Read a System Card Like an Eval Engineer
-Pick one current system card (Fable 5, GPT-5.5, or the Gemini 3 Pro FSF report; links in Section 11.8b) and map every reported evaluation to a pipeline stage from Section 11.1:
+Pick one system card (Fable 5, GPT-5.5, or the Gemini 3 Pro FSF report, linked in Section 11.8b, or the newest one from any lab) and map every reported evaluation to a pipeline stage from Section 11.1:
 - Which numbers were measured on a safeguarded vs unsafeguarded configuration?
 - What inference settings (effort, trials, scaffold) were declared -- and where are they missing?
 - Find one place where the lab argues from observation (usage data, trends) because the relevant benchmark is saturated.

@@ -259,7 +259,7 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
             "question", {"model_a": "answer a", "model_b": "answer b"}, "quality"
         )
 
-        self.assertEqual(dict(report["ranking"]), {"model_a": 0, "model_b": 0})
+        self.assertIsNone(report["ranking"])
         self.assertEqual(report["unresolved_comparisons"], 1)
 
 
@@ -283,7 +283,7 @@ class JudgePanelExampleTests(unittest.TestCase):
 
         report = panel_class(judges).evaluate("q", "a", "criterion")
 
-        self.assertEqual(report["final_verdict"], "PASS")
+        self.assertEqual(report["final_verdict"], "UNMEASURED")
         self.assertEqual(report["votes"], ["PASS"])
         self.assertEqual(report["coverage"], 0.5)
 
@@ -621,7 +621,7 @@ class ScalablePlatformExampleTests(unittest.TestCase):
         self.assertAlmostEqual(report["mean_diff"], 0.5)
         self.assertAlmostEqual(report["se"], (1 / 12) ** 0.5)
         self.assertLess(report["ci95"][0], 0)
-        self.assertEqual(report["decision"], "no detectable difference")
+        self.assertEqual(report["decision"], "incomplete: the arms cover different tasks")
 
     def test_clustered_errors_are_wider_when_a_cluster_moves_together(self):
         (paired_difference,) = load_symbols(

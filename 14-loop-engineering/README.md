@@ -128,7 +128,7 @@ MODEL = "claude-opus-5"
 class Attempt:
     index: int
     output: Any
-    passed: bool
+    passed: bool | None          # None = no verdict was measured
     blocked_by: str | None       # WHICH criterion failed — never just False
     critique: str
     score: float | None          # graded quality, independent of pass/fail
@@ -139,13 +139,15 @@ class Attempt:
     cache_read_tokens: int = 0   # repeated-prefix cache use on this attempt
     cache_creation_5m_tokens: int = 0
     cache_creation_1h_tokens: int = 0
+    verifier_cost_usd: float = 0.0   # what the gate itself spent on this attempt
 
 
 @dataclass
 class LoopResult:
     run_id: str
     attempts: list[Attempt] = field(default_factory=list)
-    outcome: str = "pending"     # accepted | exhausted | oscillated | no_progress
+    # accepted | exhausted | oscillated | no_progress | unmeasured | error
+    outcome: str = "pending"
     accepted_at: int | None = None
     escalated: bool = False      # orthogonal to outcome — never overwrite the reason
 
@@ -159,6 +161,7 @@ class LoopResult:
                    + a.cache_creation_1h_tokens * 10e-6
                    + a.cache_read_tokens * 0.5e-6
                    + a.output_tokens * 25e-6
+                   + a.verifier_cost_usd
                    for a in self.attempts)
 
     def to_rows(self) -> tuple[dict, list[dict]]:
@@ -186,6 +189,7 @@ class LoopResult:
             "cache_read_tokens": a.cache_read_tokens,
             "cache_creation_5m_tokens": a.cache_creation_5m_tokens,
             "cache_creation_1h_tokens": a.cache_creation_1h_tokens,
+            "verifier_cost_usd": a.verifier_cost_usd,
             "latency_ms": a.latency_ms,
             "output_hash": a.output_hash,
         } for a in self.attempts]
@@ -197,7 +201,9 @@ def run_loop(
     generate: Callable[[str | None], tuple[Any, int, int, int, int, int]],
     # critique -> (output, uncached_input_tokens, cache_read_tokens,
     #              cache_write_5m_tokens, cache_write_1h_tokens, output_tokens)
-    verify: Callable[[Any], dict],                            # output -> {passed, blocked_by, critique, score}
+    verify: Callable[[Any], dict],
+    # output -> {passed: True | False | None, blocked_by, critique, score, cost_usd}
+    # Return cost_usd whenever the gate calls a model; a missing value counts as $0.
     max_attempts: int = 3,
     cost_ceiling_usd: float = 0.50,
     attempt_cost_reserve_usd: float = 0.10,
@@ -215,9 +221,15 @@ def run_loop(
             break
 
         t0 = time.monotonic()
-        output, in_tok, cache_read_tok, cache_5m_tok, cache_1h_tok, out_tok = generate(critique)
-        v = verify(output)
-        if not v["passed"] and not v.get("blocked_by"):
+        output, usage, crashed = None, (0, 0, 0, 0, 0), False
+        try:
+            output, *usage = generate(critique)
+            v = verify(output)
+        except Exception as exc:      # keep the run in the data; it has no verdict
+            crashed = True            # a call that crashed may still have been billed
+            v = {"passed": None, "blocked_by": f"infra_error:{type(exc).__name__}"}
+        in_tok, cache_read_tok, cache_5m_tok, cache_1h_tok, out_tok = usage
+        if v["passed"] is False and not v.get("blocked_by"):
             raise ValueError("Rejected verifier result requires a non-empty 'blocked_by' reason")
         h = hashlib.sha256(str(output).encode()).hexdigest()[:16]
 
@@ -229,15 +241,22 @@ def run_loop(
             cache_read_tokens=cache_read_tok,
             cache_creation_5m_tokens=cache_5m_tok,
             cache_creation_1h_tokens=cache_1h_tok,
+            verifier_cost_usd=v.get("cost_usd", 0.0),
         ))
+
+        # --- Stop condition 0: no verdict. Not a rejection, so do not retry on it ---
+        if v["passed"] is None:
+            result.outcome = "error" if crashed else "unmeasured"
+            break
 
         # --- Stop condition 1: success ---
         if v["passed"]:
             result.outcome, result.accepted_at = "accepted", i
             return result
 
-        # --- Stop condition 2: oscillation (this output was already produced & rejected) ---
-        if h in seen_hashes:
+        # --- Stop condition 2: oscillation (repeated output, or blockers going A, B, A) ---
+        b = [a.blocked_by for a in result.attempts]
+        if h in seen_hashes or (len(b) >= 3 and b[-1] == b[-3] != b[-2]):
             result.outcome = "oscillated"
             break
         seen_hashes.add(h)
@@ -264,9 +283,9 @@ def run_loop(
 
 Several details in this small example carry most of its safety and diagnostic value:
 
-The cost property uses Claude Opus 5's August 2026 standard global rates: $5/MTok uncached input, $6.25/MTok for 5-minute cache writes, $10/MTok for 1-hour cache writes, $0.50/MTok cache reads, and $25/MTok output. The API reports the two write TTLs separately under `usage.cache_creation`; keep both because one aggregate write count cannot be priced correctly when a request mixes TTLs. ([Claude prompt-caching pricing and usage fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)) In production, load rates from versioned configuration so a pricing change does not silently corrupt historical comparisons.
+The cost property adds the generator's tokens and the `cost_usd` that `verify` reports. An LLM judge that makes several calls can cost more than the generator, so do not leave it out. Generator tokens use Claude Opus 5's August 2026 standard global rates: $5/MTok uncached input, $6.25/MTok for 5-minute cache writes, $10/MTok for 1-hour cache writes, $0.50/MTok cache reads, and $25/MTok output. The API reports the two write TTLs separately under `usage.cache_creation`; keep both because one aggregate write count cannot be priced correctly when a request mixes TTLs. ([Claude prompt-caching pricing and usage fields](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)) In production, load rates from versioned configuration so a pricing change does not silently corrupt historical comparisons.
 
-**If you migrate `MODEL` to `claude-opus-5-5` (released Sept 22, 2026):** the rates above change to $4/MTok input and $20/MTok output, with cache reads at 0.05× base input ($0.20/MTok, cheaper than Opus 5's $0.50). That is a rate-constant edit. The one that isn't: Opus 5.5's API default effort is `medium`, not `high` — this loop's `generate()` callback is not shown pinning `effort` in the snippet above, so a straight model swap changes both cost per attempt *and* marginal yield (how much each retry improves the odds of passing `verify`) at the same time, from the same commit. Re-measure both before trusting the ceiling and reserve defaults carry over.
+**If you migrate `MODEL` to `claude-opus-5-6` (released Dec 21, 2026; same rates as Opus 5.5):** the rates above change to $4/MTok input, $20/MTok output, $5/MTok for 5-minute cache writes, $8/MTok for 1-hour cache writes, and $0.20/MTok for cache reads ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). That is a rate-constant edit. Two other changes are not. First, if you send earlier turns back with their thinking blocks, keep the system prompt, tools, and earlier messages unchanged between attempts and add each critique as a new message; otherwise the request can fail ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). Second, the API default effort is `medium`, not `high` — this loop's `generate()` callback is not shown pinning `effort` in the snippet above, so a straight model swap changes both cost per attempt *and* marginal yield (how much each retry improves the odds of passing `verify`) at the same time, from the same commit. Re-measure both before trusting the ceiling and reserve defaults carry over.
 
 `attempt_cost_reserve_usd` makes the ceiling a preflight decision rather than an after-the-fact alert. Derive the reserve from the maximum tokens and tool spend one attempt is allowed to consume. If actual attempts can exceed the reservation, the ceiling is not hard; tighten the underlying token/tool limits or call it a target.
 
@@ -376,7 +395,11 @@ A loop needs metrics at two levels. **Within one run**, attempts are revisions t
 | **pass@k / pass^k across independent trials** | Fresh reruns from clean state | A system that can succeed once but is not dependable | Decide whether reliability is sufficient for unattended use |
 
 ```python
-"""Loop metrics from a list of LoopResult rows. Drop-in for a nightly job."""
+"""Loop metrics from a list of LoopResult rows. Drop-in for a nightly job.
+
+Pass every run that was started. Runs with no verdict stay in n, so
+accepted_by_k is a lower bound; check unmeasured_rate and error_rate first.
+"""
 from collections import Counter
 from statistics import mean
 
@@ -393,7 +416,7 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
         won = k_hist.get(i, 0)
         reached = sum(len(r.attempts) >= i for r in results)
         reached_hist[i] = reached / n
-        marginal[i] = won / reached if reached else 0.0
+        marginal[i] = won / reached if reached else None   # None = nobody got this far
 
     # Did iteration ever make things worse? (needs a score on every attempt)
     scored = [r for r in results if len(r.attempts) > 1
@@ -406,6 +429,7 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
                                 + a.cache_creation_1h_tokens * 10e-6
                                 + a.cache_read_tokens * 0.5e-6
                                 + a.output_tokens * 25e-6
+                                + getattr(a, "verifier_cost_usd", 0.0)
                                 for a in first_attempts)
                            if first_attempts else None)
 
@@ -423,6 +447,8 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
         "regression_rate": len(regressed) / len(scored) if scored else None,
         "oscillation_rate": sum(r.outcome == "oscillated" for r in results) / n,
         "no_progress_rate": sum(r.outcome == "no_progress" for r in results) / n,
+        "unmeasured_rate": sum(r.outcome == "unmeasured" for r in results) / n,
+        "error_rate": sum(r.outcome == "error" for r in results) / n,
         "cost_per_accepted": (sum(r.cost_usd for r in results) / len(accepted)
                               if accepted else float("inf")),
         "loop_tax": ((sum(r.cost_usd for r in results) / n) / single_attempt_cost
@@ -444,16 +470,18 @@ marginal_yield     {1: 0.804, 2: 0.413, 3: 0.243}
 regression_rate    0.061
 oscillation_rate   0.018
 no_progress_rate   0.033
+unmeasured_rate    0.000
+error_rate         0.000
 cost_per_accepted  $0.0374
 loop_tax           1.31×
-mean_attempts      1.29
+mean_attempts      1.31
 ```
 
 Everything you need to make three decisions is in there:
 
 - **Is attempt 3 worth keeping?** 11.5% of traffic reaches it and it converts 24.3% of those — about **135 extra successes on 4,812 requests**, bought by running a third generate-and-verify cycle on about 553 of them. Compare the value of those successes with their marginal cost, then inspect the separate 6.1% within-run regression signal before deciding.
 - **Is the loop paying for itself?** Acceptance rises from 80.4% on attempt 1 to 91.3% by attempt 3. Whether eleven points for a 1.31× cost multiplier is worthwhile depends on the value of a success and the harm of an escaped defect. The metric makes that trade-off explicit; it does not decide it for you.
-- **Is anything pathological?** In this scenario, 6.1% regression and 1.8% oscillation need investigation (§14.8). Both are invisible in the 91.3% final-acceptance number.
+- **Is anything pathological?** 1.8% of runs oscillated, and 6.1% of multi-attempt runs ended with a lower score than they started with (§14.8). Both are invisible in the 91.3% final-acceptance number. A noisy judge produces some lower scores even when nothing got worse. Score a sample of unchanged outputs twice to measure that noise, then investigate only the regressions above it.
 
 > **The one-number trap.** "Accepted by attempt 3 = 91.3%" hides all three findings above. Report it with the accepted-at distribution, marginal yield, regression rate, and cost per accepted output. Separately report pass@k or pass^k from clean independent trials when reliability matters.
 
@@ -575,35 +603,32 @@ REFUTE_SCHEMA = {
 }
 
 
-def adversarially_verify(claim: str, n: int = 3) -> dict:
-    """Require complete coverage and a majority of measured non-refutations."""
+def adversarially_verify(claim: str, n: int = 3, evidence: str = "") -> dict:
+    """Each lens checks a different property, so one measured refutation is a veto."""
     if not 1 <= n <= 3:
         raise ValueError("n must be between 1 and 3")
     lenses = ["correctness", "security", "does-it-actually-reproduce"][:n]
     reviews = []
     for lens in lenses:
         r = client.messages.create(
-            model=MODEL, max_tokens=2000,
+            model=MODEL, max_tokens=8000,      # thinking tokens count against this cap
             output_config={"effort": "high",
                            "format": {"type": "json_schema", "schema": REFUTE_SCHEMA}},
             messages=[{"role": "user", "content":
                        f"Try to REFUTE this claim through the {lens} lens: {claim}\n"
+                       f"Evidence:\n{evidence or '(none supplied)'}\n"
                        "Return UNKNOWN when the supplied evidence cannot decide."}],
         )
-        if r.stop_reason == "refusal":
+        if r.stop_reason != "end_turn":    # refused, cut off, or off-schema
             reviews.append({"lens": lens, "verdict": "UNKNOWN",
-                            "evidence": "reviewer refused"})
+                            "evidence": f"reviewer stopped early: {r.stop_reason}"})
             continue
         review = json.loads(next(b.text for b in r.content if b.type == "text"))
         reviews.append({"lens": lens, **review})
 
     unknown = sum(row["verdict"] == "UNKNOWN" for row in reviews)
-    not_refuted = sum(row["verdict"] == "NOT_REFUTED" for row in reviews)
-    status = (
-        "UNMEASURED" if unknown
-        else "PASS" if not_refuted > len(reviews) / 2
-        else "FAIL"
-    )
+    refuted = sum(row["verdict"] == "REFUTED" for row in reviews)
+    status = "FAIL" if refuted else "UNMEASURED" if unknown else "PASS"
     return {"status": status, "coverage": (len(reviews) - unknown) / len(lenses),
             "reviews": reviews}
 ```
@@ -611,6 +636,9 @@ def adversarially_verify(claim: str, n: int = 3) -> dict:
 `UNMEASURED` still blocks a high-stakes promotion, but it does not manufacture
 a claim that the finding was disproved. A measured `REFUTED` review must carry
 the evidence that supports that decision.
+
+Use a majority vote only when you repeat the *same* lens several times. Here a
+security refutation must not lose 2–1 to two lenses that never checked security.
 
 The three prompts use different **perspectives**, but that does not make their errors independent: they still share a model and much of the context. Measure miss overlap on labeled cases. Keep the extra reviews only if they catch different defects; otherwise they add cost without meaningful coverage.
 
@@ -626,16 +654,17 @@ def layer_correlation(labels: list[bool], layer_a: list[bool], layer_b: list[boo
     both = a_missed & b_missed
     either = a_missed | b_missed
     defective = sum(labels)
-    return {
-        "a_miss_rate": len(a_missed) / defective if defective else 0.0,
-        "b_miss_rate": len(b_missed) / defective if defective else 0.0,
-        "miss_jaccard": len(both) / len(either) if either else 0.0,
-        "a_miss_given_b_miss": len(both) / len(b_missed) if b_missed else 0.0,
-        "b_miss_given_a_miss": len(both) / len(a_missed) if a_missed else 0.0,
+    return {   # None = not measured (no defects in the labels, or no misses to compare)
+        "defects": defective,
+        "a_miss_rate": len(a_missed) / defective if defective else None,
+        "b_miss_rate": len(b_missed) / defective if defective else None,
+        "miss_jaccard": len(both) / len(either) if either else None,
+        "a_miss_given_b_miss": len(both) / len(b_missed) if b_missed else None,
+        "b_miss_given_a_miss": len(both) / len(a_missed) if a_missed else None,
     }
 ```
 
-`miss_jaccard` is the intersection of the two miss sets divided by their union. It is symmetric: swapping layer A and B cannot change it. A value near 1.0 means the layers leave almost the same holes; a value near 0 means their observed misses differ. The two conditional rates show whether one layer's misses are mostly a subset of the other's. Change model family, modality, or framing only when the labeled evidence shows that the added layer is redundant.
+`miss_jaccard` is the intersection of the two miss sets divided by their union. It is symmetric: swapping layer A and B cannot change it. A value near 1.0 means the layers leave almost the same holes; a value near 0 means their observed misses differ. It is not a test of independence: two independent layers that each miss half of the defects still score about 0.33. To check independence, compare `a_miss_given_b_miss` with `a_miss_rate`. If they are about equal, layer B's misses tell you nothing about layer A's. If the first is clearly higher, the layers share blind spots. Give an interval, because the sample size is the number of defects B missed, not the number of items. The two conditional rates also show whether one layer's misses are mostly a subset of the other's. Change model family, modality, or framing only when the labeled evidence shows that the added layer is redundant.
 
 ---
 
@@ -663,7 +692,7 @@ Do not create `blocked_by_1`, `blocked_by_2`, … forever. Attempts are rows, no
 
 **Attempt rows (JSON Lines):**
 
-Here `input_tokens` means uncached input tokens. Cache reads and writes at each TTL have their own fields and rates.
+Here `input_tokens` means uncached input tokens. Cache reads and writes at each TTL have their own fields and rates. The gate in this example is plain code, so its `verifier_cost_usd` is 0 and is not shown.
 
 ```json
 {"run_id":"r_8812fa","attempt_index":1,"passed":false,"blocked_by":"grounding","score":0.61,"input_tokens":22100,"output_tokens":1710,"cache_read_tokens":19800,"cache_creation_5m_tokens":1000,"cache_creation_1h_tokens":0,"latency_ms":6040,"output_hash":"ae91..."}
@@ -686,8 +715,11 @@ Anthropic reports that, in internal agent evals, Claude sometimes gained an unfa
 
 ```sql
 -- 1. Where does the loop actually spend its retries?
+--    A rejection with no measured next attempt is not a failed recovery.
 SELECT a.blocked_by, COUNT(*) AS rejected_attempts,
-       AVG(CASE WHEN next_a.passed THEN 1.0 ELSE 0.0 END) AS next_attempt_recovery
+       COUNT(next_a.passed) AS measured_retries,
+       AVG(CASE WHEN next_a.passed IS NULL THEN NULL
+                WHEN next_a.passed THEN 1.0 ELSE 0.0 END) AS next_attempt_recovery
 FROM attempts a
 LEFT JOIN attempts next_a
   ON next_a.run_id = a.run_id AND next_a.attempt_index = a.attempt_index + 1
@@ -805,43 +837,65 @@ Five useful guardrails:
 ```python
 @dataclass
 class GoldenSet:
-    """Split enforced in code, not in a doc nobody reads."""
+    """Stops accidental holdout reads. It cannot stop code that ignores it."""
     visible: list       # optimizer may query freely
     holdout: list       # ONLY the promotion gate touches this
     _holdout_reads: int = 0
+    max_holdout_reads: int = 5   # product policy: replace the holdout after this many
 
     def read_holdout(self, caller: str) -> list:
         if caller != "promotion_gate":
             raise PermissionError(
                 f"{caller} attempted to read the frozen holdout. "
                 "If the optimizer can see it, it is not a holdout.")
+        if self._holdout_reads >= self.max_holdout_reads:
+            raise PermissionError("Holdout read budget is spent. Use a new holdout.")
         self._holdout_reads += 1
         return self.holdout
 ```
 
-The access check prevents an optimization process from repeatedly querying the promotion holdout. Once candidate changes are selected using those examples, they are no longer an unbiased final test; rotate or replace them and record every read.
+This class catches mistakes, not a determined caller: any code in the same process can read `.holdout` or pass the string `"promotion_gate"`. For real enforcement, keep the holdout in a store that only the promotion job's credentials can read. The read budget matters even then, because each promotion attempt reveals a little about the holdout. Once candidate changes are selected using those examples, they are no longer an unbiased final test; rotate or replace them and record every read.
 
 ### Promotion gate
 
 ```python
 def can_promote(candidate: dict, baseline: dict, guardrails: dict) -> tuple[bool, str]:
-    """Require a meaningful, statistically supported win and intact guardrails."""
+    """Require a meaningful, statistically supported win and intact guardrails.
+
+    guardrails: name -> (bound, limit, direction). bound is the unfavourable end of
+    the metric's confidence interval. direction is "min" if the metric must stay at
+    or above the limit (diversity), "max" if at or below it (complaint rate).
+    """
+    from math import isfinite
+    needed = [candidate["holdout_score"], baseline["holdout_score"],
+              candidate["minimum_effect"], candidate["holdout_delta_ci_low"],
+              candidate["cost_per_accepted"], baseline["cost_per_accepted"],
+              *(x for bound, limit, _ in guardrails.values() for x in (bound, limit))]
+    if not all(isinstance(x, (int, float)) and isfinite(x) for x in needed):
+        return False, "unmeasured: a score, cost, or guardrail is missing or not finite"
     delta = candidate["holdout_score"] - baseline["holdout_score"]
     if delta < candidate["minimum_effect"]:
         return False, "no material gain on frozen holdout"
     if candidate["holdout_delta_ci_low"] <= 0:
         return False, "quality gain is uncertain: paired interval crosses zero"
-    for name, (value, floor) in guardrails.items():
-        if value < floor:
-            return False, f"guardrail breach: {name} = {value:.3f} < floor {floor:.3f}"
+    for name, (bound, limit, direction) in guardrails.items():
+        if direction not in ("min", "max"):
+            raise ValueError(f"{name}: direction must be 'min' or 'max'")
+        breached = bound < limit if direction == "min" else bound > limit
+        if breached:
+            return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
     if (candidate["cost_per_accepted"]
             > baseline["cost_per_accepted"] * candidate["max_cost_multiplier"]):
         allowed = candidate["max_cost_multiplier"] - 1
         return False, f"cost regression exceeds policy limit of {allowed:.0%}"
+    if not guardrails or set(candidate["required_guardrails"]) - set(guardrails):
+        return False, "unmeasured: a required guardrail was not evaluated"
+    if candidate["holdout_coverage"] < candidate["minimum_coverage"]:
+        return False, "unmeasured: too few holdout cases have a verdict"
     return True, "promote to canary"
 ```
 
-`minimum_effect` is the smallest gain the product considers worth shipping. `holdout_delta_ci_low` should come from a **paired** confidence interval because the candidate and baseline are evaluated on the same cases; bootstrap the per-case score differences rather than treating the two scores as unrelated samples. `max_cost_multiplier` is also product policy, not a universal 25% rule. A candidate must clear all three questions: *is the gain large enough, is it supported by the sample, and did it preserve guardrails?*
+`minimum_effect` is the smallest gain the product considers worth shipping. `holdout_delta_ci_low` should come from a **paired** confidence interval because the candidate and baseline are evaluated on the same cases; bootstrap the per-case score differences rather than treating the two scores as unrelated samples. `max_cost_multiplier` is also product policy, not a universal 25% rule. `holdout_coverage` is the share of holdout cases with a verdict for both the candidate and the baseline. A candidate must clear all four questions: *was enough measured, is the gain large enough, is it supported by the sample, and did it preserve guardrails?*
 
 ---
 
@@ -907,7 +961,7 @@ A rising `failed` rate is different from a rising `needs_revision` rate. The for
 
 **For the outer loop:**
 
-- [ ] Frozen holdout, enforced in code, readable only by the promotion gate
+- [ ] Frozen holdout in a store that only the promotion job's credentials can read, with a read budget
 - [ ] Human re-label cadence on a rotating sample
 - [ ] Guardrail metrics with hard floors, evaluated on every promotion
 - [ ] Canary before promote; auto-rollback wired
@@ -922,7 +976,7 @@ A rising `failed` rate is different from a rising `needs_revision` rate. The for
 Take any retry logic you have in production. Add `blocked_by`, per-attempt scores, one run row, and one row per attempt. Run it on a representative sample, then compute the accepted-at distribution and regression rate. Predict both before looking; write down which engineering decision would change at each plausible result.
 
 ### Exercise 2: Verifier asymmetry
-Measure your gate's precision and recall against an expert-labeled sample large enough to show useful uncertainty bounds. Plug the point estimates and plausible low/high values into `loop_quality()` from §14.3. Compute the accepted-good rate with and without the loop. If the conclusion changes across the interval, collect more labels before shipping a reject-and-retry policy.
+Against an expert-labeled sample, measure your gate's TPR (share of bad outputs it rejects), its FPR (share of good outputs it rejects), and the generator's first-attempt success rate `p`. Use a sample large enough to show useful uncertainty bounds. Plug the point estimates and plausible low/high values into `loop_quality()` from §14.3. Compute the accepted-good rate with and without the loop. If the conclusion changes across the interval, collect more labels before shipping a reject-and-retry policy.
 
 ### Exercise 3: Choose K from data
 Compute marginal yield per attempt index. Find the attempt where marginal successes × value-per-success drops below marginal cost. Compare to your current K. Write the one-paragraph justification you would give a finance partner.
