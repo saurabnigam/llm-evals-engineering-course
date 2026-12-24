@@ -157,8 +157,8 @@ class EvaluationMethodsRegressionTests(unittest.TestCase):
         evaluator.compare = lambda *args, **kwargs: {
             "winner": "UNRESOLVED",
             "position_consistent": False,
-            "normal": {"reasoning": "preferred the first answer"},
-            "swapped": {"reasoning": "preferred the first answer again"},
+            "normal": {"explanation": "preferred the first answer"},
+            "swapped": {"explanation": "preferred the first answer again"},
         }
 
         report = evaluator.run_tournament("q", {"a": "x", "b": "y"}, "quality")

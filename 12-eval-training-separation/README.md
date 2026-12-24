@@ -706,7 +706,7 @@ Domain constraints: {self.domain_spec.get('constraints', 'None')}
 Generate {count} unique questions with verified answers.
 Each should be completely original (not from any existing benchmark).
 
-Return as JSON list: [{{"question": "...", "answer": "...", "reasoning": "...", 
+Return as JSON list: [{{"question": "...", "answer": "...", "explanation": "...", 
 "cognitive_level": "{cognitive_level}", "difficulty": 1-5}}]"""
         
         result = self.llm.generate(prompt)

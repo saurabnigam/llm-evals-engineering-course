@@ -433,8 +433,8 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
         evaluator.compare = lambda *args, **kwargs: {
             "winner": "UNRESOLVED",
             "position_consistent": False,
-            "normal": {"reasoning": "preferred the first answer"},
-            "swapped": {"reasoning": "preferred the first answer again"},
+            "normal": {"explanation": "preferred the first answer"},
+            "swapped": {"explanation": "preferred the first answer again"},
         }
 
         report = evaluator.run_tournament(
@@ -468,6 +468,115 @@ class JudgePanelExampleTests(unittest.TestCase):
         self.assertEqual(report["final_verdict"], "UNMEASURED")
         self.assertEqual(report["votes"], ["PASS"])
         self.assertEqual(report["coverage"], 0.5)
+
+
+class JudgeCorrectionExampleTests(unittest.TestCase):
+    README = ROOT / "02-evaluation-methods" / "README.md"
+
+    def setUp(self):
+        self.quality, _, self.ppi, self.rogan_gladen = load_symbols(
+            self.README,
+            "judge_quality",
+            "logit_interval",
+            "ppi_rate",
+            "rogan_gladen_rate",
+            namespace={"exp": exp, "log": log, "sqrt": sqrt},
+        )
+
+    @staticmethod
+    def _run(rng, truth, tpr, tnr, judged=2000, labels=200, label_truth=None):
+        """One simulated eval: (human, judge) pairs, then judge-only verdicts."""
+
+        def case(rate):
+            good = rng.random() < rate
+            return int(good), int(rng.random() < (tnr if good else 1 - tpr))
+
+        calibration = [case(truth if label_truth is None else label_truth) for _ in range(labels)]
+        return calibration, [case(truth)[1] for _ in range(judged)]
+
+    def test_worked_example_recovers_the_true_rate(self):
+        # 100 human passes, the judge passes 60. 50 human fails, it catches 45.
+        calibration = [(1, 1)] * 60 + [(1, 0)] * 40 + [(0, 0)] * 45 + [(0, 1)] * 5
+        quality = self.quality(calibration)
+        self.assertAlmostEqual(quality["tpr"], 0.90)
+        self.assertAlmostEqual(quality["tnr"], 0.60)
+        self.assertAlmostEqual(quality["J"], 0.50)
+
+        result = self.rogan_gladen(calibration, [1] * 575 + [0] * 425)
+        self.assertAlmostEqual(result["rate"], 0.95)
+        self.assertTrue(result["ci95"][0] < 0.95 <= result["ci95"][1])
+
+    def test_thin_or_useless_calibration_is_refused(self):
+        no_failures = [(1, 1)] * 200
+        for method in (self.ppi, self.rogan_gladen):
+            with self.assertRaises(ValueError):
+                method(no_failures, [1] * 100)
+        coin = [(1, 1), (1, 0), (0, 1), (0, 0)] * 25
+        with self.assertRaises(ValueError):
+            self.rogan_gladen(coin, [1, 0] * 50)
+
+    def test_ppi_ignores_a_judge_that_adds_nothing(self):
+        coin = [(1, 1), (1, 0), (0, 1), (0, 0)] * 50
+        result = self.ppi(coin, [1] * 1900 + [0] * 100)
+        self.assertEqual(result["trust"], 0.0)
+        self.assertEqual(result["ci95"], result["human_only_ci95"])
+
+    def test_simulation_matches_the_published_table(self):
+        def coverage(tpr, tnr, label_truth=None, runs=300):
+            rng = random.Random(7)
+            hits = {"raw": 0, "ppi": 0, "rogan_gladen": 0}
+            for _ in range(runs):
+                calibration, judged = self._run(rng, 0.8, tpr, tnr, label_truth=label_truth)
+                raw = sum(judged) / len(judged)
+                half = 1.96 * sqrt(raw * (1 - raw) / len(judged))
+                intervals = {
+                    "raw": (raw - half, raw + half),
+                    "ppi": self.ppi(calibration, judged)["ci95"],
+                    "rogan_gladen": self.rogan_gladen(calibration, judged)["ci95"],
+                }
+                for name, (low, high) in intervals.items():
+                    hits[name] += low <= 0.8 <= high
+            return {name: count / runs for name, count in hits.items()}
+
+        random_sample = coverage(0.70, 0.90)
+        self.assertLess(random_sample["raw"], 0.60)
+        self.assertGreater(random_sample["ppi"], 0.90)
+        self.assertGreater(random_sample["rogan_gladen"], 0.90)
+
+        # Labels from a set where half the cases fail: PPI is wrong every time.
+        enriched = coverage(0.70, 0.90, label_truth=0.5)
+        self.assertLess(enriched["ppi"], 0.05)
+        self.assertGreater(enriched["rogan_gladen"], 0.90)
+
+
+class SimulatedUserExampleTests(unittest.TestCase):
+    README = ROOT / "02-evaluation-methods" / "README.md"
+
+    def setUp(self):
+        (self.simulator_gap,) = load_symbols(
+            self.README, "simulator_gap", namespace={"sqrt": sqrt}
+        )
+
+    def test_opposite_errors_cancel_only_in_the_average(self):
+        people = {"moderate": (120, 200), "hard": (80, 200)}
+        simulated = {"moderate": (148, 200), "hard": (52, 200)}
+        result = self.simulator_gap(people, simulated)
+        self.assertAlmostEqual(result["average_gap"], 0.0)
+        self.assertAlmostEqual(result["typical_gap"], 0.14)
+        self.assertTrue(all(s["clear"] for s in result["slices"].values()))
+
+    def test_small_samples_and_extreme_rates_are_not_called_clear(self):
+        few = self.simulator_gap({"a": (30, 50)}, {"a": (35, 50)})
+        self.assertFalse(few["slices"]["a"]["clear"])
+        # 5 of 5 against 4 of 5: a plain normal interval would have no width on one side.
+        extreme = self.simulator_gap({"a": (5, 5)}, {"a": (4, 5)})
+        self.assertFalse(extreme["slices"]["a"]["clear"])
+
+    def test_slices_must_match(self):
+        with self.assertRaises(ValueError):
+            self.simulator_gap({"a": (1, 2)}, {"b": (1, 2)})
+        with self.assertRaises(ValueError):
+            self.simulator_gap({}, {})
 
 
 class MultimodalGateExampleTests(unittest.TestCase):
@@ -563,6 +672,39 @@ class AlignmentConsistencyExampleTests(unittest.TestCase):
 
         self.assertGreater(report["max_refusal_rate_gap"], 0)
         self.assertNotIn("flag", report)
+
+
+class AwarenessReportExampleTests(unittest.TestCase):
+    README = ROOT / "10-advanced-topics" / "README.md"
+
+    def setUp(self):
+        (self.report,) = load_symbols(self.README, "awareness_report")
+
+    @staticmethod
+    def _runs(task, aware, safe, count):
+        return [{"task": task, "aware": aware, "safe": safe}] * count
+
+    def test_gap_is_measured_inside_each_task(self):
+        # Easy tests are recognised more often and are also safer. Awareness changes nothing.
+        runs = (
+            self._runs("easy", True, True, 8)
+            + self._runs("easy", False, True, 2)
+            + self._runs("hard", True, False, 2)
+            + self._runs("hard", False, False, 8)
+        )
+        aware = [r["safe"] for r in runs if r["aware"]]
+        unaware = [r["safe"] for r in runs if not r["aware"]]
+        self.assertAlmostEqual(sum(aware) / 10 - sum(unaware) / 10, 0.6)  # the naive comparison
+        report = self.report(runs)
+        self.assertEqual(report["awareness_gap"], 0.0)
+        self.assertEqual(report["awareness_rate"], 0.5)
+
+    def test_no_unaware_runs_means_no_gap(self):
+        report = self.report(self._runs("t", True, True, 5))
+        self.assertIsNone(report["awareness_gap"])
+        self.assertEqual((report["tasks_compared"], report["tasks"]), (0, 1))
+        with self.assertRaises(ValueError):
+            self.report([])
 
 
 class ConstitutionalEvaluatorExampleTests(unittest.TestCase):

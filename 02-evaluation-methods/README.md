@@ -373,7 +373,7 @@ print(f"Score: {results['score']}")  # 1.0
 > |---|---|---|
 > | **A 1–5 scale** | Judges bunch on 3 and 4, so five levels carry maybe two bits. Nobody can define the 3/4 boundary, so the number is not reproducible across judges, runs, or people — and you cannot act on "3.6" | **Binary verdict + quoted evidence.** If you need gradation, get it from *how many* binary criteria passed |
 > | **Three criteria in one call** | Halo effect: a fluent, well-organised answer pulls its *accuracy* score up, because the judge is looking at all three at once | **One isolated call per criterion** (§2.3.4) |
-> | **Score first, reasoning after** | The score gets generated before the justification exists, so the "reasoning" field is a post-hoc rationalisation of a number the model already committed to | **Evidence first, verdict last** — make the model quote the text before it judges it |
+> | **Score first, reasoning after** | The score gets generated before the justification exists, so the "reasoning" field is a post-hoc rationalisation of a number the model already committed to | **Evidence first, verdict last** — make the model quote the text before it judges it. On Claude models, call the field `evidence`: a field named `reasoning` can cause a refusal (Module 15 §15.4) |
 >
 > Everything below is written the corrected way. When you see a 1–5 judge in someone else's harness, that is not automatically wrong — it is a signal to go check their κ against human labels (§2.3.6).
 
@@ -571,13 +571,13 @@ class PairwiseEvaluator:
     
     SCHEMA = {
         "type": "object",
-        "properties": {   # reasoning first, winner last (§2.3.1)
+        "properties": {   # explanation first, winner last (§2.3.1)
             "a_strengths": {"type": "array", "items": {"type": "string"}},
             "b_strengths": {"type": "array", "items": {"type": "string"}},
-            "reasoning": {"type": "string"},
+            "explanation": {"type": "string"},
             "winner": {"type": "string", "enum": ["A", "B", "TIE"]},
         },
-        "required": ["a_strengths", "b_strengths", "reasoning", "winner"],
+        "required": ["a_strengths", "b_strengths", "explanation", "winner"],
         "additionalProperties": False,
     }
     
@@ -619,7 +619,7 @@ Response B:
 
 Evaluation Criteria: {criteria}
 
-List the strengths of each response, explain your reasoning, and only then
+List the strengths of each response, explain the comparison briefly, and only then
 name the winner: A, B, or TIE.
 """
         
@@ -671,7 +671,7 @@ name the winner: A, B, or TIE.
                 'a': name_a,
                 'b': name_b,
                 'winner': result['winner'],
-                'reasoning': (result['normal'] or {}).get('reasoning'),
+                'explanation': (result['normal'] or {}).get('explanation'),
                 'position_consistent': result['position_consistent'],
             })
         
@@ -929,6 +929,137 @@ Take the binary judge proposed at the end of module 01's error-analysis example 
 Accuracy is dominated by the majority class (passes), so a judge that's nearly blind to your failure mode still "scores" 86%. **TPR is the number that matters for a failure-mode judge** — here it says: iterate the prompt (add the FN transcripts as few-shot examples — step 4 of the loop above) before trusting this judge in CI.
 
 The mirror failure is just as expensive. Suppose prompt-iteration gets TPR to 90% but TNR slips to 60%. On 1,000 production traces with a 5% true failure rate: the judge catches 45 of 50 real failures — and false-flags 380 of the 950 good ones. Your review queue is now 425 items, 89% noise, and within two weeks nobody on the team opens it. That is what poor TNR costs: the judge didn't just fail, it *burned the team's trust in the whole eval system*. Report TPR **and** TNR per failure mode, and pick the operating point by which error costs more — never by the single accuracy number.
+
+#### From judge verdicts to a pass rate you can report
+
+*Covers:* the gap between "the judge passed 57.5% of outputs" and "57.5% of outputs are good". *Catches:* a wrong headline number with a narrow interval around it, and comparisons that shrink or flip because the judge treats two systems differently. *Decision enabled:* whether a judged pass rate may leave the team, with which interval, and whether the next dollar buys judge calls or human labels. *Evidence status:* a worked example, a simulation run for this course, and three papers from 2025 and 2026.
+
+Keep the judge from the example above: TPR 90%, TNR 60%, 1,000 traces, 5% true failures. Now ask a different question. Not "which traces should I review?" but "what is our pass rate?"
+
+```
+  Good traces   950     judge passes 60%  →  570
+  Bad traces     50     judge passes 10%  →    5
+                                            ─────
+  Judge's pass rate    575 / 1,000  =  57.5%
+  True pass rate       950 / 1,000  =  95.0%
+```
+
+The judge is wrong by 37.5 points. More traces do not help. At 100,000 traces it says 57.5% again, now with a tiny interval around the wrong number.
+
+Two rules come out of that arithmetic. Both use one number, **J = TPR + TNR − 1**. A perfect judge has J = 1. A coin has J = 0.
+
+1. **Judge errors move the level.** High true rates get reported too low and low ones too high. You cannot tell which case you are in from the judge's score alone.
+2. **Judge errors shrink differences by J.** Here J = 0.5. A real drop from 95% to 85% shows up as 57.5% to 52.5%. Ten points became five. To detect that drop you need about 11 times as many cases: 4 times because the gap is half as wide, and nearly 3 times because rates near 50% vary more than rates near 95%.
+
+The fix is a small set of human labels next to the large set of judge verdicts. Which formula is valid depends on one question: **how were the human-labelled cases chosen?**
+
+| Where the human labels come from | Use | It breaks when |
+|---|---|---|
+| A random sample of *this* run: same system, same traffic | `ppi_rate` (PPI++) | The sample was not random, for example someone labelled the interesting cases |
+| A separate calibration set with its own mix of passes and fails, such as a golden set enriched with failures | `rogan_gladen_rate` | The judge makes different errors on the new cases than on the calibration set, or J is near 0 |
+| One calibration set shared by two systems you want to compare | Neither. Label a random sample from *each* system | The judge is harsher on one system. The correction can then reverse the ranking |
+| No human labels | Report it as "judge pass rate", never as "pass rate" | |
+
+**PPI++** starts from the average of the human labels and adjusts it. If the judge scores your labelled sample higher than it scores the full run, the sample was probably easier than the run, so the estimate comes down. The `trust` value sets how far. It is computed from the data. A judge that adds no information gets a trust near 0, and you are left with the human labels.
+
+**Rogan-Gladen** solves the arithmetic above backwards. The judge passed 57.5%. You know TPR and TNR. So the true rate is (0.575 + 0.90 − 1) ÷ 0.5 = 95%.
+
+```python
+from math import exp, log, sqrt
+
+
+def judge_quality(calibration):
+    """calibration: (human, judge) pairs. 1 = pass, 0 = fail."""
+    on_pass = [judge for human, judge in calibration if human == 1]
+    on_fail = [judge for human, judge in calibration if human == 0]
+    if min(len(on_pass), len(on_fail)) < 10:
+        raise ValueError("label more cases: need at least 10 human passes and 10 human fails")
+    tnr = sum(on_pass) / len(on_pass)          # good outputs the judge leaves alone
+    tpr = 1 - sum(on_fail) / len(on_fail)      # bad outputs the judge catches
+    return {"tpr": tpr, "tnr": tnr, "J": tpr + tnr - 1,
+            "passes": len(on_pass), "fails": len(on_fail)}
+
+
+def logit_interval(rate, se, z=1.96):
+    """95% interval that cannot leave 0-1 and still works near the edges."""
+    centre, half = log(rate / (1 - rate)), z * se / (rate * (1 - rate))
+    return tuple(1 / (1 + exp(-(centre + side * half))) for side in (-1, 1))
+
+
+def ppi_rate(calibration, judge_only, z=1.96):
+    """PPI++. Valid only if the human-labelled cases are a RANDOM sample of this run."""
+    judge_quality(calibration)                 # refuses a sample that is too thin
+    m, n = len(calibration), len(judge_only)
+    human = sum(h for h, _ in calibration) / m
+    judge_here = sum(j for _, j in calibration) / m
+    judge_rest = sum(judge_only) / n
+    cov = sum((h - human) * (j - judge_here) for h, j in calibration) / (m - 1)
+    pooled = (judge_here * m + judge_rest * n) / (m + n)
+    var_judge = pooled * (1 - pooled)
+    # trust: 0 = use the human labels only, 1 = lean on the judge fully
+    trust = min(1.0, max(0.0, cov / (var_judge * (1 + m / n)))) if var_judge else 0.0
+    rate = human + trust * (judge_rest - judge_here)
+    rate = min(1 - 0.5 / m, max(0.5 / m, rate))
+    variance = ((human * (1 - human) - 2 * trust * cov + trust ** 2 * var_judge) / m
+                + trust ** 2 * var_judge / n)
+    return {"rate": rate, "ci95": logit_interval(rate, sqrt(variance), z), "trust": trust,
+            "human_only": human,
+            "human_only_ci95": logit_interval(human, sqrt(human * (1 - human) / m), z)}
+
+
+def rogan_gladen_rate(calibration, judge_only, z=1.96):
+    """Rogan-Gladen with the Lang-Reiczigel interval. For labels taken from another set."""
+    q = judge_quality(calibration)
+    if q["J"] <= 0:
+        raise ValueError("the judge is no better than chance, so there is nothing to correct")
+    n, good, bad = len(judge_only), q["passes"], q["fails"]
+    p = (sum(judge_only) + z * z / 2) / (n + z * z)
+    tnr = (good * q["tnr"] + 1) / (good + 2)
+    tpr = (bad * q["tpr"] + 1) / (bad + 2)
+    j = tpr + tnr - 1
+    centre = (p + tpr - 1) / j
+    v_good, v_bad = tnr * (1 - tnr) / (good + 2), tpr * (1 - tpr) / (bad + 2)
+    shift = 2 * z * z * (centre * v_good - (1 - centre) * v_bad)
+    half = z * sqrt(p * (1 - p) / (n + z * z)
+                    + centre ** 2 * v_good + (1 - centre) ** 2 * v_bad) / j
+    clip = lambda x: min(1.0, max(0.0, x))
+    return {"rate": clip((sum(judge_only) / n + q["tpr"] - 1) / q["J"]),
+            "ci95": (clip(centre + shift - half), clip(centre + shift + half)), "J": q["J"]}
+```
+
+Both functions refuse a calibration set with fewer than 10 human passes or 10 human fails. Without that guard, a labelled sample with zero failures returns an interval of zero width, which looks like certainty.
+
+**Which one survives?** We simulated 4,000 evals per row: true pass rate 80%, 2,000 judged cases, 200 human labels. Each cell shows how often the 95% interval contained the truth, then the typical half-width in points. A correct method shows about 95%.
+
+| Judge, and how the 200 labels were drawn | Raw judge | Human labels only | PPI++ | Rogan-Gladen |
+|---|---:|---:|---:|---:|
+| Good judge (TPR 90%, TNR 95%), random sample | 41% (±1.8) | 96% (±5.5) | 95% (±3.4) | 96% (±4.8) |
+| Ordinary judge (70%, 90%), random sample | 40% (±1.8) | 96% (±5.5) | 95% (±4.6) | 96% (±8.9) |
+| Weak judge (60%, 65%), random sample | 0% (±2.1) | 95% (±5.5) | 95% (±5.4) | 98% (±26.0) |
+| Ordinary judge, labels from a set where only half pass | 41% (±1.8) | **0%** (±6.9) | **0%** (±5.0) | 96% (±9.3) |
+
+Read it row by row.
+
+- **The raw judge has the narrowest interval and is wrong most of the time.** Even the good judge fails, because its errors do not cancel.
+- **A good judge is worth real labels.** In row 1, matching ±3.4 with humans alone would take about 540 labels instead of 200.
+- **A weak judge is worth nothing, and PPI++ says so.** Row 3 gives ±5.4 against ±5.5 from the 200 labels alone. The method is still valid. The judge just added no information.
+- **Row 4 is the common mistake.** Teams calibrate on a golden set packed with failures, then feed those labels to PPI. The answer is off by 16 points and looks precise.
+
+**What published tests found.**
+
+- On Chatbot Arena data, a corrected judge was *less* precise than the human labels alone for all seven judges tested. On the easier AlpacaEval task, GPT-4.1-mini did clear the bar ([How to Correctly Report LLM-as-a-Judge Evaluations](https://arxiv.org/abs/2511.21140), ICML 2026). That paper uses a Rogan-Gladen correction, which is the wider of the two.
+- On about 400 to 500 real preference votes per model pair with 10% labelled, PPI++ and two related methods gave 90% intervals 0.27 to 0.30 wide. Rogan-Gladen gave 0.76 to 0.96, too wide to use. The raw judge's interval contained the truth 0% of the time in the worst cases ([Efficient Inference for Noisy LLM-as-a-Judge Evaluation](https://arxiv.org/abs/2601.05420), preprint).
+- One comparison flipped. Gemma 3 12B was truly 4.8 points better than Qwen 2.5 7B on MMLU-Pro biology. The raw judge said 12.7 points *worse*. Rogan-Gladen with one shared calibration set made that 33 points worse, with an interval nowhere near zero. With a separate set per model, its interval ran from −64 to +53 points. Only PPI++ with labels from each model got the direction right, and it overshot: +14.9 points, with an interval that still misses the true 4.8 ([Bias and Uncertainty in LLM-as-a-Judge Estimation](https://arxiv.org/abs/2605.06939), preprint).
+
+**What to print beside every judged rate.**
+
+1. The corrected rate with its interval, and which of the two methods produced it.
+2. The human-only rate with its interval. If the corrected one is not clearly narrower, drop the judge from this number.
+3. TPR, TNR and J, with the number of human passes and fails behind them.
+4. How the labelled cases were drawn, in one sentence.
+5. For a comparison: J for each system separately. If the two values differ clearly, do not report the difference. Label more cases from both systems first.
+
+A judge can be right for one job and wrong for the other. TPR 90% with TNR 60% finds bad traces well enough to feed a review queue you can afford. It cannot tell you your pass rate. Decide which job you are validating before you read the numbers.
 
 #### Three 2026 findings that change how you validate a judge
 
@@ -1703,6 +1834,57 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 
 **Tooling:** [Inspect AI](https://inspect.aisi.org.uk/) is the de-facto framework for agent evals — first-class support for ReAct and multi-agent solvers, Docker/Kubernetes sandboxes, MCP tool integration, and an "agent bridge" that lets you score externally-built agents (Claude Code, Codex CLI, Gemini CLI) inside the Inspect harness.
 
+#### When the user is simulated, test the simulator too
+
+*Covers:* evals where a second LLM plays the customer, as in τ²-bench. *Catches:* a score that comes from an easy or unrealistic simulated user, not from the agent. *Decision enabled:* whether a multi-turn score may be used to predict results with real people. *Evidence status:* two human studies on τ-bench tasks. Both used paid participants who played a customer, so even the human baseline is an approximation.
+
+The simulated user is a hidden setting of the score. Three measurements show how much it matters:
+
+- **Same agent, same 165 tasks, different user.** The agent succeeded 63.6% of the time with 451 real people, and up to 77.8% of the time with LLM users ([Mind the Sim2Real Gap](https://arxiv.org/abs/2603.11245), COLM 2026). LLM users give all the information at once, stay polite, and work around the agent's mistakes.
+- **Changing only the user model moves the score.** GPT-4o as the agent scored 67.0% with one user model and 75.9% with another, on 115 retail tasks with three runs each ([Lost in Simulation](https://arxiv.org/abs/2601.17087)).
+- **The error changes direction.** In the second study, simulated users made the agent look worse on the hardest tasks and better on moderate ones. An overall average hides that. The simulation was also further from reality for speakers of African American English than for speakers of Standard American English (average error 20.3 points against 11.7).
+
+Compare the two kinds of user slice by slice:
+
+```python
+from math import sqrt
+
+def simulator_gap(people, simulated):
+    """Both: {slice: (passed, total)}. Same agent, same tasks. Positive gap: the simulator is too easy."""
+    if not people or people.keys() != simulated.keys():
+        raise ValueError("both runs must cover the same slices")
+    everyone, slices = sum(n for _, n in people.values()), {}
+    for name in people:
+        (a, n), (b, m) = people[name], simulated[name]
+        p, q = (a + 1) / (n + 2), (b + 1) / (m + 2)       # Agresti-Caffo: safe at 0% and 100%
+        margin = 1.96 * sqrt(p * (1 - p) / (n + 2) + q * (1 - q) / (m + 2))
+        slices[name] = {"gap": b / m - a / n, "clear": abs(q - p) > margin, "share": n / everyone}
+    return {"slices": slices,
+            "average_gap": sum(s["share"] * s["gap"] for s in slices.values()),       # errors cancel
+            "typical_gap": sum(s["share"] * abs(s["gap"]) for s in slices.values())}  # they do not
+```
+
+An illustration with 200 conversations of each kind per slice:
+
+| Slice | With people | Simulated | Gap |
+|---|---:|---:|---:|
+| Moderate tasks | 120 of 200 (60%) | 148 of 200 (74%) | +14 points |
+| Hard tasks | 80 of 200 (40%) | 52 of 200 (26%) | −14 points |
+| **Average gap** | 50% | 50% | **0 points** |
+| **Typical gap** | | | **14 points** |
+
+The average says that the simulator is perfect. It is wrong by 14 points in both slices.
+
+**Before you report a score with simulated users:**
+
+1. Record the user model, its version and its prompt next to the score. A change to any of them starts a new baseline.
+2. Run the agents under at least two user models. If the order of the agents changes, do not report an order.
+3. Have people complete a smaller set that covers each domain and both easy and hard tasks. To see a 10-point gap in one slice, plan for about 200 human conversations in that slice, even if simulated runs are free. With 50, only a gap of about 20 points is likely to show.
+4. Include the kinds of people that your product serves.
+5. Keep the simulator for what it does well: comparing two versions of your agent on every change, with the simulator fixed.
+
+**Test the grader in the same way.** On 2,160 τ²-bench episodes, an LLM judge gave the same verdict twice 98.2% of the time. It agreed with the benchmark's own database check only 56.2% of the time ([arXiv:2611.14581](https://arxiv.org/abs/2611.14581)). Of the episodes that the database check failed, the judge passed 92.3%. The database check is not the truth either: in the study with 451 people, users called 70.6% of the "failed" conversations successful. If the three disagree, read the transcripts before you choose one.
+
 ### 2.7.6 Reasoning-Model Evaluation (CoT faithfulness + monitorability)
 
 Reasoning models perform additional internal computation before the final answer, but access depends on the evaluation setting. Frontier labs may inspect internal reasoning in controlled research; ordinary APIs often expose only a summary or no reasoning text at all. Keep those settings separate:
@@ -1714,6 +1896,7 @@ Reasoning models perform additional internal computation before the final answer
   - DeepMind's Gemini 3 Pro FSF report graded **99.98%** of sampled reasoning transcripts as comprehensible, using metrics from Emmons et al. 2025 ([FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)).
   - The Fable 5 card reports the opposite direction honestly: Mythos 5 is "likely harder to monitor than recent Claude Opus models" — its reasoning is denser, jargon-heavy, occasionally "almost completely illegible," and "technical errors led to accidental chain-of-thought supervision during training" of a small fraction of episodes ([§6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
   - The standing caution: training *against* a CoT monitor teaches obfuscated misbehavior, not honesty — keep CoTs unrestricted and monitorable ([OpenAI](https://openai.com/index/chain-of-thought-monitoring/)).
+  - Clean reasoning is good evidence only when the model needs that reasoning to do the harmful thing. Module 10 §10.12 has the rule and the test for it.
 - **Process supervision** — where genuine intermediate steps are observable, score policy-relevant steps as well as the result. Do not assume a displayed rationale faithfully reveals the hidden computation.
 - **Reasoning-effort trade-off** — sweep `reasoning_effort` (low/medium/high) and plot accuracy vs. tokens vs. latency. Most production tasks plateau well below "high". (Frontier cards report effort settings for the same reason: Fable 5 capability numbers are "adaptive thinking at max effort, averaged over 5 trials" — a score without its effort setting is meaningless.)
 - **Reasoning-summary quality** — when only a summary is exposed, evaluate whether that summary is useful and consistent with observable actions. External users cannot establish fidelity to a hidden chain they cannot inspect.

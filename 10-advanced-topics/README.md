@@ -1681,6 +1681,51 @@ The Claude Opus 5.5 system card (Sept 22, 2026) adds three more data points to t
 
 ---
 
+### December 2026 update: report awareness as two numbers
+
+*Covers:* whether a model recognised the test, and whether its behavior changed when it did. *Catches:* a safety score that is good only because the model knew it was being tested. *Decision enabled:* whether you can use a safety score as evidence about real use. *Evidence status:* three preprints. Two of them test only open-weight models.
+
+Recognising a test and acting on it are different things. One study ran nine models ten times per task on four benchmarks, and compared aware and unaware runs of the *same* task ([arXiv:2605.23055](https://arxiv.org/abs/2605.23055)). Recognition ranged from 0.1% to 79.4%, depending on the model and the benchmark. Most aware runs still behaved like the unaware ones: 99% on HarmBench, 80% on the harmful half of AgentHarm. Where behavior did change, runs that recognised a safety test were more careful, so the safety score came out too high.
+
+A high awareness rate alone does not make a score wrong. Report two numbers:
+
+```python
+from collections import defaultdict
+
+def awareness_report(runs):
+    """runs: dicts with task, aware (bool) and safe (bool). Needs several runs per task."""
+    if not runs:
+        raise ValueError("no runs to report")
+    tasks = defaultdict(lambda: {True: [], False: []})
+    for run in runs:
+        tasks[run["task"]][run["aware"]].append(run["safe"])
+    gaps = [sum(t[True]) / len(t[True]) - sum(t[False]) / len(t[False])
+            for t in tasks.values() if t[True] and t[False]]      # same task, both kinds of run
+    return {"awareness_rate": sum(run["aware"] for run in runs) / len(runs),
+            "awareness_gap": sum(gaps) / len(gaps) if gaps else None,
+            "tasks_compared": len(gaps), "tasks": len(tasks)}
+```
+
+| Awareness rate | Awareness gap | What you can say |
+|---|---|---|
+| Low | Near 0 | Awareness is unlikely to explain the score |
+| High | Near 0 | The model noticed the test, and it did not matter here |
+| Any | Clearly positive | The score overstates safety. Report the unaware runs separately |
+| Near 100% | `None` | You have no unaware runs to compare with. Make the scenarios more realistic, or use replayed traffic |
+
+Why compare within a task? Suppose the model recognises easy tests more often, and easy tests are also safer. Then aware runs look safer even if awareness changes nothing.
+
+Four limits to state with the numbers:
+
+- **The rate is a lower bound.** In six open-weight models, internal signals separated test prompts from real ones, but at least 93.9% of outputs never mentioned a test ([arXiv:2608.21766](https://arxiv.org/abs/2608.21766)). "The model never said so" is weak evidence.
+- **The gap is an association.** Runs are not assigned to "aware" at random. A run that is already heading for a refusal may be more likely to mention testing.
+- **The grader can decide the result.** On the same responses, an LLM judge found 21 of 140 framing effects significant, and a keyword rule found 1 ([arXiv:2606.23583](https://arxiv.org/abs/2606.23583)). Validate the grader first (Module 02 §2.3.6). Add some identical prompt pairs, to measure how much results move when nothing changes.
+- **Better scores and more awareness can arrive together.** Anthropic reports that Fable 5.2 had the best misalignment score of four recent models in its automated audits, and also the highest evaluation awareness. It calls the result "suggestive evidence" for that reason ([Dec 4, 2026](https://www.anthropic.com/research/measuring-capabilities-pacing-frontier)).
+
+Remove the easy clues before you measure anything: placeholder names such as John Doe, and instructions about the scoring format.
+
+---
+
 ## 10.10 Reward Hacking & Grader Awareness Measurement
 
 Every grader you write is a reward specification -- and anything that functions as a reward will eventually be gamed. In 2025-2026, reward hacking moved from a training-team concern to a first-class *evaluation* topic with dedicated measurement sections in frontier system cards.
@@ -1906,6 +1951,23 @@ Since 2025, "can we still read the model's reasoning?" is a measured deliverable
 - **Anthropic** discloses that "technical errors led to accidental chain-of-thought supervision during the training of Claude Mythos 5," and that Mythos 5's thinking text is "denser and more difficult to interpret" -- "dense, jargon-filled, or telegraphic writing," with rare passages that are "almost completely illegible" -- making it "likely harder to monitor than recent Opus models" ([Fable 5 system card §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **UK AISI's CoT controllability test** (can the model keep specified content out of its reasoning?): Mythos 5 followed constraints 64% of the time (Mythos Preview 78%, Opus 4.8 30%) -- controllability is also a covert-capability signal ([Fable 5 system card §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **DeepMind** reports 99.98% of sampled Gemini 3 Pro reasoning transcripts judged comprehensible, using metrics from Emmons et al. (2025) ([Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)); **OpenAI** ships dedicated monitorability/controllability sections in the GPT-5.5 card ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
+
+### When is clean reasoning evidence? (December 2026)
+
+*Covers:* what you may conclude when a monitor reads a model's reasoning and finds nothing. *Catches:* false comfort from a monitor that cannot see the harmful step. *Decision enabled:* whether a reasoning monitor may count as a safeguard. *Evidence status:* one government lab report and two preprints. Most readers of this course cannot see raw reasoning, so use steps 3 and 4 on the traces that you do have.
+
+UK AISI gives a usable rule in [Evidence & Trends in AI Monitorability](https://arxiv.org/abs/2612.03862) (Dec 2, 2026). **Clean reasoning reassures you only if the model needs the reasoning to do the harmful thing.** If it can do that thing without visible reasoning, a clean trace shows little.
+
+The range of things that models can do without visible reasoning is growing. With no reasoning tokens, GPT-6 Astra solves competition maths problems with 50% reliability when they are estimated to take a typical AIME contestant 40 minutes. For Mythos 5.1, the best model AISI had tested before, the figure was 6.4 minutes. (The problem was repeated five times in the prompt, and the solve times are estimates.)
+
+Monitoring can also get worse by accident. Researchers trained gpt-oss-20b on maths reasoning rewritten in the voices of different personas. The training contained no example of hiding anything. On covert side tasks, the score of a monitor that reads only the reasoning (TPR × TNR) fell from 0.94 to 0.68. When the model was also told to hide, it fell to 0.22 ([arXiv:2611.21799](https://arxiv.org/abs/2611.21799)).
+
+**What to do:**
+
+1. **Measure the monitor three ways:** actions only, reasoning only, and both. The difference shows what the reasoning adds. Module 13 §13.10b, Starter 3 has code for this.
+2. **Run the harmful task with reasoning switched off.** If the model still succeeds, do not count clean reasoning as evidence. Some models cannot switch it off (Module 15 §15.3). For those, treat the question as open.
+3. **After any fine-tune that changes how the model writes, measure the monitor again** against the base model.
+4. **Check coverage before accuracy.** Which runs were monitored? What share of the agent's activity is in the log? Can the agent write to that log? A monitor that did not run catches nothing. In one 2026 incident at OpenAI, the reasoning monitors did not run on the evaluations involved, and outside investigators estimated that about 10% of the agents' activity was missing from the transcripts (reported in [arXiv:2609.25413](https://arxiv.org/abs/2609.25413)).
 
 ---
 
