@@ -49,9 +49,10 @@ class PrerequisitesRegressionTests(unittest.TestCase):
     README = ROOT / "00-prerequisites" / "README.md"
 
     def test_contains_check_matches_whole_words_only(self):
-        (contains,) = load_symbols(self.README, "simple_contains_eval", namespace={"re": re})
-        self.assertEqual(contains("2 + 2 = 14", ["4"]), 0)
-        self.assertEqual(contains("The answer is 4.", ["4"]), 1)
+        for name in ("simple_contains_eval", "eval_contains"):
+            (contains,) = load_symbols(self.README, name, namespace={"re": re})
+            self.assertEqual(contains("2 + 2 = 14", ["4"]), 0, name)
+            self.assertEqual(contains("The answer is 4.", ["4"]), 1, name)
 
     def test_unusable_judge_reply_is_an_error_not_a_verdict(self):
         for content in (None, '{"verdict": "PA', '{"verdict": "Pass", "evidence": "x"}'):

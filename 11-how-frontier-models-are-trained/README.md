@@ -202,8 +202,9 @@ FRONT-LOADING APPROACH (2025):
   RL:          Unlock latent capabilities from pretraining
 
 Results:
-  - Reasoning data in pretraining: +19% average gain, and a
-    +19% lead on expert-level benchmarks after RL
+  - Reasoning data in pretraining: about 19% higher on average
+    after RL than the same model without it (18.57% in the
+    paper's results section, 19% in its abstract)
   - Pretraining benefits from data DIVERSITY (+11% on average)
   - SFT benefits from data QUALITY (+15% on average)
   - Doubling mixed-quality SFT data gave no average gain and
@@ -1092,9 +1093,25 @@ training_implications_for_evals = {
         "implication": "Safeguarded frontier models can silently switch/degrade mid-task (Fable 5 falls back to Opus 4.8; 20.9% of Terminal-Bench trials)",
         "eval_design": "Log which model configuration served each trial; separate refusal-fallbacks from genuine failures",
         "mistake": "Attributing a fallback model's performance to the headline model"
+    },
+
+    "deliberately_limited_knowledge": {
+        "implication": "A lab can train a model to know less about one topic (Dec 2026, see below)",
+        "eval_design": "Score each topic separately, and calibrate a judge on every topic that it grades",
+        "mistake": "Reading a low score on that topic as low ability in general, or trusting the model as a judge there"
     }
 }
 ```
+
+### December 2026: a model can be trained to know less about a topic
+
+Anthropic says that Opus 5.6 and Sonnet 5.6, like Fable 5.2, are "trained in ways that limit what they know about pretraining research, AI architectures, and writing kernels". The aim is that they are not a meaningful advance on Opus 5.5 there. A separate classifier on Opus 5.6 blocks research on pretraining large language models and sends the request to Opus 5.5 ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+
+For an eval engineer this means three things:
+
+- **One overall score can hide it.** Report such topics on their own line. A newer model can score lower there and higher everywhere else.
+- **A judge can be strong in general and weak on one topic.** If your cases are about training, model architectures or kernels, measure the judge on those cases (Module 02 §2.3.6), and keep a person in the loop.
+- **The topics are the ones in this module and in Module 16.** If you study them with one of these models, check its answers against the papers.
 
 ---
 

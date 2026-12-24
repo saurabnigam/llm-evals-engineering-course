@@ -1746,7 +1746,7 @@ For Retrieval-Augmented Generation systems, evaluate the retriever and the gener
 
 ```python
 # Minimal RAGAS example: the older evaluate() API.
-# It still runs in ragas 0.4.4 (Nov 2026) but is deprecated. For new code, use
+# It still runs in ragas 0.4.4 (checked Dec 24, 2026) but is deprecated. For new code, use
 # ragas.metrics.collections with the @experiment decorator.
 from ragas import evaluate
 from ragas.metrics import (
@@ -1916,7 +1916,7 @@ Reasoning models perform additional internal computation before the final answer
 | Fast prompt A/B in YAML; red-team probes | [Promptfoo](https://www.promptfoo.dev/) (acquisition by OpenAI announced Mar 2026; remains open source — [announcement](https://openai.com/index/openai-to-acquire-promptfoo/)) |
 | Reference framework, model registry | [OpenAI Evals](https://github.com/openai/evals) — the open-source repo only; the shutdown date of the hosted OpenAI Evals platform was November 30, 2026 |
 | Adversarial / red-team probes | [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT) |
-| Tracing standard | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (as of Nov 11, 2026: still Development status, moved to [semantic-conventions-genai](https://github.com/open-telemetry/semantic-conventions-genai); treat attribute names as unstable), [OpenLLMetry](https://github.com/traceloop/openllmetry) |
+| Tracing standard | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (still Development status on Dec 24, 2026; now in [semantic-conventions-genai](https://github.com/open-telemetry/semantic-conventions-genai), whose first release, v0.1.0, renamed attributes; pin the version), [OpenLLMetry](https://github.com/traceloop/openllmetry) |
 
 ### 2.7.8 Worked Examples
 

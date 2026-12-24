@@ -668,8 +668,12 @@ def eval_exact(response: str, expected: str) -> bool:
 
 ### Pattern 2: Contains Keywords
 ```python
+import re
+
 def eval_contains(response: str, keywords: list) -> float:
-    found = sum(1 for k in keywords if k.lower() in response.lower())
+    """Whole words only (§0.4): "14" must not match inside "2014"."""
+    found = sum(1 for k in keywords
+                if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", response, re.IGNORECASE))
     return found / len(keywords)
 ```
 
