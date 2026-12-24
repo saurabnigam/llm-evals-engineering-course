@@ -1932,7 +1932,7 @@ Week one's entire independent evidence base is the vendor card plus one third-pa
 
 ### The Problem
 
-You can run what a data agent writes. That makes this one of the best areas for graders written in code. Many teams still ask an LLM whether the SQL looks right.
+You can run what a data agent writes. That makes this one of the best areas for graders written in code. Asking an LLM whether the SQL looks right is the weaker choice.
 
 [DataClawEval](https://arxiv.org/abs/2607.28033) shows what that costs. It has 100 tasks rebuilt from production pipelines, on five engines. The authors graded one agent's work twice:
 
@@ -1991,7 +1991,7 @@ def missed_mistakes(mistakes, gold, fixtures):
             if grade_sql(query, gold, fixtures)[0] == "pass"]
 ```
 
-Here is a common mart query: orders and payments per customer. The three planted mistakes are ones that reviewers see every month.
+Here is a common mart query: orders and payments per customer. The three planted mistakes are easy to make and easy to miss in review.
 
 ```python
 GOLD = """

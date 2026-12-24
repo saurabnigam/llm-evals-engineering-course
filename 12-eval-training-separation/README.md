@@ -432,7 +432,7 @@ found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GR
 # crashes:         "last number"       floor 25%, ceiling 75%
 ```
 
-Only the last grader is right. The other three are common. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and many harnesses report a crash as a wrong answer.
+Only the last grader is right. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
 
 **Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work gets about the ceiling. If two models are both close to the ceiling, the benchmark cannot separate them. If a model scores above it, look at those runs first: something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
 
