@@ -16,9 +16,9 @@ An **eval harness** is the test suite for an AI feature: a set of saved examples
 
 **1. AI test results are now a range, not a number.** Harnesses used to have a setting that made the model behave as consistently as possible; that setting no longer exists, and it never worked as well as people believed. So the same test suite run twice gives slightly different answers. This is not a bug to be fixed — it is how the technology works, and the fix is to report results the way medicine reports trial results: an estimate plus a margin of error.
 
-The practical consequence is uncomfortable and worth internalizing: **a 100-example test suite genuinely cannot tell 87% apart from 79%.** If your team argues about whether a four-point movement is real, the answer is usually "there is no way to know" — the suite is too small. Detecting a five-point change reliably takes roughly 900 examples.
+The practical consequence is uncomfortable and worth internalizing: **a 100-example test suite genuinely cannot tell 87% apart from 79%.** If your team argues about whether a four-point movement is real, the answer is usually "there is no way to know" — the suite is too small. Detecting a five-point change reliably takes roughly 900 examples for each version. It takes about 300 to 600 if both versions answer the same examples and you compare them one by one (Module 07, section 7.4.2b).
 
-**2. The model has a "how hard should I think" dial.** It runs from low to max, and it changes both quality and cost—often dramatically and not proportionally. In the illustrative frontier later in this module, the first twelve points cost about 32¢ each and the last increment costs $41.75. Your frontier will differ, so the setting is an empirical product decision; any quality claim that omits it is incomplete.
+**2. The model has a "how hard should I think" dial.** It runs from low to max, and it changes both quality and cost—often dramatically and not proportionally. In the illustrative frontier later in this module, the first eleven points cost about 32¢ each. The last step costs $16.70 more and adds 0.4 of a point, which a normal test suite cannot tell apart from noise. Your frontier will differ, so the setting is an empirical product decision; any quality claim that omits it is incomplete.
 
 **3. A refusal must be classified according to the question your eval asks.** If
 you are estimating task capability *conditional on an attempted answer*, a
@@ -26,6 +26,11 @@ safeguard refusal is **unmeasured** and reduces coverage. If the product must
 answer, or the eval is testing correct refusal behavior, that same response is a
 measured failure or success. Silently treating every refusal as an ordinary
 wrong answer—or silently dropping it—changes the claim.
+
+**4. The model you asked for may not be the one that answered.** When a safety
+filter declines a request, some setups send it to another model without telling
+the user. The score then mixes two models. Ask for two numbers: how the whole
+product did, and how the named model did on the cases it answered itself.
 
 The rest of the module shows how to implement this and how to measure potential savings rather than assume them. **Terms you'll meet:** *judge* — a model scoring another model's output. *effort* — the think-harder dial. *coverage* — the share of test cases that produced a real result. *contamination* — when the system under test has somehow seen the answers.
 
@@ -41,6 +46,7 @@ Primary references for the changing API claims: [Claude model overview](https://
 | Structured judge output | Whether a judge returned the required fields and evidence | Regex/parser failures and missing verdicts | Mark malformed results unmeasured and repair the judge contract |
 | Position-flipped, diverse panel | Judge bias across order, lens, and model family | Position bias and correlated blind spots | Keep only panel members that add calibrated coverage |
 | Cache telemetry and batch reconciliation | Whether promised cost optimizations actually occurred | Silent cache misses and results joined in the wrong order | Fix the harness before trusting cost or score comparisons |
+| Served-model accounting | Which model produced each answer | Another model's answers counted in your model's score | Report the routed system and the requested model separately |
 | Context/memory A/B | The exact long-horizon system configuration | Gains caused by compaction, hidden warm state, or answer carryover | Report configurations separately and isolate trials |
 | Migration smoke suite | Request validity, truncation, stop reasons, and served model | API changes that look like capability regressions | Repair the harness before comparing model versions |
 
@@ -53,9 +59,11 @@ Primary references for the changing API claims: [Claude model overview](https://
 | Claude Fable 5.2 | `claude-fable-5-2` | 1M | 128K | $8 / $40 (cache read $0.20) | Ceiling-setting; cheaper than Fable 5.1 (released Nov 9, 2026; [what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)) |
 | Claude Fable 5.1 | `claude-fable-5-1` | 1M | 128K | $10 / $50 (cache read $0.25) | Ceiling-setting; cheaper to replay long transcripts than Fable 5 because of the 0.025× cache-read rate ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)) |
 | Claude Fable 5 | `claude-fable-5` | 1M | 128K | $10 / $50 | Ceiling-setting: hardest reference judgments, adversarial verification (legacy tier, still active) |
-| **Claude Opus 5.5** | **`claude-opus-5-5`** | **1M** | **128K** | **$4 / $20 (cache read $0.20)** | **Anthropic's recommended default since Sept 22; adopting it as your judge is a measurement change — re-run judge calibration first (§15.4)** |
+| **Claude Opus 5.6** | **`claude-opus-5-6`** | **1M** | **128K** | **$4 / $20 (cache read $0.20)** | **Anthropic's recommended starting point since Dec 21, 2026; adopting it as your judge is a measurement change — re-run judge calibration first (§15.4)** ([overview](https://platform.claude.com/docs/en/models/opus-5-6/overview)) |
+| Claude Opus 5.5 | `claude-opus-5-5` | 1M | 128K | $4 / $20 (cache read $0.20) | A/B baseline; the default from Sept 22 to Dec 20, 2026; one of the fallback models for Opus 5.6 |
 | Claude Opus 5 | `claude-opus-5` | 1M | 128K | $5 / $25 | A/B baseline; last Opus that can disable thinking (≤ `high`) (listed as legacy, still Active) |
 | Claude Opus 4.8 | `claude-opus-4-8` | 1M | 128K | $5 / $25 | Fallback target on refusals; A/B baseline |
+| Claude Sonnet 5.6 | `claude-sonnet-5-6` | 1M | 128K | $2 / $10 (cache read $0.10) | High-volume judging; re-calibrate before switching from Sonnet 5.5 (released Dec 21, 2026; [overview](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)) |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | 1M | 128K | $2 / $10 (cache read $0.10) | High-volume judging; re-calibrate before switching from Sonnet 5 (released Sept 28, 2026; [overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)) |
 | Claude Sonnet 5 | `claude-sonnet-5` | 1M | 128K | $2 / $10 | High-volume judging where κ against humans holds up |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | 1M | 128K | $0.10 / $0.50 up to 100,000 prompt tokens; $0.50 / $2.50 above (cache read $0.01 / $0.05) | First-stage screen at a tenth of Haiku 4.5's price; see Module 05 section 5.6c.7 (released Oct 7, 2026; [overview](https://platform.claude.com/docs/en/models/haiku-5-5/overview)) |
@@ -63,11 +71,11 @@ Primary references for the changing API claims: [Claude model overview](https://
 
 Facts that change harness design, not just the model string:
 
-- **Thinking is on by default on Opus 5 and Opus 5.5.** Omitting `thinking` runs adaptive thinking — unlike Opus 4.8/4.7, where omitting it meant no thinking. If your harness never set `thinking`, it just got more capable *and* more expensive, and `max_tokens` now caps thinking **plus** response text together. A judge with `max_tokens=512` that used to be fine can now truncate.
-- **Effort has five levels** — `low`, `medium`, `high`, `xhigh`, `max` — set inside `output_config`, not top-level. Default is `high` on Opus 5; `medium` on Opus 5.5 (see below).
-- **Disabling thinking is capped at `high` effort — on Opus 5 only.** `thinking: {"type": "disabled"}` with `xhigh` or `max` is a 400 on Opus 5, validated per request. On Opus 5.5, thinking cannot be disabled at any effort level (see "What changes on Opus 5.5" below).
-- **Prompt-cache minimum is 512 tokens** on Opus 5 and Opus 5.5 (down from 1024 on Opus 4.8, and 4096 on Opus 4.6/Haiku 4.5). Judge prompts that were previously too short to cache now cache.
-- **Opus 5 and Opus 5.5 each have their own rate-limit bucket**, separate from the combined Opus 4.x pool and from each other. Moving an eval suite over does not inherit your old headroom.
+- **Thinking is on by default from Opus 5 on, and always on in Opus 5.5, Opus 5.6 and Sonnet 5.6.** Omitting `thinking` runs adaptive thinking — unlike Opus 4.8/4.7, where omitting it meant no thinking. If your harness never set `thinking`, it just got more capable *and* more expensive, and `max_tokens` now caps thinking **plus** response text together. A judge with `max_tokens=512` that used to be fine can now truncate.
+- **Effort has five levels** — `low`, `medium`, `high`, `xhigh`, `max` — set inside `output_config`, not top-level. The default is `medium` on Opus 5.5, Opus 5.6, Sonnet 5.6 and Haiku 5.5, and `high` on every other model that supports effort ([effort docs](https://platform.claude.com/docs/en/build-with-claude/effort#default-effort-level)).
+- **Disabling thinking is capped at `high` effort — on Opus 5 only.** `thinking: {"type": "disabled"}` with `xhigh` or `max` is a 400 on Opus 5, validated per request. On Opus 5.5, Opus 5.6 and Sonnet 5.6, thinking cannot be disabled at any effort level.
+- **The prompt-cache minimum depends on the model.** It is 512 tokens on Opus 5 and later, Sonnet 5.5 and 5.6, Haiku 5.5 and the Fable 5 family. It is 1,024 on Sonnet 5 and Opus 4.8, and 4,096 on Opus 4.6 and Haiku 4.5 ([cache limitations](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations)). A shorter prompt is processed without caching and without an error.
+- **Rate limits do not follow you to every new model.** Opus 5 and Opus 5.5 each have their own bucket, separate from the combined Opus 4.x pool. Opus 5.6 shares the Opus 5.5 bucket on the Claude API, but it has its own ramp limit, so raise traffic step by step ([migration guide](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide)).
 - **Safety classifiers can decline**, returning HTTP 200 with `stop_reason: "refusal"`. This has a specific and nasty consequence for evals — see §15.4.
 
 ### What changes on Opus 5.5 (Sept 22, 2026)
@@ -123,13 +131,37 @@ Nov 11, 2026 update. Sources: the [Claude Platform release notes](https://platfo
 - **Refusals can cost money.** Since Sept 24, 2026, a refusal that arrives before any output is billed when its category is `bio`, `frontier_llm` or `reasoning_extraction`. Sonnet 5.5 and Haiku 5.5 also carry safety classifiers that can decline. *Why a harness cares:* eval prompts about model training or reasoning dumps can fail and still bill. Log refusals with their category (§15.4).
 - **API version 2026-10-21 removes sampling parameters on every model.** It shipped on Oct 21, 2026 with new SDK majors (Python 2.0.0, TypeScript 1.0.0, Go 2.0.0, Java 3.0.0, Ruby 2.0.0). On this version `temperature`, `top_p` and `top_k` return 400 on every model. *Why a harness cares:* a pinned-sampling harness breaks on upgrade, and the SDK majors carry breaking changes of their own. Pin the SDK and the API version together.
 
+### What changes on Opus 5.6 and Sonnet 5.6 (Dec 21, 2026)
+
+Sources: the what's new pages for [Opus 5.6](https://platform.claude.com/docs/en/models/opus-5-6/whats-new-opus-5-6) and [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6), and the [launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6). Prices did not change from the 5.5 models. The items below apply to both models unless one is named.
+
+**These can change a score without an error:**
+
+- **More refusals in science, maths and cryptography.** Both models decline more biology requests than the 5.5 models. Both can also decline research in cryptography, number theory, complexity theory and quantum algorithms, including harmless work. Opus 5.6 also declines more questions about LLM pretraining. *Why a harness cares:* on these topics, expect lower coverage. Do not read it as lower capability (§15.4).
+- **Another model may answer.** If you set `fallbacks`, a refused request can go to an older model. *Why a harness cares:* the score then belongs to two models (§15.4).
+- **Sonnet 5.6 defaults to `medium` effort. Sonnet 5.5 defaulted to `high`.** A level also does not mean the same amount of thinking as on 5.5. *Why a harness cares:* the silent re-baseline of §15.3 happens again.
+- **An agent gets no warning before context editing clears old tool results.** The 5.5 models get one. *Why a harness cares:* an agent that saved its notes when warned can lose them, and a long run can score lower for that reason alone (§15.6).
+- **Thinking blocks do not carry over.** Opus 5.6 blocks work only on Opus 5.6. Sonnet 5.6 blocks work on Sonnet 5.6 and Opus 5.6. Other models drop them without an error. *Why a harness cares:* a replay on another model is a different test.
+- **The API adds a note about the model's writing speed to the system prompt.** You cannot turn it off. *Why a harness cares:* evals about time estimates or project plans can move. Say who will do the work.
+
+**These return an error or a new stop reason:**
+
+- **`schema_enforcement_failed`** is a new `stop_reason`. In rare cases the output does not match your schema. The HTTP status is 200 and the content can be empty or cut. *Why a harness cares:* a judge that reads the JSON without checking the stop reason crashes or scores garbage (§15.4).
+- **Editing an earlier turn returns a 400 by default** once you send thinking blocks back. A change in the system prompt, the tools, or an MCP server's tool list also counts.
+- **Most nonstandard schema keywords return a 400**, for example `nullable`.
+- **Sonnet 5.6 cannot turn thinking off.** `thinking: {"type": "between_tools"}` returns a 400. Anthropic's advice is adaptive thinking at `low` effort.
+- **Opus 5.6 needs 30-day data retention**, unless your organization is eligible for zero retention.
+- **Batch requests are limited to 128,000 output tokens.** The extended-output header has no effect.
+
+**A newer model is not better at everything.** In the launch post, Sonnet 5.6 scores higher than Sonnet 5.5 on most benchmarks and slightly lower on Terminal-Bench 4.1 (67.9% against 68.8%). Run your own suite before you switch.
+
 ---
 
 ## 15.2 Why One Run Is Not Evidence
 
 For years, the first line of every eval harness was `temperature=0`, and the second was a comment claiming this made runs reproducible. Both are now gone: **`temperature`, `top_p`, and `top_k` are rejected with a 400** on Opus 5, Opus 4.8/4.7, Fable 5, and (for non-default values) Sonnet 5.
 
-Nov 11, 2026 update: Sonnet 5.5, Haiku 5.5 and Fable 5.2 reject the three parameters too, and on API version 2026-10-21 they are rejected on every model ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
+Nov 11, 2026 update: Sonnet 5.5, Haiku 5.5 and Fable 5.2 reject the three parameters too, and on API version 2026-10-21 they are rejected on every model ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Opus 5.6 and Sonnet 5.6 reject them as well.
 
 This is less of a loss than it looks, because `temperature=0` never guaranteed
 identical outputs; it reduced variance without eliminating it. It did not make
@@ -204,7 +236,7 @@ detect a  5% drop from 85%: n=906 per arm
 detect a  2% drop from 85%: n=5,274 per arm
 ```
 
-That table is the honest answer to "how big should our eval set be", and it explains why serious CI gates are set at loose thresholds on small suites and tight thresholds only on large ones. **Publish the MDE of your eval suite next to its pass rate** — the *minimum detectable effect* is the smallest change your suite can reliably tell apart from noise, and a gate set tighter than its own MDE is firing on randomness. A gate that fires on a 3-point drop over 150 cases is a random-number generator wearing a lab coat.
+That table is the honest answer to "how big should our eval set be", and it explains why serious CI gates are set at loose thresholds on small suites and tight thresholds only on large ones. **Publish the MDE of your eval suite next to its pass rate** — the *minimum detectable effect* is the smallest change your suite can reliably tell apart from noise, and a gate set much tighter than that makes many false alarms. Take a gate that fires on any drop of more than 3 points, with 150 cases per version and a true pass rate of 85%. It fires on 23% of versions that did not change at all, and it misses 32% of versions that are really 5 points worse (exact calculation, two independent runs). Module 07 §7.4.2b builds a gate that states its error rate and can answer "not enough cases".
 
 ### Two variance-related consequences
 
@@ -224,50 +256,51 @@ The productive use of this is a deliberate sweep, producing a cost-quality front
 ```python
 # pip install anthropic
 """Effort sweep: the output is a frontier, not a score."""
-import anthropic, json, time
+import anthropic, time
 
 client = anthropic.Anthropic()
 
-def run_suite(cases, effort: str, model: str = "claude-opus-5") -> dict:
-    passed = cost = 0.0
-    measured = unmeasured = 0
+def run_suite(cases, effort: str, model: str = "claude-opus-5-6") -> dict:
+    """cases: dicts with id, prompt, and check(text) -> bool."""
+    scores, unmeasured, cost = {}, {}, 0.0
     t0 = time.monotonic()
     for case in cases:
-        r = client.messages.create(
-            model=model, max_tokens=8000,
+        with client.messages.stream(                    # long outputs need streaming
+            model=model, max_tokens=64_000,             # thinking counts against this cap
             output_config={"effort": effort},           # low | medium | high | xhigh | max
             messages=[{"role": "user", "content": case["prompt"]}],
-        )
-        if r.stop_reason == "refusal":                  # never silently score a refusal
-            unmeasured += 1
+        ) as stream:
+            r = stream.get_final_message()
+        cost += r.usage.input_tokens * 4e-6 + r.usage.output_tokens * 20e-6   # every call, scored or not
+        if r.stop_reason != "end_turn":                 # refused or cut off: there is no answer to score
+            unmeasured[r.stop_reason] = unmeasured.get(r.stop_reason, 0) + 1
             continue
-        text = next((b.text for b in r.content if b.type == "text"), "")
-        passed += case["check"](text)
-        measured += 1
-        cost += r.usage.input_tokens * 5e-6 + r.usage.output_tokens * 25e-6
-    return {"effort": effort,
-            "pass_rate": passed / measured if measured else None,
-            "measured": measured, "unmeasured": unmeasured,
-            "coverage": measured / len(cases) if cases else 0.0,
-            "cost_usd": cost,
-            "wall_clock_s": time.monotonic() - t0}
+        text = "".join(b.text for b in r.content if b.type == "text")
+        scores[case["id"]] = int(case["check"](text))
+    return {"effort": effort, "scores": scores,
+            "pass_rate": sum(scores.values()) / len(scores) if scores else None,
+            "coverage": len(scores) / len(cases) if cases else 0.0,
+            "unmeasured": unmeasured,                   # stop reason -> number of cases
+            "cost_usd": cost, "wall_clock_s": time.monotonic() - t0}
 
-frontier = [run_suite(CASES, e) for e in ("low", "medium", "high", "xhigh", "max")]
-print(json.dumps(frontier, indent=2))
+frontier = [run_suite(CASES, level) for level in ("max", "xhigh", "high", "medium", "low")]
+for run in frontier:
+    print({key: value for key, value in run.items() if key != "scores"})
 ```
 
-**A note on the code in this module.** The examples below stay pinned to
-`model="claude-opus-5"` — that model is still Active, and the code is still
-correct as written. `run_suite` above already runs unchanged on
-`claude-opus-5-5` too: swap the model string and it keeps working, because it
-already passes `effort` explicitly on every call. That is the general rule
-for every example in this module — if it sets `output_config={"effort": ...}`
-(or `"format"`) explicitly, as most judge examples here do, only the model
-string needs to change. If you copy an example that does *not* set `effort`
-explicitly (for instance, a bare verification call, §15.9), add
-`output_config={"effort": "high"}` (or whatever value you were implicitly
-relying on) before swapping the model — otherwise the swap silently drops you
-to Opus 5.5's `medium` default, not Opus 5's `high` (§15.3).
+**Check the cap before you compare levels.** Higher effort spends more tokens on
+thinking, and thinking counts against `max_tokens`. A small cap cuts off more
+answers at `max` than at `low`. If you score those as failures, `max` looks
+worse than it is. Anthropic suggests 64,000 tokens as a starting point for
+`xhigh` and `max` on Opus 5.6, with streaming
+([effort docs](https://platform.claude.com/docs/en/build-with-claude/effort)).
+Look at `coverage` and `unmeasured` for each level before you read `pass_rate`.
+
+**A note on the code in this module.** The examples use `claude-opus-5-6` and its
+prices. They set `effort` explicitly, so you can change the model string without
+also changing the level by accident. Change the two price constants too. An
+example that does not set `effort` runs at the model's own default, and that
+default differs between models (see the silent re-baseline below).
 
 An illustrative frontier — and the shape of it is the point:
 
@@ -281,9 +314,34 @@ An illustrative frontier — and the shape of it is the point:
 
 Three readings, all of which people get wrong by default:
 
-- **The last column is the decision.** Points 71→83 cost 32¢ each; the point from `xhigh` to `max` costs $41.75. Nothing about "we use max effort because quality matters" survives contact with that column.
-- **Sweep down, not up.** On Opus 5, `low` and `medium` are unusually strong — often matching a previous generation's top settings. Prior-generation effort defaults rarely transfer; re-tune them rather than carrying them over.
-- **Choose a starting point, then sweep.** `xhigh` is a defensible capability-first starting point for hard coding/agentic work and `high` for many other tasks, but neither is a universal optimum. Higher effort can reduce total turn count or merely add cost; measure end-to-end task cost, latency, coverage, and success.
+- **The last column is the decision.** The first step costs 32¢ per point. The last step costs $16.70 for 0.4 of a point, a rate of about $42 per point.
+- **The last step may not be a gain at all.** Suppose the suite has 1,000 cases and 10% of them change result between `xhigh` and `max`. Then the 95% interval on that 0.4-point gain is about ±2 points.
+- **Start at a middle level, then sweep.** The docs say to start at `medium` on Opus 5.6 and Sonnet 5.6, and to test other levels on your own tasks. A level does not mean the same amount of thinking on two models, so an old setting rarely transfers.
+
+**Turn the sweep into a choice.** The question is not "which level scores highest?" It is "which is the cheapest level that is not worse by more than I can accept?" That is the question `release_gate` answers in Module 07 §7.4.2b:
+
+```python
+from release_gate import release_gate          # Module 07 §7.4.2b
+
+def cheapest_good_enough(runs, margin, min_coverage=0.95):
+    """runs: run_suite results on the same cases, from the highest effort to the lowest."""
+    best = runs[0]
+    if best["coverage"] < min_coverage:
+        return None                            # nothing reliable to compare with
+    choice = best["effort"]
+    for run in runs[1:]:
+        shared = best["scores"].keys() & run["scores"].keys()
+        if run["coverage"] < min_coverage or not shared:
+            break
+        result = release_gate({c: best["scores"][c] for c in shared},
+                              {c: run["scores"][c] for c in shared}, margin)
+        if result["status"] != "PASS":
+            break                              # do not skip past a level that did not pass
+        choice = run["effort"]
+    return choice
+```
+
+The function walks down one level at a time and stops at the first level that does not pass. This order matters. To end on a level that is too weak, it must first wrongly pass the first weak level, and that happens at most 5% of the time. So four comparisons need no extra correction here. If you test the levels in any order and pick the cheapest one that passed, that protection is gone.
 
 ### The silent re-baseline: swapping the model swaps the effort default too
 
@@ -300,11 +358,12 @@ CursorBench 4.0, Opus 5.5 scores 57.8% at `max`, 56.0% at `xhigh`/`high`, and
 52.5% at `medium` — a 5.3-point spread across the effort dial alone, on the
 same model. On Terminal-Bench 4.0 (66 tasks, 330 trials, SE ±2.6), it scores
 66.36% at `xhigh` versus 64.8% at `max` — a *drop* going from `xhigh` to
-`max`, "within noise" given the stated standard error. Three lessons follow:
+`max`, "within noise" given the stated standard error. Four lessons follow:
 
-1. **Effort moves scores** by more than many single-digit "model upgrade" deltas — a harness that doesn't pin and log effort can't tell a real capability change from an effort-default change.
+1. **Effort moves scores** by more than many single-digit "model upgrade" deltas — a harness that doesn't pin and log effort can't tell a real capability change from an effort-default change. The same thing happened again on December 21, 2026: Sonnet 5.5 defaults to `high`, and Sonnet 5.6 defaults to `medium`.
 2. **`max` is not automatically best.** On Terminal-Bench 4.0, `max` scored no higher than `xhigh` (the 1.6-point gap is within noise) while spending more; treat `max` as one point on the cost–quality frontier, not the ceiling.
 3. **Vendor card numbers are not your API default.** The headline table is measured at "adaptive thinking at max effort" (card, Table 8.1.A); the Claude API default on Opus 5.5 is `medium`. A harness that reads the card's 89.9 SWE-bench Pro number as "what I'll get by default" is comparing to a configuration it never runs.
+4. **Compare model and level together.** In Anthropic's December 2026 chart for FrontierCode 2.0, Sonnet 5.5 at `medium` scores 15% for $0.37 per task. Sonnet 5.6 scores 42% for $0.48 at `low`, and 47% for $0.59 at `medium` ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). A sweep of the old model alone would never find that point.
 
 Pin and record effort explicitly on every call, regardless of the model's default:
 
@@ -321,7 +380,7 @@ def pin_effort_and_record(model: str, effort: str, case: dict) -> dict:
 
 ### The thinking-disabled trap for eval harnesses
 
-A common cost optimization is to disable thinking on the judge. On Opus 5 this has two documented failure modes that are uniquely destructive **in an eval context**:
+This applies to Opus 5 only. Opus 5.5, Opus 5.6 and Sonnet 5.6 cannot turn thinking off. A common cost optimization is to disable thinking on the judge. On Opus 5 this has two documented failure modes that are uniquely destructive **in an eval context**:
 
 | Failure | Why it is worse in an eval harness |
 |---|---|
@@ -336,8 +395,8 @@ Mitigation, in priority order: **turn thinking back on and lower `effort` instea
 
 ### Structured outputs replace prefill-and-regex parsing
 
-Assistant prefill returns a 400 on Opus 5, Opus 4.8/4.7/4.6, Sonnet 5/4.6,
-and Fable 5. A judge that depended on
+Assistant prefill returns a 400 on Opus 4.6 and later, Sonnet 4.6 and later,
+and the Fable 5 family. A judge that depended on
 `{"role": "assistant", "content": "{"}` must therefore migrate. Structured
 outputs enforce the response shape, although they do not prove that the rubric
 or verdict is correct:
@@ -354,7 +413,7 @@ VERDICT_SCHEMA = {
 }
 
 resp = client.messages.create(
-    model="claude-opus-5", max_tokens=2000,
+    model="claude-opus-5-6", max_tokens=8000,      # leave room for thinking
     output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA},
                    "effort": "high"},
     messages=[{"role": "user", "content": judge_prompt}],
@@ -392,9 +451,20 @@ Safety classifiers can decline a request. The response is **HTTP 200** with `sto
 
 The consequences compound. Refusals are not uniformly distributed — they cluster in security, biology, and adjacent domains — so silently counting them as failures produces a suite that reports systematically depressed scores **on exactly the categories a safety-relevant eval exists to measure**. You will conclude the model is bad at the thing your harness merely declined to look at.
 
-**Opus 5.5 adds two refusal categories to watch for.** Beyond `cyber`, `stop_details.category` can now also report `bio` (a biology-domain safety classifier) and `reasoning_extraction` (declines an attempt to make the model reproduce its own internal reasoning in the visible response). A judge or eval prompt that asks the model to "show your reasoning" or "explain your chain of thought" as part of the answer can now be declined under `reasoning_extraction` — treat it the same as any other refusal: `UNMEASURED`, not `FAIL`. This module does not assert whether `reasoning_extraction` refusals are excluded from server-side fallback routing; confirm that against the current docs before depending on it.
+**Your own judge prompt can cause a refusal.** The category `reasoning_extraction` covers prompts that ask the model to write out its private reasoning. The [docs](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/categories) list what usually triggers it: a `<thinking>` or `<reasoning>` section, a scratchpad, or a JSON field named `reasoning`, `thinking` or `trace`. Many older judge schemas have exactly that field. Name the field `evidence` or `explanation`, and ask for a quote or a short explanation. On Opus 5.6 and Sonnet 5.6, server-side fallback never retries this category, so the only repair is to change the prompt.
+
+**The model's stop reason decides whether you have a verdict:**
+
+| `stop_reason` | What happened | Count it as |
+|---|---|---|
+| `end_turn` | The model finished | The verdict in the JSON. `UNKNOWN` is unmeasured |
+| `refusal` | A safety classifier stopped the request | Unmeasured. Record the category |
+| `max_tokens` | The cap was reached, often by thinking | Unmeasured. Raise the cap |
+| `model_context_window_exceeded` | The input and output did not fit | Unmeasured. Shorten the input |
+| `schema_enforcement_failed` | The output did not match the schema. Rare, and only on models later than Claude 5.5 | Unmeasured. Discard the output |
 
 ```python
+import json
 from enum import Enum
 
 class Outcome(str, Enum):
@@ -402,20 +472,19 @@ class Outcome(str, Enum):
     FAIL = "fail"
     UNMEASURED = "unmeasured"      # ← the third state most harnesses lack
 
-def judge(prompt: str) -> tuple[Outcome, dict]:
-    r = client.beta.messages.create(
-        model="claude-opus-5", max_tokens=2000,
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",       # policy declines get re-served by the routed fallback
+def judge(prompt: str, model: str = "claude-opus-5-6") -> tuple[Outcome, dict]:
+    r = client.messages.create(             # no fallbacks: one calibrated judge or no verdict
+        model=model, max_tokens=8000,
         output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA},
                        "effort": "high"},
         messages=[{"role": "user", "content": prompt}],
     )
-    if r.stop_reason == "refusal":          # check BEFORE touching r.content
-        cat = r.stop_details.category if r.stop_details else None
-        return Outcome.UNMEASURED, {"reason": "refusal", "category": cat}
+    if r.stop_reason != "end_turn":         # check BEFORE touching r.content
+        category = getattr(r.stop_details, "category", None)
+        return Outcome.UNMEASURED, {"reason": r.stop_reason, "category": category}
     v = json.loads(next(b.text for b in r.content if b.type == "text"))
-    return (Outcome.PASS if v["verdict"] == "PASS" else Outcome.FAIL), v
+    verdicts = {"PASS": Outcome.PASS, "FAIL": Outcome.FAIL}
+    return verdicts.get(v["verdict"], Outcome.UNMEASURED), v      # UNKNOWN is not a FAIL
 
 
 def report(outcomes: list[Outcome]) -> str:
@@ -438,61 +507,110 @@ def report(outcomes: list[Outcome]) -> str:
 claims. The second can still be evidence about attempted cases, but it is weak
 evidence about end-to-end product behavior and invites a missingness audit.
 
-`fallbacks: "default"` (beta header `server-side-fallback-2026-07-01`) can
-route declined requests to a recommended fallback by refusal category. That
-may recover product coverage, but it changes the system under test: record
-`response.model` and report primary-model and routed-system results separately.
-The option is Claude API only and rejected on the Batches API, so a batched eval
-suite still needs an explicit refusal outcome.
+### Which model answered?
+
+`fallbacks: "default"` (beta header `server-side-fallback-2026-07-01`) sends a
+refused request to another model, chosen by the refusal's category. The product
+answers more often. But the score now mixes two models, and in a judge it means
+that an uncalibrated judge gave the verdict. Two rules follow:
+
+- **Do not set `fallbacks` on a judge, or in an eval of one model's capability.** Leave the case unmeasured.
+- **Set it in a product eval if your product uses it,** and report two numbers.
+
+```python
+def who_answered(r) -> dict:
+    """The model that wrote this answer, and whether it was a fallback."""
+    attempts = getattr(r.usage, "iterations", None) or []
+    return {"model": r.model,
+            "fell_back": any(a.type == "fallback_message" for a in attempts)}
+
+
+def two_reports(rows: list[dict]) -> dict:
+    """rows: {"outcome": Outcome, "fell_back": bool}, one per case."""
+    requested = [Outcome.UNMEASURED if row["fell_back"] else row["outcome"] for row in rows]
+    return {"routed system": report([row["outcome"] for row in rows]),
+            "requested model": report(requested)}
+```
+
+For the requested model, a case that fell back is unmeasured, because that model
+declined it. Its coverage drops, and that drop is worth reporting.
+
+**Repeated trials have a trap.** After a fallback, later requests that set
+`fallbacks` and start with the same system prompt, tools and messages can go
+straight to the fallback model for about an hour. This is called
+[sticky routing](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/server-side-fallback/responses#sticky-routing).
+Trials 2 to *k* of one case all start the same way. So one refusal in trial 1 can
+hand every later trial to another model, and your `pass^k` then describes that
+model. These responses carry no `fallback` block. Only the `fallback_message`
+entry in `usage.iterations` shows what happened, which is why `who_answered`
+reads it.
+
+Anthropic's docs add an operations rule: error rates do not include refusals. Log
+each refusal and each fallback answer, and alert on the gap between the two
+counts. `fallbacks` works on the Claude API and on Claude Models on Google Cloud
+(Anthropic managed). It does not work in the Batches API, so a batched suite
+always needs an explicit refusal outcome.
 
 ### Panels: diversity beats redundancy
 
-Three judges of the same model and prompt are one judge billed three times, exactly as with correlated gate layers (Module 14 §14.6). A useful panel varies at least one axis:
+Three calls to the same model with the same prompt average out random variation. They cannot fix a mistake that all three share, just like correlated gate layers (Module 14 §14.6). In one study of judges on coding-agent runs, extra votes stopped helping after three to five ([arXiv:2606.29920](https://arxiv.org/abs/2606.29920)). A useful panel varies at least one axis:
 
 | Axis to vary | Cheap version | What it catches |
 |---|---|---|
-| **Model family** | Opus 5 + Sonnet 5 + a non-Anthropic model | Family-specific blind spots and self-enhancement bias |
+| **Model family** | One Claude model + models from two other vendors | Family-specific blind spots and self-enhancement bias |
 | **Lens** | correctness / safety / does-it-reproduce | Failure modes a single framing never asks about |
 | **Position** | swap A/B order and re-run | Position bias in pairwise comparisons |
-| **Tier** | Haiku screen → Opus arbiter | Cost, at equal quality on the easy majority |
+| **Tier** | Haiku screen → Opus arbiter | Lower cost. Measure whether quality on the easy cases really is equal |
 
 ---
 
 ## 15.5 Running a Large Eval Suite for a Tenth of the Cost
 
-Four independent multipliers, all composable. For 10,000 judge calls at 2,000 input / 300 output tokens each, with 1,500 of the input tokens being a stable rubric prefix:
+Four levers that you can combine. The job: 10,000 judge calls, each with 2,000 input tokens and 300 output tokens. Of the input, 1,500 tokens are a stable rubric. The output count includes thinking. List prices on December 24, 2026 ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)):
 
 | Strategy | Cost | vs. naive |
 |---|---|---|
-| Naive Opus 5 | $175.00 | 100% |
-| + prompt caching | $107.51 | 61% |
-| + Batch API (50% off) | $87.50 | 50% |
-| Caching + batch | $53.75 | 31% |
-| Haiku 4.5 screen only | $35.00 | 20% |
-| Cascade (Haiku → Opus 5 on 20%) | $70.00 | 40% |
-| **Cascade + caching + batch** | **$21.50** | **12%** |
+| Naive Opus 5.6 | $140.00 | 100% |
+| + prompt caching | $83.00 | 59% |
+| + Batch API (50% off) | $70.00 | 50% |
+| Caching + batch | $41.50 | 30% |
+| Haiku 5.5 screen only | $3.50 | 2.5% |
+| Cascade (Haiku 5.5 → Opus 5.6 on 20%) | $31.50 | 22% |
+| Cascade + batch, no cache hits | $15.75 | 11% |
+| **Cascade + caching + batch** | **$9.38** | **6.7%** |
 
-**Nov 2026 update (as of Nov 11, 2026):** Haiku 5.5 at $0.10 / $0.50 per MTok changes this table. The re-priced version (naive Opus 5.5 $140.00; cascade + caching + batch $9.38) and its caveats are in [Module 05 section 5.6c.7](../05-scaling/README.md).
+Three things move these numbers:
+
+- **Thinking bills as output.** If every call also spends 700 tokens on thinking, the first row becomes $280.00 and the last one $25.13. Measure your own output tokens first.
+- **Cache hits in a batch are best effort.** Requests in a batch run in parallel and in any order, so plan for a cost between the last two rows. The docs suggest the 1-hour cache for batches.
+- **The cache has a minimum length for each model** (§15.1). The November edition of this table used Haiku 4.5 and gave $21.50 for the last row. That was wrong. Haiku 4.5 caches nothing below 4,096 tokens, so its 1,500-token rubric was never cached, and the right figure was $28.25.
+
+The worked arithmetic is in [Module 05 section 5.6c.7](../05-scaling/README.md).
 
 **1. Prompt caching, with the prefix designed for it.** Caching is a *prefix match* — one changed byte invalidates everything after it. For a judge, that means: rubric and instructions first (stable, cached), the case under evaluation last (varies every call).
 
 ```python
-resp = client.messages.create(
-    model="claude-opus-5", max_tokens=2000,
-    system=[{"type": "text", "text": RUBRIC_AND_INSTRUCTIONS,       # stable → cached
-             "cache_control": {"type": "ephemeral"}}],
-    output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA}},
-    messages=[{"role": "user", "content": case_text}],               # varies → after the breakpoint
-)
-assert resp.usage.cache_read_input_tokens > 0, "cache miss — hunt the invalidator"
+def judge_case(case_text):
+    return client.messages.create(
+        model="claude-opus-5-6", max_tokens=8000,
+        system=[{"type": "text", "text": RUBRIC_AND_INSTRUCTIONS,   # stable → cached
+                 "cache_control": {"type": "ephemeral"}}],
+        output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA},
+                       "effort": "medium"},
+        messages=[{"role": "user", "content": case_text}],           # varies → after the breakpoint
+    )
+
+first = judge_case(CASES[0])               # writes the cache; wait for it before you fan out
+rest = [judge_case(case) for case in CASES[1:]]
+assert sum(r.usage.cache_read_input_tokens for r in rest) > 0, "cache miss — hunt the invalidator"
 ```
 
-That assertion belongs in your harness permanently. The classic invalidators are a timestamp or run-ID interpolated into the system prompt, `json.dumps()` without `sort_keys=True`, and a tool list whose order varies between runs. Each one silently costs you the entire discount while every other metric looks normal. The 512-token minimum on Opus 5 also means short judge prompts that never cached on older models now can — re-check anything you previously wrote off.
+The first call writes the cache and reads nothing, so check the later calls. That assertion belongs in your harness permanently. The classic invalidators are a timestamp or run-ID interpolated into the system prompt, `json.dumps()` without `sort_keys=True`, and a tool list whose order varies between runs. Each one silently costs you the entire discount while every other metric looks normal. A prompt below the model's minimum also fails silently: it is processed at full price, with no error.
 
 **2. Batch API.** Offline eval suites are the ideal batch workload: latency-insensitive, embarrassingly parallel, 50% off. Results arrive in **any order** — key by `custom_id`, never by position.
 
-**3. Cascade.** Screen with Haiku 4.5, then escalate the unresolved region to
-Opus 5. Learn the acceptance and escalation boundaries on held-out human
+**3. Cascade.** Screen with Haiku 5.5, then escalate the unresolved region to
+Opus 5.6. Learn the acceptance and escalation boundaries on held-out human
 labels; disagreement with the stronger judge is a diagnostic, not ground
 truth. Report each tier's error and coverage by slice.
 
@@ -519,7 +637,7 @@ Agent evals now routinely exceed any context window, and there are two distinct 
 
 ```python
 resp = client.beta.messages.create(
-    model="claude-opus-5", max_tokens=16000,
+    model="claude-opus-5-6", max_tokens=16000,
     betas=["compact-2026-01-12"],
     context_management={"edits": [{"type": "compact_20260112"}]},
     messages=messages,
@@ -539,6 +657,12 @@ That last line is the one people get wrong: **append `resp.content`, not the ext
 
 **Inter-tool narration is now a grader-input change, not just a UI one.** Text the model previously emitted between tool calls as a `text` block now arrives as a `thinking` block, empty by default (`display: "omitted"`). If your harness has a trajectory judge that reads and scores that narration — "did the agent explain its plan before acting" — that judge now receives empty or summarized text on Opus 5.5 even though nothing about the agent's actual behavior changed. **Re-validate that judge against Opus 5.5 output before trusting a score drop as a capability regression**; the fix, if you need the narration back, is setting `thinking.display` to a value that returns text.
 
+### Opus 5.6 and Sonnet 5.6: three changes for long runs
+
+- **Context editing no longer warns the agent.** On the 5.5 models, the agent got a warning before old tool results were cleared. On the 5.6 models it gets none. If your agent writes notes only when warned, tell it to save results as it goes. Then compare the two versions with that prompt fixed for both.
+- **Compaction summaries are longer on Opus 5.6.** With a low `max_tokens`, the summary can be cut off or missing.
+- **Reasoning does not move between models.** Opus 5.6 thinking blocks are dropped by every other model. If you replay a stored transcript on another model to compare them, that model sees the actions without the reasoning.
+
 ---
 
 ## 15.7 Memory Is a Contamination Vector
@@ -552,10 +676,13 @@ Trial 1: agent attempts benchmark task X, fails, writes to memory:
          "task X: the answer is 47; the trick is to check the units first"
 Trial 2: agent reads memory, answers instantly.
 
-Reported pass^5: 80%.   Actual capability: it solved it once and took notes.
+Trials 3–5: the same.
+
+Reported pass rate over five trials: 80%.
+Actual capability shown: 0 of 1. Only trial 1 was an independent attempt.
 ```
 
-This is benchmark contamination (Module 12) arriving through a new door — not through the training set, but through the **runtime state**. It inflates exactly the reliability metrics that are supposed to be contamination-resistant, because `pass^k` assumes k *independent* trials and memory makes them dependent by design.
+This is benchmark contamination (Module 12) arriving through a new door — not through the training set, but through the **runtime state**. It breaks every metric that assumes independent trials, such as the pass rate over *k* trials, `pass@k` and `pass^k`. Memory makes the trials dependent by design.
 
 **Mitigations, in order of rigor:**
 
@@ -565,7 +692,7 @@ This is benchmark contamination (Module 12) arriving through a new door — not 
 | Same store, but audit memory contents between trials for task-specific answers | Medium — catches the blatant cases | Human or LLM review |
 | Report **both** configurations: cold-memory and warm-memory pass rates | Best for decisions — the delta *is* a capability measurement | 2× runs |
 
-The third option is the one worth internalizing. "Cold pass@1 = 34%, warm pass@1 = 71%" is not a contaminated number — it is a *measurement of how well the agent learns from its own experience*, which is a real and increasingly important capability. It becomes contamination only when you report the warm number and call it the cold one.
+The third option gives the most information, but only if the memory was filled by *other* tasks. Suppose the cold pass rate is 34% and the warm pass rate is 71% (illustrative numbers). If the memory came from earlier tasks of the same kind, the gap measures how well the agent learns from experience. If it came from earlier attempts at the same tasks, the gap may only show that the agent wrote down the answers. So split your tasks: fill the memory with one half and test on the other half.
 
 Two adjacent hygiene rules, both of which have bitten teams:
 
@@ -584,7 +711,11 @@ Two adjacent hygiene rules, both of which have bitten teams:
 
 **Defining tools inline, mid-conversation** (beta `inline-tools-2026-09-15`, Opus 5.5) — a step further than the above: define, change, or version a tool's full schema inside a mid-conversation `role: "system"` message, without touching the top-level `tools` array and without invalidating the prompt cache. This is the cheap way to **A/B-test tool descriptions** — run the shared setup once, cached, then branch into two tool-schema variants and compare downstream tool-selection accuracy, instead of paying for two cold-cache runs.
 
-**The advisor tool** — pair a cheaper executor model with a stronger advisor consulted mid-generation. A natural fit for cascaded judging where you want Haiku-tier throughput with Opus-tier judgment on the hard calls. The advisor model must be at least as capable as the executor, or the request 400s. Note the payload shape differs by advisor: on Opus 5 / Fable 5 the result content is `advisor_redacted_result` carrying `encrypted_content`, not readable `text` — code that reads `.text` unconditionally gets nothing.
+**The advisor tool** — pair a cheaper executor model with a stronger advisor consulted mid-generation. A natural fit for cascaded judging where you want Haiku-tier throughput with Opus-tier judgment on the hard calls. The advisor model must be at least as capable as the executor, or the request 400s. A Sonnet 5.6 executor, for example, does not accept Sonnet 5.5 as its advisor. Note the payload shape differs by advisor: on Opus 5 / Fable 5 the result content is `advisor_redacted_result` carrying `encrypted_content`, not readable `text` — code that reads `.text` unconditionally gets nothing.
+
+**API tracing** — the Claude API can export OpenTelemetry spans for your requests to the tracing tool you already use. The export left beta on December 16, 2026. It covers batch requests, calls to MCP servers and advisor calls ([docs](https://platform.claude.com/docs/en/manage-claude/opentelemetry)). For an eval harness, this gives tokens, latency and the served model for each call without custom logging.
+
+**Async tools** (Messages API, December 9, 2026) — your application can answer a slow tool call with `status: "running"` and send the real result later. The agent keeps working in between ([docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/async-tools)). If your trajectory grader assumes that each tool call is followed by its result, it will misread these runs. Match results to calls by ID, and test whether the agent acts on a result before it has arrived.
 
 **Instrumentation worth capturing on every eval call:**
 
@@ -593,14 +724,15 @@ Two adjacent hygiene rules, both of which have bitten teams:
 | `usage.cache_read_input_tokens` | Cache health; zero across repeated runs = a silent invalidator |
 | `usage.input_tokens` | The **uncached remainder only** — total prompt = input + cache_creation + cache_read |
 | `stop_reason` / `stop_details.category` | Coverage accounting (§15.4) |
-| `usage.iterations` | Per-attempt billing when fallbacks fire |
-| `response.model` | Which model actually served it — not necessarily the one you asked for, under fallbacks |
+| `usage.output_tokens` | Includes thinking. It is the main cost on models that always think |
+| `usage.iterations` | Per-attempt billing, and the only sign of a fallback after sticky routing |
+| `response.model` | Which model actually wrote the answer |
 
-That last row matters more than it looks. Under `fallbacks`, a response can be served by a different model than the one in your request, and sticky routing means later turns in the same conversation may keep going there. **An eval that attributes a fallback-served result to the requested model is reporting the wrong model's score.**
+The last two rows belong together. **An eval that attributes a fallback-served result to the requested model is reporting the wrong model's score** (§15.4, "Which model answered?").
 
 ---
 
-## 15.9 Migrating an Eval Harness to Opus 5
+## 15.9 Migrating an Eval Harness to Opus 5 and Later
 
 | Change | Severity | Action |
 |---|---|---|
@@ -634,14 +766,35 @@ The move from Opus 5 to Opus 5.5 is a smaller API surface change than Fable 5.1'
 | Inter-tool narration scored by a trajectory judge | **Silent** | Now arrives as an empty/summarized `thinking` block by default — re-validate the judge, don't read the score drop as a capability regression (§15.6) |
 | Switching the judge model itself (e.g. judge moved from Opus 5 to Opus 5.5) | **Silent, and the biggest one** | This is a metric break, not a version bump: re-run judge calibration (κ against human labels) before trusting any score comparison that spans the switch |
 
+### Opus 5.5 → Opus 5.6, and Sonnet 5.5 → Sonnet 5.6
+
+| Change | Applies to | Severity | Action |
+|---|---|---|---|
+| Default effort `high` → `medium` | Sonnet | **Silent** | Set `effort` on every call, then sweep again (§15.3) |
+| A level means a different amount of thinking | Both | **Silent** | Sweep again. Do not carry the old level over |
+| More refusals in biology, cryptography, maths and theoretical computer science | Both | **Silent** | Track coverage by topic (§15.4) |
+| More refusals about LLM pretraining | Opus | **Silent** | Track coverage by topic (§15.4) |
+| No warning before context editing clears tool results | Both | **Silent** | Tell the agent to save results as it works (§15.6) |
+| Thinking blocks are dropped by other models | Both | **Silent** | Do not replay a transcript on another model and call it the same test |
+| New stop reason `schema_enforcement_failed` | Both | **Silent** if you do not check | Score only `end_turn` |
+| Editing an earlier turn while sending thinking blocks back | Both | **400** by default | Keep conversations append-only (§15.6) |
+| Most nonstandard schema keywords, such as `nullable` | Both | **400** | Remove them from judge schemas |
+| `thinking: {"type": "between_tools"}` | Sonnet | **400** | Omit `thinking` and use `low` effort |
+| `computer_20251124` | Both. The 5.5 models still accepted it on Amazon Bedrock | **400** | Move to `computer_toolset_20260801` |
+| Sonnet 5.5 as an advisor | Sonnet 5.6 executors | **400** | Use Sonnet 5.6 or a stronger advisor |
+| 30-day data retention | Opus | **400** without it | Turn retention on, or check that you are eligible for zero retention |
+| Batch output above 128,000 tokens | Both | **Error** | Lower `max_tokens` |
+
 **Verification after migration** — one call, three assertions:
 
 ```python
-r = client.messages.create(model="claude-opus-5", max_tokens=64,
+MODEL = "claude-opus-5-6"
+r = client.messages.create(model=MODEL, max_tokens=4000,           # thinking needs room
+                           output_config={"effort": "low"},
                            messages=[{"role": "user", "content": "Reply with OK."}])
-assert r.model.startswith("claude-opus-5"), r.model      # not silently a fallback
-assert r.stop_reason != "refusal"
-assert r.usage.output_tokens > 0
+assert r.model == MODEL, r.model           # exact match: "claude-opus-5" is a prefix of 5.5 and 5.6
+assert r.stop_reason == "end_turn", r.stop_reason
+assert any(b.type == "text" and b.text.strip() for b in r.content)
 ```
 
 ---
@@ -649,10 +802,10 @@ assert r.usage.output_tokens > 0
 ## 15.10 Exercises
 
 ### Exercise 1: Put an interval on your headline number
-Take your current eval suite's pass rate. Compute its 95% interval and its MDE at 80% power. Then look at your CI gate threshold. If the threshold is smaller than the MDE, your gate has been firing on noise — write up how many cases you would need for the threshold you actually want.
+Take your current eval suite's pass rate. Compute its 95% interval and its MDE at 80% power. Then look at your CI gate threshold and answer two questions. How often does the gate fire when nothing changed? How large must a real drop be before the gate catches it 80% of the time? Write up how many cases you would need for the threshold you actually want.
 
 ### Exercise 2: Build the frontier
-Run your suite at all five effort levels. Produce the cost-per-additional-point column. Identify the level where marginal cost per point exceeds what a point is worth to your product, and change your default to it.
+Run your suite at all five effort levels. Produce the cost-per-additional-point column, and compare coverage between levels first. Write down the largest loss in quality that you would accept, and use `cheapest_good_enough` to choose the level.
 
 ### Exercise 3: Find your unmeasured cases
 Add the `UNMEASURED` outcome to your harness and re-run. Report coverage next
@@ -662,9 +815,12 @@ universal threshold. Regardless of the aggregate, inspect which categories the
 holes occupy; that distribution is often more informative than the score.
 
 ### Exercise 4: Hunt the cache invalidator
-Assert `cache_read_input_tokens > 0` in your harness and run it. If it fails, bisect the prompt-building path for the invalidator. Compute the annualized cost of the bug you find.
+Send one call first and wait for it. Then assert that the later calls read from the cache (§15.5), and run your harness. If it fails, bisect the prompt-building path for the invalidator. Compute the annualized cost of the bug you find.
 
-### Exercise 5: Measure your memory contamination
+### Exercise 5: Find out which model answered
+Add `who_answered` to your harness and run the suite. Report the routed system and the requested model as two lines. If the two differ, list the topics where the other model answered.
+
+### Exercise 6: Measure your memory contamination
 Run an agent eval twice: once with a fresh memory store per trial, once with a
 shared store across trials. Report both pass rates and inspect the stored
 content. The delta is an observation consistent with several explanations:

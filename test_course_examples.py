@@ -706,40 +706,141 @@ class ResearchExperimentExampleTests(unittest.TestCase):
 class EffortSweepExampleTests(unittest.TestCase):
     README = ROOT / "15-opus5-eval-techniques" / "README.md"
 
-    def test_refusals_are_unmeasured_not_failed(self):
+    @staticmethod
+    def _reply(stop_reason, text="", tokens_in=10, tokens_out=10, category=None, iterations=None):
+        return SimpleNamespace(
+            model="claude-opus-5-6",
+            stop_reason=stop_reason,
+            stop_details=SimpleNamespace(category=category) if category else None,
+            content=[SimpleNamespace(type="text", text=text)] if text else [],
+            usage=SimpleNamespace(
+                input_tokens=tokens_in, output_tokens=tokens_out, iterations=iterations
+            ),
+        )
+
+    def _outcomes(self, client=None):
+        return load_symbols(
+            self.README,
+            "Outcome",
+            "judge",
+            "report",
+            namespace={"Enum": Enum, "client": client, "VERDICT_SCHEMA": {}},
+        )
+
+    def test_sweep_scores_only_finished_answers_and_bills_every_call(self):
         replies = iter(
             [
-                SimpleNamespace(
-                    stop_reason="refusal",
-                    content=[],
-                    usage=SimpleNamespace(input_tokens=10, output_tokens=0),
-                ),
-                SimpleNamespace(
-                    stop_reason="end_turn",
-                    content=[SimpleNamespace(type="text", text="ok")],
-                    usage=SimpleNamespace(input_tokens=10, output_tokens=10),
-                ),
+                self._reply("refusal", tokens_in=1_000_000, tokens_out=0),
+                self._reply("max_tokens", text="ok", tokens_out=1_000_000),
+                self._reply("end_turn", text="ok"),
+                self._reply("end_turn", text="wrong"),
             ]
         )
-        fake_client = SimpleNamespace(
-            messages=SimpleNamespace(create=lambda **kwargs: next(replies))
-        )
+
+        class Stream:
+            def __init__(self, **kwargs):
+                pass
+
+            def __enter__(self):
+                return SimpleNamespace(get_final_message=lambda: next(replies))
+
+            def __exit__(self, *exc):
+                return False
+
         (run_suite,) = load_symbols(
             self.README,
             "run_suite",
-            namespace={"client": fake_client, "time": __import__("time")},
+            namespace={
+                "client": SimpleNamespace(messages=SimpleNamespace(stream=Stream)),
+                "time": __import__("time"),
+            },
         )
-        cases = [
-            {"prompt": "refuse", "check": lambda text: False},
-            {"prompt": "answer", "check": lambda text: text == "ok"},
+        cases = [{"id": i, "prompt": "p", "check": lambda text: text == "ok"} for i in range(4)]
+
+        run = run_suite(cases, "max")
+
+        self.assertEqual(run["scores"], {2: 1, 3: 0})
+        self.assertEqual(run["pass_rate"], 0.5)
+        self.assertEqual(run["coverage"], 0.5)
+        self.assertEqual(run["unmeasured"], {"refusal": 1, "max_tokens": 1})
+        self.assertAlmostEqual(run["cost_usd"], 4 + 20, places=2)
+
+    def test_cheapest_level_stops_at_the_first_one_not_shown_to_be_good_enough(self):
+        (release_gate,) = load_symbols(
+            ROOT / "07-cicd-integration" / "README.md",
+            "release_gate",
+            namespace={"ceil": ceil, "sqrt": sqrt},
+        )
+        (cheapest,) = load_symbols(
+            self.README, "cheapest_good_enough", namespace={"release_gate": release_gate}
+        )
+
+        def run(effort, failures, coverage=1.0):
+            return {
+                "effort": effort,
+                "coverage": coverage,
+                "scores": {i: int(i >= failures) for i in range(400)},
+            }
+
+        top = run("max", 20)
+        self.assertEqual(cheapest([top, run("high", 21), run("medium", 22)], 0.05), "medium")
+        # `low` would pass, but the walk must not skip a level that did not pass.
+        self.assertEqual(
+            cheapest([top, run("high", 21), run("medium", 80), run("low", 20)], 0.05), "high"
+        )
+        self.assertEqual(cheapest([top, run("high", 20, coverage=0.7)], 0.05), "max")
+        self.assertIsNone(cheapest([run("max", 20, coverage=0.7), run("high", 20)], 0.05))
+
+    def test_judge_gives_a_verdict_only_when_the_reply_finished(self):
+        def verdict_for(reply):
+            client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: reply))
+            Outcome, judge, _ = self._outcomes(client)
+            outcome, detail = judge("prompt")
+            return outcome.value, detail
+
+        def finished(verdict):
+            return self._reply("end_turn", json.dumps({"verdict": verdict, "evidence": "q"}))
+
+        self.assertEqual(verdict_for(finished("PASS"))[0], "pass")
+        self.assertEqual(verdict_for(finished("FAIL"))[0], "fail")
+        self.assertEqual(verdict_for(finished("UNKNOWN"))[0], "unmeasured")
+        for reason in (
+            "max_tokens",
+            "model_context_window_exceeded",
+            "schema_enforcement_failed",
+        ):
+            outcome, detail = verdict_for(self._reply(reason, '{"verdict": "PA'))
+            self.assertEqual((outcome, detail["reason"]), ("unmeasured", reason))
+        outcome, detail = verdict_for(self._reply("refusal", category="bio"))
+        self.assertEqual((outcome, detail["category"]), ("unmeasured", "bio"))
+
+    def test_fallback_answers_do_not_count_for_the_requested_model(self):
+        Outcome, _, report = self._outcomes()
+        who_answered, two_reports = load_symbols(
+            self.README,
+            "who_answered",
+            "two_reports",
+            namespace={"Outcome": Outcome, "report": report},
+        )
+        own = self._reply("end_turn", "x", iterations=[SimpleNamespace(type="message")])
+        # Sticky routing: no `fallback` content block, only this usage entry.
+        sticky = self._reply("end_turn", "x", iterations=[SimpleNamespace(type="fallback_message")])
+        sticky.model = "claude-opus-5-5"
+
+        self.assertFalse(who_answered(own)["fell_back"])
+        self.assertFalse(who_answered(self._reply("end_turn", "x"))["fell_back"])
+        self.assertEqual(who_answered(sticky), {"model": "claude-opus-5-5", "fell_back": True})
+
+        rows = [
+            {"outcome": Outcome.PASS, "fell_back": False},
+            {"outcome": Outcome.FAIL, "fell_back": False},
+            {"outcome": Outcome.PASS, "fell_back": True},
+            {"outcome": Outcome.PASS, "fell_back": True},
         ]
-
-        report = run_suite(cases, "low")
-
-        self.assertEqual(report["measured"], 1)
-        self.assertEqual(report["unmeasured"], 1)
-        self.assertEqual(report["coverage"], 0.5)
-        self.assertEqual(report["pass_rate"], 1.0)
+        reports = two_reports(rows)
+        self.assertIn("pass 75.0% on 4 measured", reports["routed system"])
+        self.assertIn("pass 50.0% on 2 measured", reports["requested model"])
+        self.assertIn("coverage 50.0%", reports["requested model"])
 
 
 class ScalablePlatformExampleTests(unittest.TestCase):
