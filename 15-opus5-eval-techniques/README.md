@@ -575,7 +575,7 @@ Four levers that you can combine. The job: 10,000 judge calls, each with 2,000 i
 | + Batch API (50% off) | $70.00 | 50% |
 | Caching + batch | $41.50 | 30% |
 | Haiku 5.5 screen only | $3.50 | 2.5% |
-| Cascade (Haiku 5.5 → Opus 5.6 on 20%) | $31.50 | 22% |
+| Cascade (Haiku 5.5 → Opus 5.6 on 20%) | $31.50 | 22.5% |
 | Cascade + batch, no cache hits | $15.75 | 11% |
 | **Cascade + caching + batch** | **$9.38** | **6.7%** |
 

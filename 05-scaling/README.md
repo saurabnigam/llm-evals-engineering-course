@@ -1525,7 +1525,7 @@ Anthropic's write-up reports that the correlation between frontier models' quest
 
 **More reps only fix one kind of noise.** Repeating a task K times shrinks the noise *within* that task by K. It does nothing for the spread *between* tasks. Miller's condition: once the within-task variance divided by K is small next to the between-task variance, more reps have little effect on the standard error. Past that point, spend on tasks.
 
-A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, bundled Nov 2026; a local file, no public URL): the noise floor on a pass rate is roughly `1/√(n·R)` for n tasks and R reps. That is the best case. It treats every rep as independent, which the paragraph above says they are not. If each task nearly always passes or nearly always fails, reps add almost nothing and the floor is close to `1/√n`. Plan with `1/√n`.
+A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, bundled Nov 2026; a local file, no public URL): the noise floor on a pass rate is roughly `1/√(n·R)` for n tasks and R reps. That is the best case. It treats every rep as independent, which the paragraph above says they are not. If each task nearly always passes or nearly always fails, reps add almost nothing and the floor is close to `1/√n`. Plan with `1/√n`, or measure your own split with the pilot at the end of this section.
 
 ```
                         best case 1/√(n·R)    plan with 1/√n
@@ -1603,11 +1603,83 @@ His worked example: ω² = 1/9, no within-task noise, δ = 3 points, 5% signific
 
 All three learn which items are informative from *past* models. Use a subset for the PR lane, where speed matters and the answer is "did this regress". Confirm on the full set in the nightly lane before a release decision. Re-fit when a new model generation lands.
 
-**Stopping early.** Stopping a run the moment the interval excludes zero looks efficient and inflates false positives, because you gave yourself many chances to be lucky. Either fix the looks in advance, or use a method built for continuous monitoring. Inspect now has the hook: "Early stopping enables you to skip samples or epochs during evaluation based on results observed so far" ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). The statistics for LLM evals specifically are young: [Hsu and Shekhar](https://arxiv.org/abs/2607.17409) (July 2026) build confidence sequences for this, mark the paper as preliminary, and test on synthetic data. Treat early stopping as a cost saver for the PR lane, not as evidence for a release.
+**Stopping early.** If you stop a run the moment the interval excludes zero, you give yourself many chances to be lucky. Module 07 §7.4.2b shows how often that goes wrong. It also gives `early_stop`, a rule that you may check after every case. Check that the method keeps its promise. In one NeurIPS 2026 test at a 5% error level, an earlier sequential method missed the truth 16.1% of the time, and methods based on e-values missed it 2.1% to 3.0% of the time ([arXiv:2606.20820](https://arxiv.org/abs/2606.20820)). Inspect has the hook: "Early stopping enables you to skip samples or epochs during evaluation based on results observed so far" ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). Use early stopping to catch large regressions cheaply. A run that was not stopped has not passed, so use the full set for a release.
 
 **Scaling the human labels.** Judges scale. Humans do not. Prediction-powered inference ([PPI](https://arxiv.org/abs/2301.09633), [PPI++](https://arxiv.org/abs/2311.01453)) combines a small human-labelled set with a large judge-scored set and still returns a valid interval, and PPI++ intervals "always improve on classical intervals using only the labeled data". On the platform this is a property of the results table: every scored row carries its judge verdict, and a random subset also carries a human label. Module 02 section 2.3.6 covers the method. The scaling point is that the human budget stays flat while the judged volume grows.
 
-### 5.6c.7 The economics, at November 2026 prices
+#### Find out where the noise is before you pay to reduce it
+
+*Covers:* the three sources of random noise in a judged eval: tasks, runs and judge calls. *Catches:* money spent on repeats that cannot narrow the interval any further. *Decision enabled:* whether the next dollar buys tasks, runs per task, or judge calls. *Evidence status:* a standard analysis of variance, tested on simulated data for this course, plus three papers from 2026.
+
+| Source | What varies | What reduces it |
+|---|---|---|
+| Task | Some tasks are harder than others | More tasks |
+| Run | The same agent does better or worse on the same task | More runs per task |
+| Judge | The same judge scores the same run differently | More judge calls per run |
+
+```
+SE² = task/T  +  run/(T × R)  +  judge/(T × R × J)
+
+T tasks, R runs per task, J judge calls per run
+```
+
+`T` divides all three terms. So more tasks always help. Repeats can never reduce the first term.
+
+You can measure the three parts with a small pilot in which every task has several runs and every run is judged several times:
+
+```python
+from math import sqrt
+
+def variance_components(scores):
+    """scores[task] is a list of runs. Each run is a list of judge scores. Same shape everywhere."""
+    tasks = list(scores.values())
+    t, r, j = len(tasks), len(tasks[0]), len(tasks[0][0])
+    if min(t, r, j) < 2 or any(len(runs) != r or any(len(x) != j for x in runs) for runs in tasks):
+        raise ValueError("need at least 2 tasks, 2 runs and 2 judge calls, with no gaps")
+    run_means = [[sum(x) / j for x in runs] for runs in tasks]
+    task_means = [sum(m) / r for m in run_means]
+    grand = sum(task_means) / t
+    ms_judge = sum((s - m) ** 2 for runs, ms in zip(tasks, run_means)
+                   for x, m in zip(runs, ms) for s in x) / (t * r * (j - 1))
+    ms_run = j * sum((m - tm) ** 2 for ms, tm in zip(run_means, task_means) for m in ms) / (t * (r - 1))
+    ms_task = r * j * sum((tm - grand) ** 2 for tm in task_means) / (t - 1)
+    return {"task": max(0.0, (ms_task - ms_run) / (r * j)),
+            "run": max(0.0, (ms_run - ms_judge) / j), "judge": ms_judge}
+
+def projected_se(parts, tasks, runs=1, judge_calls=1):
+    """Standard error of the suite average for a design you have not paid for yet."""
+    return sqrt(parts["task"] / tasks + parts["run"] / (tasks * runs)
+                + parts["judge"] / (tasks * runs * judge_calls))
+
+def best_runs_per_task(parts, new_task_cost, run_cost):
+    """new_task_cost: what a new task costs before its first run. One judge call per run."""
+    if parts["task"] == 0:
+        raise ValueError("the pilot saw no difference between tasks: use a larger pilot")
+    noise = parts["run"] + parts["judge"]
+    return max(1, round(sqrt(new_task_cost / run_cost * noise / parts["task"])))
+```
+
+We simulated an eval where the true parts are known: task 0.046, run 0.104, judge 0.074. One pilot of 50 tasks × 3 runs × 2 judge calls estimated 0.056, 0.102 and 0.073. Here is what each design buys:
+
+| Design | Agent runs | Judge calls | 95% interval |
+|---|---:|---:|---:|
+| 100 tasks, 1 run, 1 judge call | 100 | 100 | ±9.3 points |
+| Same, 5 judge calls per run | 100 | 500 | ±8.0 points |
+| Same, 5 runs per task | 500 | 500 | ±5.6 points |
+| 500 tasks, 1 run, 1 judge call | 500 | 500 | **±4.1 points** |
+| 100 tasks, unlimited runs and judge calls | no limit | no limit | ±4.2 points |
+
+The last two rows are the lesson. One run of 500 tasks beats any number of runs of 100 tasks.
+
+**New tasks are not free, so price them.** `best_runs_per_task` uses a formula from [a NeurIPS 2026 workshop paper](https://arxiv.org/abs/2612.17256): the square root of (cost of a new task ÷ cost of a run) × (noise within a task ÷ variance between tasks). Suppose writing and checking a new task costs as much as 10 runs. With the parts above, the answer is 6 runs per task. That reaches ±4.1 points with about 170 tasks, for half the cost of 500 tasks with one run each. If new tasks are free, one run per task is cheapest. In that paper, a pilot of 25 tasks was enough to choose the number of runs.
+
+**Three results to plan with:**
+
+- **Repeats run out quickly when a task nearly always passes or nearly always fails.** On 99 single-turn coding problems, unlimited repeats narrowed the interval by at most 14% for the median model ([arXiv:2606.00920](https://arxiv.org/abs/2606.00920)). Agents probably vary more from run to run, so measure your own.
+- **Do not count runs as if they were tasks.** In the same study, treating 99 problems × 5 runs as 495 independent results made the interval about half as wide as it should be.
+- **More calls to one judge do not remove the mistakes that this judge always makes.** On 141 safety responses, three prompts × three judge models cut the standard error by 49% for 9 times the cost. Going to five prompts and eight repeats gained 5% more, for 120 times the cost ([arXiv:2604.11581](https://arxiv.org/abs/2604.11581), NeurIPS 2026). Buy a second judge model before you buy repeats of the first.
+
+### 5.6c.7 The economics (prices checked December 24, 2026)
 
 Claude Haiku 5.5 (released Oct 7, 2026) is priced at $0.10 input / $0.50 output per million tokens for prompts up to 100,000 tokens ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). That is a tenth of Haiku 4.5's $1 / $5. It changes which lever matters.
 
@@ -1795,6 +1867,12 @@ Using your own measured token counts and a labelled set of at least 200 cases:
 - Price a two-tier cascade and a single stronger judge at `low` effort. Include thinking tokens, cache writes, and the measured escalation rate.
 - Report each design's agreement with human labels, per slice.
 - State which you would run, and the escalation rate at which your answer flips.
+
+### Exercise 6: Find Your Noise
+Take 25 to 50 tasks from a suite you own. Run each task three times and judge each run twice:
+- Compute the three parts with `variance_components`. Which one is largest?
+- Estimate what a new task costs you, including the time to write and check it. What does `best_runs_per_task` say?
+- Compare that design with the one you use now, at the same total cost. Report both intervals from `projected_se`.
 
 ---
 

@@ -985,6 +985,89 @@ class EffortSweepExampleTests(unittest.TestCase):
         self.assertIn("coverage 50.0%", reports["requested model"])
 
 
+class NoiseBudgetExampleTests(unittest.TestCase):
+    README = ROOT / "05-scaling" / "README.md"
+
+    def setUp(self):
+        self.components, self.projected_se, self.best_runs = load_symbols(
+            self.README,
+            "variance_components",
+            "projected_se",
+            "best_runs_per_task",
+            namespace={"sqrt": sqrt},
+        )
+
+    @staticmethod
+    def _simulate(rng, tasks, runs, judge_calls):
+        """Tasks differ in difficulty, runs pass or fail, and the judge errs 8% of the time."""
+        scores = {}
+        for task in range(tasks):
+            ability = rng.betavariate(1.6, 0.7)
+            scores[task] = []
+            for _ in range(runs):
+                passed = rng.random() < ability
+                scores[task].append(
+                    [int(passed if rng.random() > 0.08 else not passed) for _ in range(judge_calls)]
+                )
+        return scores
+
+    def test_each_source_of_noise_is_found_where_it_was_put(self):
+        only_judge = self.components({"a": [[0, 1], [0, 1]], "b": [[1, 0], [1, 0]]})
+        self.assertEqual((only_judge["task"], only_judge["run"]), (0.0, 0.0))
+        self.assertAlmostEqual(only_judge["judge"], 0.5)
+        only_run = self.components({"a": [[0, 0], [1, 1]], "b": [[1, 1], [0, 0]]})
+        self.assertEqual((only_run["task"], only_run["judge"]), (0.0, 0.0))
+        self.assertAlmostEqual(only_run["run"], 0.5)
+        only_task = self.components({"a": [[0, 0], [0, 0]], "b": [[1, 1], [1, 1]]})
+        self.assertEqual((only_task["run"], only_task["judge"]), (0.0, 0.0))
+        self.assertAlmostEqual(only_task["task"], 0.5)
+
+    def test_projection_matches_simulated_designs(self):
+        rng = random.Random(3)
+        parts = self.components(self._simulate(rng, 8000, 3, 2))
+        for design in ((100, 1, 1), (100, 5, 1), (100, 1, 5)):
+            means = []
+            for _ in range(600):
+                scores = self._simulate(rng, *design)
+                flat = [s for runs in scores.values() for run in runs for s in run]
+                means.append(sum(flat) / len(flat))
+            centre = sum(means) / len(means)
+            simulated = sqrt(sum((m - centre) ** 2 for m in means) / (len(means) - 1))
+            self.assertAlmostEqual(self.projected_se(parts, *design) / simulated, 1.0, delta=0.12)
+
+    def test_published_design_table(self):
+        parts = {"task": 0.046, "run": 0.104, "judge": 0.074}
+        half_width = {
+            design: round(196 * self.projected_se(parts, *design), 1)
+            for design in ((100, 1, 1), (100, 1, 5), (100, 5, 1), (500, 1, 1))
+        }
+        self.assertEqual(list(half_width.values()), [9.3, 8.0, 5.6, 4.1])
+        self.assertEqual(round(196 * self.projected_se(parts, 100, 10**6, 10**6), 1), 4.2)
+
+    def test_best_runs_per_task_is_the_cheapest_design(self):
+        parts = {"task": 0.046, "run": 0.104, "judge": 0.074}
+        noise = parts["run"] + parts["judge"]
+
+        def cost(runs, task_cost, target_se=0.021):
+            tasks = (parts["task"] + noise / runs) / target_se**2
+            return tasks * (task_cost + runs)
+
+        for task_cost in (1, 10, 50):
+            cheapest = min(range(1, 60), key=lambda runs: cost(runs, task_cost))
+            self.assertLessEqual(abs(self.best_runs(parts, task_cost, 1) - cheapest), 1)
+        self.assertEqual(self.best_runs(parts, 10, 1), 6)
+        self.assertEqual(self.best_runs(parts, 0, 1), 1)
+        self.assertAlmostEqual(cost(6, 10) / cost(1, 10), 0.49, places=2)
+
+    def test_unusable_pilots_are_refused(self):
+        with self.assertRaises(ValueError):
+            self.components({"a": [[1, 1]], "b": [[1, 1]]})  # one run per task
+        with self.assertRaises(ValueError):
+            self.components({"a": [[1, 1], [1, 1]], "b": [[1, 1], [1]]})  # a gap
+        with self.assertRaises(ValueError):
+            self.best_runs({"task": 0.0, "run": 0.1, "judge": 0.1}, 10, 1)
+
+
 class ScalablePlatformExampleTests(unittest.TestCase):
     README = ROOT / "05-scaling" / "README.md"
     NAMESPACE = {"hashlib": __import__("hashlib"), "math": __import__("math")}
