@@ -188,6 +188,64 @@ class FeedbackAnalyticsExampleTests(unittest.TestCase):
         self.assertEqual(daily, {"positive": 1, "negative": 1, "total": 2})
 
 
+class ReplayExampleTests(unittest.TestCase):
+    README = ROOT / "06-feedback-loops" / "README.md"
+
+    def setUp(self):
+        (release_gate,) = load_symbols(
+            ROOT / "07-cicd-integration" / "README.md",
+            "release_gate",
+            namespace={"ceil": ceil, "sqrt": sqrt},
+        )
+        self.RecordedTools, self.decide = load_symbols(
+            self.README,
+            "RecordedTools",
+            "replay_decision",
+            namespace={"release_gate": release_gate},
+        )
+
+    def test_recording_answers_only_calls_production_made(self):
+        tools = self.RecordedTools(
+            [
+                ("status", {"job": 7, "env": "prod"}, "failed"),
+                ("restart", {"job": 7}, "ok"),
+                ("status", {"env": "prod", "job": 7}, "running"),
+            ]
+        )
+        self.assertEqual(tools.call("status", {"env": "prod", "job": 7}), "failed")
+        self.assertEqual(tools.call("status", {"job": 7, "env": "prod"}), "running")
+        self.assertEqual(tools.call("status", {"job": 7, "env": "prod"}), "running")
+        with self.assertRaises(LookupError):
+            tools.call("status", {"job": 8, "env": "prod"})
+        self.assertEqual(tools.unknown, [("status", {"job": 8, "env": "prod"})])
+
+    @staticmethod
+    def _cases(live_fails, old_fails, new_fails, n=1000, missing=0):
+        """The first cases fail in each arm; the last `missing` have no new result."""
+        return {
+            i: {
+                "live": int(i >= live_fails),
+                "old": int(i >= old_fails),
+                "new": None if i >= n - missing else int(i >= new_fails),
+            }
+            for i in range(n)
+        }
+
+    def test_the_old_version_must_score_the_same_as_it_did_live(self):
+        self.assertEqual(self.decide(self._cases(150, 150, 150), 0.05), "PASS")
+        # A leaked answer lifts the old version from 85% live to 95% in replay.
+        self.assertEqual(self.decide(self._cases(150, 50, 50), 0.05), "NOT FAITHFUL")
+        # Missing data does the opposite.
+        self.assertEqual(self.decide(self._cases(150, 250, 250), 0.05), "NOT FAITHFUL")
+        # Too few cases to show that the replay is faithful.
+        self.assertEqual(self.decide(self._cases(8, 8, 8, n=50), 0.05), "NOT FAITHFUL")
+
+    def test_real_drops_block_and_gaps_are_unmeasured(self):
+        self.assertEqual(self.decide(self._cases(150, 150, 260), 0.05), "BLOCK")
+        self.assertEqual(self.decide(self._cases(150, 150, 150, missing=60), 0.05), "UNMEASURED")
+        self.assertEqual(self.decide({}, 0.05), "UNMEASURED")
+
+
 class CIAggregationExampleTests(unittest.TestCase):
     README = ROOT / "07-cicd-integration" / "README.md"
 

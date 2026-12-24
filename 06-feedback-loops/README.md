@@ -1478,6 +1478,92 @@ def promote(trace_id: str, human_label: dict):
 
 ---
 
+## 6.6d Replay: Test the New Version on Old Requests
+
+*Covers:* running a new version on requests that production has already handled. *Catches:* regressions on real inputs that nobody thought to write a case for, and a test setup that does not behave like production. *Decision enabled:* whether a change may go to a small share of live traffic. *Evidence status:* common practice, with little published proof. Anthropic says its alignment evaluations include "replaying episodes from real internal traffic" ([Dec 21, 2026](https://www.anthropic.com/research/aligning-claude)). One customer in the [Opus 5.6 launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) "replayed nine past production investigations" to compare it with Opus 5.5. Nine cases are an anecdote, not a measurement. We found no controlled study that we could check.
+
+A golden set holds the cases you thought of. Replay uses the requests that really arrived. It has one problem that a golden set does not have: **the old version shaped the past.** Choose the replay by what your system does:
+
+| Your system | What to replay | What it cannot tell you |
+|---|---|---|
+| One request, one answer | The full request, with the documents and data as they were then | How users would react |
+| Chat | Only the next reply, after the logged history | What happens later. The logged user replied to the old answer, not to the new one |
+| Agent with read-only tools | The task, with the logged tool results | Anything after a call that production never made |
+| Agent that changes things | The task, in a sandbox restored to the state before the request | Little, but it is the most expensive option (Module 05 §5.6c.5) |
+
+### Five rules
+
+1. **Run both versions now.** Compare the new version with the old version, both in replay. If you compare the new version with the old live results, you also measure every change in the harness, the data and the tools since then.
+2. **Freeze time.** Today's search index, repository or warehouse may already hold the answer: the closed ticket, the merged fix, the corrected table. Restore the state from just before the request. Iceberg and Delta tables can do this with time travel, as long as the old snapshots have not expired.
+3. **Do not treat the logged answer as the truth.** It is only what the old version said. Grade both versions with the same rubric, and hide which version wrote which answer.
+4. **Never let a replay reach a live system.** A replayed refund is a second refund. Give the agent recorded results or a sandbox.
+5. **Sample at random for the score.** Your review queue is full of flagged traces, so it is not a random sample. Pick rare and costly cases on purpose too, but report them as a second number.
+
+### Ask whether the replay is faithful before you ask about the new version
+
+Replay the old version and compare it with how it did live. If the two differ by more than your margin, the setup is not like production. Its verdict on the new version means little.
+
+```python
+import json
+from release_gate import release_gate          # Module 07 §7.4.2b
+
+
+class RecordedTools:
+    """Answers tool calls from a production log. It never calls a live system."""
+    def __init__(self, log):                   # (name, args, result) tuples, in logged order
+        self.results, self.unknown = {}, []
+        for name, args, result in log:
+            self.results.setdefault(self._key(name, args), []).append(result)
+
+    @staticmethod
+    def _key(name, args):
+        return name, json.dumps(args, sort_keys=True)
+
+    def call(self, name, args):
+        results = self.results.get(self._key(name, args))
+        if not results:
+            self.unknown.append((name, args))  # production never made this call
+            raise LookupError(f"no recorded result for {name}")
+        # The same read can return something new after a write, so keep the logged order.
+        return results.pop(0) if len(results) > 1 else results[0]
+
+
+def replay_decision(cases, margin, min_coverage=0.95):
+    """cases: {id: {"live": r, "old": r, "new": r}}, with r = 1 pass, 0 fail, None unmeasured.
+
+    live: the answer production gave. old, new: both versions in replay. One grader for all three.
+    """
+    usable = {i: c for i, c in cases.items() if None not in c.values()}
+    if not cases or len(usable) / len(cases) < min_coverage:
+        return "UNMEASURED"
+    live, old, new = ({i: c[k] for i, c in usable.items()} for k in ("live", "old", "new"))
+    both_ways = {release_gate(live, old, margin)["status"], release_gate(old, live, margin)["status"]}
+    if both_ways != {"PASS"}:
+        return "NOT FAITHFUL"
+    return release_gate(old, new, margin)["status"]
+```
+
+Grade the logged answers again with the same grader that you use for the replays. Old live scores from another judge or rubric are not comparable.
+
+`RecordedTools` raises an error when the agent makes a call that production never made. Stop that case and record `None`. Do not pass the error to the agent, because it would react to a failure that never happened. If many cases stop this way, the new version works differently from the old one. Then you need the sandbox, not a recording.
+
+| Answer | What it means | Next step |
+|---|---|---|
+| `UNMEASURED` | Too many cases have no result | Read `unknown`: which calls had no recording? |
+| `NOT FAITHFUL` | The old version does not score the same in replay as it did live, or there are too few cases to show that it does | Higher in replay: look for leaked answers. Lower: look for missing data and tools |
+| `PASS` | The new version is worse by no more than the margin | Send it a small share of live traffic |
+| `BLOCK`, `UNRESOLVED` | As in Module 07 §7.4.2b | Read the cases that got worse. Add cases |
+
+**How many cases?** In our simulation, 15% of cases changed result between any two runs, and the margin was 5 points. A harmless change got `PASS` 48% of the time with 410 cases, 77% with 600, and 97% with 1,000. The replay needs more cases than a plain gate because it must pass three comparisons. With 1,000 cases, a version that was 10 points worse got `BLOCK` 98% of the time.
+
+**What it costs.** 1,000 cases means 2,000 new answers and 3,000 judge calls. At the prices in Module 15 §15.5, the judge calls cost between $3 and $42.
+
+**What it misses:**
+
+- The check looks only at the old version. If only the new version finds a leaked answer, the check stays silent. So read a sample of the cases that the new version wins.
+- Replay cannot show how people react to the new answers. You still need a small live rollout with a way back.
+- Replay is a second use of customer data. Check consent and retention rules first, remove personal data, and delete the copies on the same schedule as the originals.
+
 ## 6.7 Exercises
 
 ### Exercise 1: Feedback Collection UI
@@ -1501,6 +1587,12 @@ Build a complete pipeline that:
 - Creates new evaluation cases
 - Updates evaluation sets
 - Tracks coverage improvements
+
+### Exercise 4: Replay Your Last Release
+Take a random sample of production requests from before your last release. 100 are enough to find out where your replay differs from production. The decision itself needs 600 or more.
+- Restore the data that the system could see at that time. Write down what you could not restore.
+- Replay the old version. Does it score the same as it did live? If not, find out why before you go on.
+- Replay the new version. Would the replay have predicted what happened after the release?
 
 ---
 
