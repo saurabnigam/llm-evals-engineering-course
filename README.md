@@ -21,19 +21,19 @@
 | [03-pipeline-architecture](./03-pipeline-architecture/) | Building Robust Pipelines | 4 hours | Intermediate |
 | [04-cold-start](./04-cold-start/) | Bootstrapping Evaluations | 2 hours | Advanced |
 | [05-scaling](./05-scaling/) | Cost & Performance Optimization + Evals as a Platform | 5 hours | Advanced |
-| [06-feedback-loops](./06-feedback-loops/) | Continuous Improvement | 4 hours | Advanced |
-| [07-cicd-integration](./07-cicd-integration/) | Production Integration | 6 hours | Expert |
+| [06-feedback-loops](./06-feedback-loops/) | Continuous Improvement | 5 hours | Advanced |
+| [07-cicd-integration](./07-cicd-integration/) | Production Integration | 8 hours | Expert |
 | [08-case-studies](./08-case-studies/) | Worked Composites + Sourced Case Studies | 3 hours | Intermediate |
-| [09-langchain-examples](./09-langchain-examples/) | Python/LangChain Implementation | 3 hours | Intermediate |
+| [09-langchain-examples](./09-langchain-examples/) | Python/LangChain Implementation | 4 hours | Intermediate |
 | [10-advanced-topics](./10-advanced-topics/) | Enterprise Patterns, Alignment Faking, EDDOps | 5 hours | Expert |
 | **[11-how-frontier-models-are-trained](./11-how-frontier-models-are-trained/)** | **The Training Pipeline: Pretraining → SFT → RLHF/RLVR → Constitutional AI, and how the latest models were evaluated** | **5 hours** | **Expert** |
 | **[12-eval-training-separation](./12-eval-training-separation/)** | **Benchmark Integrity, Contamination, Dynamic Evals** | **4 hours** | **Expert** |
 | **[13-advancing-ai-research](./13-advancing-ai-research/)** | **Contributing to the Frontier: Alignment, Safety, Research Skills** | **4 hours** | **Expert** |
-| **[14-loop-engineering](./14-loop-engineering/)** | **Loop Engineering: Evaluating Self-Correcting Systems** | **3 hours** | **Advanced** |
+| **[14-loop-engineering](./14-loop-engineering/)** | **Loop Engineering: Evaluating Self-Correcting Systems** | **4 hours** | **Advanced** |
 | **[15-opus5-eval-techniques](./15-opus5-eval-techniques/)** | **Evaluating in the Opus 5 Era: API-Native Eval Techniques** | **3 hours** | **Advanced** |
 | **[16-frontier-architectures-and-research-thinking](./16-frontier-architectures-and-research-thinking/)** | **Reading the Frontier: DeepSeek-V4, Kimi K3, GPT-5.6 — and How to Think Like a Researcher** | **2 hours** | **All levels** |
 
-**Total Study Time: ~62 hours** (the November estimate, scaled by the words added to each module)
+**Total Study Time: ~67 hours** (the November estimate, scaled by the words added to each module)
 
 ---
 
@@ -120,14 +120,18 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 | Where | What was wrong | What it says now |
 |---|---|---|
 | [Module 07](./07-cicd-integration/) CI gate | It could not fail. `evals/gate.py` printed two intervals and always ended with exit code 0, even if every case had failed. The comparison with the baseline read "not significant" as "no regression". On 50 cases, if two versions differ on 15% of them, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
-| [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator changed. Grade the baseline again with the new evaluator first (§7.3.3) |
+| [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator or a test case changed. First score the old answers again with the new evaluator (§7.3.4) |
 | [Module 10](./10-advanced-topics/) deployment gate | It compared the average of all evaluators with one minimum, so good accuracy could hide failed safety cases | Each evaluator has its own minimum. The examples require 100% for safety (§10.7) |
-| [Module 11](./11-how-frontier-models-are-trained/) reward for code | A solution got full marks if it skipped the tests that it could not pass | It counts the tests that passed. The number must match a reference solution (§11.7) |
+| [Module 11](./11-how-frontier-models-are-trained/) reward for code | A solution got full marks if it skipped the tests that it could not pass | The number of tests that ran and the number that passed must both match a reference solution (§11.7) |
 | [Module 02](./02-evaluation-methods/) judge quality | The advice swapped TPR and TNR | TPR is the share of bad outputs that the judge catches (§2.3.6) |
 | [Module 08](./08-case-studies/) stacked guardrails | Fully correlated layers were given the miss rate of the worst layer | The miss rate of the best layer (Case Study 10) |
 | [Module 05](./05-scaling/) paired comparison | It named a winner from too few clusters of tasks | It reports that the data is not enough |
 | [Module 15](./15-opus5-eval-techniques/) judge and cost table | UNKNOWN, cut-off and off-schema replies scored FAIL or crashed. The cheapest row of the cost table gave $21.50. It assumed cache hits on a prompt that is too short to be cached, so the right figure was $28.25 | These replies are unmeasured, and the table is recalculated |
 | Modules [03](./03-pipeline-architecture/), [09](./09-langchain-examples/) and [10](./10-advanced-topics/) aggregates | An evaluator that crashed on every case disappeared from the average | It appears as unmeasured |
+| Modules [02](./02-evaluation-methods/) and [08](./08-case-studies/) vetoes | The hybrid evaluator and the image gate stopped a case only on the word `FAIL`. Some Claude models can return `Fail`, and that passed | The word is normalized first, and only an exact `PASS` opens a gate (§2.3.1) |
+| [Module 08](./08-case-studies/) refund agent | The scorer looked for the word "refunded". A refund to a stranger's account got full marks, and a correct refusal got zero | It compares the arguments of every refund. A wrong refund has its own number, so an average cannot hide it (Case Study 5) |
+| [Module 03](./03-pipeline-architecture/) coding agent | It ran the tests from a folder that the agent could change | It uses a clean copy of the tests, and each test must be reported as passed (§3.5, Example 4) |
+| [Module 14](./14-loop-engineering/) promotion gate | It used a plain bootstrap interval. We simulated a version that wins a little on most cases and loses much on a few, so its true gain is zero. With 20 cases, the gate promoted it in 53% of the runs | One extra case with the worst possible change is added first. That gives less than 1% (§14.9) |
 | [Module 03](./03-pipeline-architecture/) layered pipeline | It averaged the safety score with the quality scores, so a good answer could hide an unsafe one | Safety decides alone, and a missing safety score is unmeasured (§3.3.3) |
 | [Module 03](./03-pipeline-architecture/) comparison of two runs | A new judge, a changed dataset or a failed run looked like a change in the model | It gives a difference only for two complete runs on the same data with the same judge (§3.2.3) |
 | [Module 06](./06-feedback-loops/) user reports | If the classifier refused to read a report of harmful content, the report was lost | The report still raises the alert, and a person sorts it (§6.3) |
@@ -150,9 +154,11 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 
 ### Tests
 
-`test_course_regressions.py` is new. It has 83 tests that run the code taken from the Markdown. All 83 fail on the November edition. The course now has 260 tests in three files.
+The course now has 430 tests in three files. They run the code taken from the Markdown. The November edition had 41.
 
-**Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse could not be opened for this update, so facts that rest on them date from November 11 or earlier.
+`test_course_regressions.py` is new. Its 91 tests guard errors of the November edition, and all 91 fail on it. The file says how many of them show the error directly, and how we checked the others.
+
+**Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse could not be opened for this update, so facts that rest on them date from November 11 or earlier. The one exception is METR's update of November 20, which we cite through Anthropic's posts. No example called a paid model: we ran them with stand-ins. [COURSE_AUDIT.md](./COURSE_AUDIT.md) lists the errors that our own reviews found in this edition.
 
 ## What's New — November 11, 2026 update (evals at scale; Sonnet 5.5, Haiku 5.5, Fable 5.2)
 
@@ -189,7 +195,7 @@ response, and new eval-science on judge validity and chain-of-thought
 monitorability:
 
 - **[Module 05](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (pricing and API changes)**: Module 05 adds Claude Fable 5.1 pricing (`claude-fable-5-1`, $10/$50, with cache reads at a 0.025× rate instead of the standard 0.1×) and confirms Sonnet 5's $2/$10 pricing is now permanent — the scheduled Sept 1 increase to $3/$15 was cancelled. Module 15 covers five API changes that break existing harnesses: Fable 5.1/Mythos 5.1 reject forced tool calls (`tool_choice: "any"`/`"tool"` now return HTTP 400 — migrate to strict tool use or structured outputs), per-message `effort` (beta), stricter thinking-block replay rules on newer accounts, Messages API compaction (beta), and the now-GA computer/browser toolsets.
-- **[Module 08](./08-case-studies/) (Case Study 7 addendum)**: a new "what a point release re-evaluates" addendum covers the Fable 5.1 / Mythos 5.1 system card — which safety thresholds were re-confirmed versus newly assessed-but-not-triggered, the changed third-party evaluator roster, and a checklist for reading a point-release card.
+- **[Module 08](./08-case-studies/) (Case Study 7 addendum)**: a new "what a point release re-evaluates" addendum covers the Fable 5.1 / Mythos 5.1 system card — which safety thresholds were re-confirmed versus newly assessed-but-not-triggered, who tested the model, and a checklist for reading a point-release card.
 - **[Module 10](./10-advanced-topics/) (alignment evals and evaluators)**: adds GPT-6 Astra as the first model rated Critical for cybersecurity under a published framework, the UK AISI external evaluation of Astra's monitorability, and updates to the red-team and third-party evaluator tables (Meridian Labs' Petri 3.0, CAISI, UK AISI).
 - **[Module 11](./11-how-frontier-models-are-trained/) (training pipeline)**: covers OpenAI's Aug 18, 2026 pause of its largest planned RL run on GPT-6 Astra pending safety mitigations, DeepMind's Frontier Safety Framework v3.1, and CAISI's independent evaluation of DeepSeek V4 Pro as a self-report-vs-independent-measurement case study.
 - **[Module 12](./12-eval-training-separation/) (saturation and leaderboard integrity)**: a September 2026 saturation ledger (Terminal-Bench 3.0, FrontierMath Erdős, ARC-AGI-3, GPQA Diamond dropped from the Artificial Analysis index) plus a new section on the Artificial Analysis index's v4.2/v4.3 overhaul after it and Epoch's ECI ranked GPT-6 Astra very differently.

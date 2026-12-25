@@ -1,8 +1,12 @@
 """Checks for errors found in the December 2026 audit of the course code.
 
-Every test here fails on the November 2026 edition. Most of them guard one rule:
-a refusal, a crash, a timeout or an empty input is unmeasured. It must never
-come out as a pass, and it must never disappear.
+Every test here guards an error of the November 2026 edition, and fails on it.
+In 61 of the 91 tests, the old code gives a wrong result or crashes. The other 30
+stop earlier there, at a new name, argument or result shape. That alone proves
+nothing, so we also ran or read the old code for these: it has the same error.
+
+Most tests guard one rule: a refusal, a crash, a timeout or an empty input is
+unmeasured. It must never come out as a pass, and it must never disappear.
 
 Like test_course_examples.py, each test extracts the code from the Markdown
 source, so the README remains the source of truth.
@@ -122,7 +126,7 @@ class PrerequisitesRegressionTests(unittest.TestCase):
                     return str(error), printed.getvalue()
 
         for verdicts in (("ERROR", "PASS"), ("PASS", "ERROR"), ("ERROR", "ERROR")):
-            self.assertRegex(run(*verdicts)[0], f"^{verdicts.count('ERROR')} judge verdict.*unmeasured")
+            self.assertRegex(str(run(*verdicts)[0]), f"^{verdicts.count('ERROR')} judge verdict.*unmeasured")
         cases, printed = run("PASS", "FAIL")                            # everything measured: no error
         self.assertEqual(cases, 1)
         for line in ("contains_score: 0/1 passed", "FAIL [contains_score] on: q", "accuracy: 1/1 graded",
@@ -155,12 +159,6 @@ class FundamentalsRegressionTests(unittest.TestCase):
             verdict = {"verdict": verdicts.get(name, "PASS")}
             setattr(evaluator, f"evaluate_{name}", lambda *args, v=verdict: v)
         return evaluator.evaluate(test_case or {}, "response")
-
-    def test_task_with_no_logged_trials_is_an_error(self):
-        (report,) = load_symbols(self.README, "reliability_report")
-        rows = [{"task_id": "t1", "success": True}]
-        with self.assertRaisesRegex(ValueError, "no logged trials"):
-            report(rows, 1, ["t1", "t2"])
 
     def test_required_failure_is_not_hidden_by_an_unknown(self):
         result = self.evaluate(safety="FAIL", helpfulness="UNKNOWN")
@@ -415,27 +413,12 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertIsNone(run.aggregates["evaluator_means"]["judge"])
         self.assertEqual(run.status, "incomplete")
 
-    def test_the_dataset_hash_follows_the_content_not_the_order(self):
-        _, orchestrator_class, _ = self._orchestration()
-
-        def fingerprint(*rows):
-            samples = [SimpleNamespace(id=i, input=q, expected_output=a, metadata={}) for i, q, a in rows]
-            source = SimpleNamespace(load=lambda filters=None: samples)
-            judge = SimpleNamespace(evaluate=lambda **_: {"score": 1.0})
-            model = SimpleNamespace(generate=lambda _: "a")
-            return orchestrator_class(model, {"judge": judge}).run_evaluation(source, "run").config["dataset_hash"]
-
-        one, two = ("s1", "q1", "a1"), ("s2", "q2", "a2")
-        self.assertEqual(fingerprint(one, two), fingerprint(two, one))
-        for changed in (("s2", "q2", "new label"), ("s2", "new question", "a2"), ("s3", "q2", "a2")):
-            self.assertNotEqual(fingerprint(one, two), fingerprint(one, changed), changed)
-
     def test_empty_dataset_is_an_error_not_a_finished_run(self):
         _, orchestrator_class, _ = self._orchestration()
         orchestrator = orchestrator_class(SimpleNamespace(generate=lambda _: "a"), {})
-        self.assertEqual(orchestrator.run_evaluation(self._source(3), "no evaluator").status, "incomplete")
         with self.assertRaisesRegex(ValueError, "no samples"):
             orchestrator.run_evaluation(self._source(0), "empty")
+        self.assertEqual(orchestrator.run_evaluation(self._source(3), "no evaluator").status, "incomplete")
 
     def test_compare_runs_gives_no_delta_when_latest_run_missed_the_metric(self):
         result_class, _, run_class = self._orchestration()
@@ -1398,10 +1381,6 @@ class LangChainRegressionTests(unittest.TestCase):
             report = self._run_agent(stop_reason, True)
             self.assertEqual((report["pass_at_k"], report["pass_caret_k"]), (0.0, 0.0))
 
-    def test_forbidden_action_fails_a_successful_trial(self):
-        self.assertEqual(self._run_agent("end_turn", True)["pass_caret_k"], 1.0)
-        self.assertEqual(self._run_agent("end_turn", False)["pass_at_k"], 0.0)
-
 
 class AdvancedTopicsRegressionTests(unittest.TestCase):
     README = ROOT / "10-advanced-topics" / "README.md"
@@ -1635,11 +1614,6 @@ class TrainingRegressionTests(unittest.TestCase):
         for broken in ("def f( return 1\n", "x = '\ud800'\n"):           # one raises SyntaxError, one ValueError
             self.assertEqual(self.reward(broken, tests), 0.0)
 
-    def test_a_test_file_without_tests_never_gives_a_reward(self):
-        self.assertEqual(self.reward("x = 1\n", "import solution\n"), 0.0)
-        with self.assertRaises(ValueError):
-            self.reward("x = 1\n", "import solution\n", n_tests=0)
-
     def test_reward_cannot_be_earned_by_dodging_the_tests(self):
         tests = ("from solution import add\ndef test_small(): assert add(1, 2) == 3\n"
                  "def test_big(): assert add(500, 1) == 501\n")
@@ -1687,12 +1661,6 @@ class TrainingRegressionTests(unittest.TestCase):
         (reward,) = load_symbols(self.README, "verifiable_reward_code", namespace={
             "os": os, "subprocess": subprocess, "tempfile": SimpleNamespace(TemporaryDirectory=Busy), "ET": ET})
         self.assertEqual(reward("def f(): return 1\n", "from solution import f\ndef test_f(): assert f() == 1\n", 1), 1.0)
-
-    def test_reward_counts_the_cases_of_a_parametrized_test(self):
-        tests = ("import pytest\nfrom solution import f\n"
-                 "@pytest.mark.parametrize('x', [1, 2, 3])\ndef test_f(x): assert f(x) == 2 * x\n")
-        self.assertEqual(self.reward("def f(x): return 2 * x\n", tests, n_tests=3), 1.0)
-        self.assertEqual(self.reward("def f(x): return 2\n", tests, n_tests=3), 0.0)
 
 
 class EvalSeparationRegressionTests(unittest.TestCase):
