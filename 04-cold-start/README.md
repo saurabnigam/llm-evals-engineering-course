@@ -420,8 +420,9 @@ class TemplateBasedGenerator:
             print(f"{template_name}: only {len(rows)} distinct cases exist, not {num_cases}")
         cases = []
         
-        for i, row in enumerate(random.sample(rows, min(num_cases, len(rows)))):
-            slot_values = row.copy()
+        # The id is the row number, so one id is the same question in every run.
+        for i in random.sample(range(len(rows)), min(num_cases, len(rows))):
+            slot_values = rows[i].copy()
             
             case = {
                 'id': f"{template_name}_{i}",
@@ -481,6 +482,7 @@ Leverage existing datasets or benchmarks from related tasks.
 from datasets import load_dataset
 from typing import List
 import json
+import random
 
 class DomainTransfer:
     """Transfer and adapt evaluations from similar domains"""
@@ -499,27 +501,29 @@ class DomainTransfer:
     
     def load_benchmark(self, 
                        benchmark_name: str,
+                       map_row,
                        num_samples: int = 100,
                        split: str = "validation",
-                       map_row=None) -> List[dict]:
-        """Load samples from a public benchmark.
+                       config: str = None,
+                       revision: str = None,
+                       seed: int = 0) -> List[dict]:
+        """Load a random sample of a public benchmark.
 
-        map_row(item) returns (input, expected_output) for one dataset's schema.
+        map_row(item) returns (input, expected_output) as two strings. It is
+        required, because every dataset has its own schema.
         """
         
-        dataset = load_dataset(benchmark_name, split=split)
+        dataset = load_dataset(benchmark_name, config, split=split, revision=revision)
+        # Do not take the first rows. Datasets are often stored in groups: the first
+        # 50 validation rows of SQuAD are questions about only 2 paragraphs.
+        picked = random.Random(seed).sample(range(len(dataset)), min(num_samples, len(dataset)))
         samples = []
         
-        for i, item in enumerate(dataset):
-            if i >= num_samples:
-                break
-            
-            if map_row:
-                input_text, expected = map_row(item)
-            else:
-                input_text, expected = item.get('question'), item.get('answer')
-            if input_text is None or expected is None:
-                raise ValueError(f"{benchmark_name}: fields {sorted(item)} need a map_row")
+        for i in picked:
+            item = dataset[i]
+            input_text, expected = map_row(item)
+            if not isinstance(input_text, str) or not isinstance(expected, str):
+                raise ValueError(f"{benchmark_name}: map_row must return two strings")
             
             sample = {
                 'id': f"{benchmark_name}_{i}",
@@ -592,8 +596,13 @@ transfer = DomainTransfer()
 def squad_row(item):
     return f"{item['context']}\n\nQuestion: {item['question']}", item['answers']['text'][0]
 
+# GSM8K keeps the whole worked solution in `answer`. The result comes after ####.
+def gsm8k_row(item):
+    return item['question'], item['answer'].split('####')[-1].strip()
+
 qa_samples = transfer.load_benchmark(
-    'squad', num_samples=50, split='validation', map_row=squad_row
+    'squad', squad_row, num_samples=50, split='validation',
+    revision='main',      # put a commit hash here: the sample ids are row numbers
 )
 
 # Adapt to customer service domain
@@ -1015,9 +1024,11 @@ class ActiveSampler:
         scored_samples = []
         self.unscored = []
         for sample in samples:
-            result = scorer.score(sample)
-            uncertainty = result.get('uncertainty')
-            if uncertainty is None:
+            try:
+                uncertainty = scorer.score(sample).get('uncertainty')
+            except Exception:      # a timeout or a refusal must not lose the other scores
+                uncertainty = None
+            if uncertainty is None or uncertainty != uncertainty:   # only NaN differs from itself
                 self.unscored.append(sample)
                 continue
             if not 0.0 <= uncertainty <= 1.0:
@@ -1264,8 +1275,10 @@ logs = pd.read_parquet("prod_traces.parquet")
 # uncertainty_score must come from a calibrated error model or a documented
 # disagreement statistic—not an unvalidated model self-rating.
 
-# Illustrative queue of up to 110 items: 60 uncertain, 30 candidate failures,
-# 10 the judge could not measure, 10 random. Human reviewers establish the labels.
+# Illustrative queue of up to 160 items: 60 uncertain, 30 candidate failures,
+# 10 the judge could not measure, 60 random. Human reviewers establish the labels.
+# Why 60 random rows: if none of them is bad, the true rate is below about 5%
+# (95% confidence). With 10 rows, zero bad ones still allow a rate of 26%.
 # In production, size strata from risk, overlap, and the precision you need.
 uncertain = logs.nlargest(min(60, len(logs)), "uncertainty_score")
 failures = logs.query("judge_verdict == 'FAIL'")
@@ -1274,7 +1287,7 @@ candidate_failures = failures.sample(
 )
 unmeasured = logs[~logs["judge_verdict"].isin(["PASS", "FAIL"])]  # error, UNKNOWN, null
 print(f"{len(unmeasured)}/{len(logs)} rows have no judge verdict")
-random_ = logs.sample(min(10, len(logs)), random_state=43)
+random_ = logs.sample(min(60, len(logs)), random_state=43)
 
 strata = {
     "is_uncertain": uncertain,
@@ -1287,8 +1300,12 @@ review = pd.concat(strata.values()).drop_duplicates("id")
 # the is_random rows only; the other rows were chosen because they looked bad.
 for flag, rows in strata.items():
     review[flag] = review["id"].isin(rows["id"])
-review.to_csv("week2_human_review.csv", index=False)
-print(f"{len(review)} items queued for human labeling — keep both verified passes and failures.")
+review.to_csv("week2_key.csv", index=False)       # not for the reviewers; join by id later
+# Do not show the judge's verdict to the reviewers. It pulls their labels toward the
+# judge, and these labels are later the truth that you test the judge against.
+to_label = review[["id", "input", "output"]].sample(frac=1, random_state=45)
+to_label.to_csv("week2_to_label.csv", index=False)
+print(f"{len(to_label)} items queued for human labeling — keep both verified passes and failures.")
 ```
 
 ---

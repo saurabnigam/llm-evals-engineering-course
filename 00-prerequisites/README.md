@@ -127,8 +127,9 @@ completion = model.generate(prompt + user_message)
 # CONTEXT WINDOW: how much text the model can "see" at once.
 # The mid-2026 frontier converged on 1M tokens (≈ 2,500 pages): Claude Opus 5,
 # Fable 5, Opus 4.8, and Sonnet 5 all offer 1M, as do Gemini 3.x Pro and the
-# open-weights DeepSeek-V4 and Kimi K3. (Smaller/cheaper models still ship
-# 128-256K; Claude Haiku 4.5 is 200K.) The models Anthropic released on
+# open-weights DeepSeek-V4 and Kimi K3. (Some smaller models still have
+# 128-256K. Claude Haiku 4.5 has 200K, but Haiku 5.5, released on
+# Oct 7, 2026, has 1M.) The models Anthropic released on
 # Dec 21, 2026, Claude Opus 5.6 and Sonnet 5.6, also offer 1M.
 # Note the cost of a long window is not just price: retrieval quality and
 # instruction-following can degrade long before you hit the limit, which is why
@@ -362,9 +363,9 @@ test_cases = [
 
 # 3. Define evaluators
 def simple_contains_eval(response: str, expected: list) -> float:
-    """Share of expected strings found as whole words ("4" does not match "14")"""
+    """Share of expected strings found as whole words ("4" is not in "14", "4.5" or "-4")"""
     matches = sum(
-        bool(re.search(rf"(?<!\w){re.escape(exp)}(?!\w)", response, re.IGNORECASE))
+        bool(re.search(rf"(?<![\w.,-]){re.escape(exp)}(?!\w|[.,]\d)", response, re.IGNORECASE))
         for exp in expected
     )
     return matches / len(expected)
@@ -671,9 +672,9 @@ def eval_exact(response: str, expected: str) -> bool:
 import re
 
 def eval_contains(response: str, keywords: list) -> float:
-    """Whole words only (§0.4): "14" must not match inside "2014"."""
+    """Whole words only (§0.4): "14" must not match inside "2014" or "14.5"."""
     found = sum(1 for k in keywords
-                if re.search(rf"(?<!\w){re.escape(k)}(?!\w)", response, re.IGNORECASE))
+                if re.search(rf"(?<![\w.,-]){re.escape(k)}(?!\w|[.,]\d)", response, re.IGNORECASE))
     return found / len(keywords)
 ```
 

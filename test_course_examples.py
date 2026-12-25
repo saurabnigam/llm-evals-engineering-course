@@ -11,9 +11,13 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from enum import Enum
+from functools import cache
+from importlib.util import find_spec
 import json
-from math import ceil, comb, exp, log, sqrt
+import math
+from math import ceil, comb, exp, isfinite, log, prod, sqrt
 from pathlib import Path
 import random
 import re
@@ -255,14 +259,16 @@ class DataAgentExampleTests(unittest.TestCase):
         return load_symbols(
             self.README,
             "same_rows",
+            "run_query",
             "grade_sql",
             "missed_mistakes",
-            namespace={"sqlite3": sqlite3, "Counter": Counter, "closing": closing},
+            namespace={"sqlite3": sqlite3, "Counter": Counter, "closing": closing,
+                       "Decimal": Decimal, "isfinite": isfinite},
         )
 
     def _example(self):
         """Run the published example fence, with the published grader in scope."""
-        _, grade_sql, missed_mistakes = self._sql()
+        _, _, grade_sql, missed_mistakes = self._sql()
         fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
         (source,) = [f for f in fences if f.lstrip().startswith("GOLD = ")]
         printed = []
@@ -287,8 +293,35 @@ class DataAgentExampleTests(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):  # a broken trusted query is our bug, not a fail
             grade_sql(gold, "SELECT nope", fixtures)
 
+    def test_nothing_was_tested_is_not_a_pass(self):
+        scope, _, grade_sql = self._example()
+        *_, missed_mistakes = self._sql()
+        gold, fixtures = scope["GOLD"], scope["FIXTURES"]
+
+        self.assertEqual(grade_sql("not SQL", gold, {})[0], "unmeasured")
+        with self.assertRaises(sqlite3.Error):  # a typo is not a caught mistake
+            missed_mistakes({"typo": "SELEC 1"}, gold, fixtures)
+        for mistakes, tables in (({}, fixtures), (scope["MISTAKES"], {})):
+            with self.assertRaises(ValueError):
+                missed_mistakes(mistakes, gold, tables)
+
+    def test_numeric_columns_compare_by_value(self):
+        same_rows, *_ = self._sql()
+        self.assertTrue(same_rows([(Decimal("50.10"),)], [(50.1,)]))
+        self.assertTrue(same_rows([(Decimal("33.3333333333"),)], [(Decimal("33.333333"),)]))
+        self.assertTrue(same_rows([(float("nan"),)], [(Decimal("NaN"),)]))
+        self.assertFalse(same_rows([(Decimal("50.10"),)], [(50.2,)]))
+        self.assertFalse(same_rows([(float("inf"),)], [(float("nan"),)]))
+        self.assertFalse(same_rows([(Decimal(2**63),)], [(2**63 - 1,)]))
+        # Values with more digits than Decimal keeps by default, and array columns
+        big = Decimal("12345678901234567890123")
+        self.assertTrue(same_rows([(big, 1e22)], [(big, 1e22)]))
+        self.assertFalse(same_rows([(big,)], [(big + 1,)]))
+        self.assertTrue(same_rows([([1, 0.1 + 0.2],)], [([1, 0.3],)]))
+        self.assertFalse(same_rows([([1, 2],)], [([2, 1],)]))
+
     def test_row_comparison(self):
-        same_rows, _, _ = self._sql()
+        same_rows, *_ = self._sql()
         self.assertTrue(same_rows([(1, 0.1 + 0.2), (2, None)], [(2, None), (1, 0.3)]))
         self.assertTrue(same_rows([(50,)], [(50.0,)]))
         self.assertFalse(same_rows([(1,), (1,)], [(1,)]))
@@ -304,8 +337,20 @@ class DataAgentExampleTests(unittest.TestCase):
         "mart_customers": ["fct_orders"],
     }
 
+    def _lineage(self):
+        return load_symbols(self.README, "pipeline_scores", "classify_blame", namespace={"cache": cache})
+
+    def test_a_deep_graph_is_scored_quickly(self):
+        pipeline_scores, _ = self._lineage()
+        layers = [[f"t{depth}_{i}" for i in range(5)] for depth in range(40)]
+        parents = {t: (layers[d - 1] if d else []) for d, layer in enumerate(layers) for t in layer}
+        right = dict.fromkeys(parents, True) | {"t0_0": False}
+
+        # 5 ** 39 paths lead to the last layer. Without the cache this never ends.
+        self.assertEqual(pipeline_scores(parents, right)["in the chain"], 4 / 200)
+
     def test_one_wrong_table_spreads_down_the_chain(self):
-        pipeline_scores, _ = load_symbols(self.README, "pipeline_scores", "classify_blame")
+        pipeline_scores, _ = self._lineage()
         right = dict.fromkeys(self.PARENTS, True)
         right["int_paid"] = False
         scores = pipeline_scores(self.PARENTS, right)
@@ -314,7 +359,7 @@ class DataAgentExampleTests(unittest.TestCase):
         self.assertEqual(scores["fix first"], ["int_paid"])
 
     def test_blame_is_split_by_distance_from_the_cause(self):
-        _, classify = load_symbols(self.README, "pipeline_scores", "classify_blame")
+        _, classify = self._lineage()
         expected = {
             "int_paid": "correct",
             "fct_orders": "symptom",
@@ -395,9 +440,12 @@ class BenchmarkAuditExampleTests(unittest.TestCase):
 class CIAggregationExampleTests(unittest.TestCase):
     README = ROOT / "07-cicd-integration" / "README.md"
 
+    def _runner(self):
+        (runner_class,) = load_symbols(self.README, "EvalRunner", namespace={"math": math})
+        return runner_class.__new__(runner_class)
+
     def test_aggregation_reports_sample_size_and_empty_coverage(self):
-        (runner_class,) = load_symbols(self.README, "EvalRunner")
-        runner = runner_class.__new__(runner_class)
+        runner = self._runner()
         runner.evaluators = {"safety": object(), "quality": object()}
         rows = [
             {"scores": {"safety": {"score": 1.0, "passed": True}, "quality": {"score": 0.8, "passed": True}}},
@@ -412,9 +460,28 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(empty["overall"]["coverage"], 0.0)
         self.assertIsNone(empty["overall"]["score"])
 
+    def test_one_nan_score_does_not_hide_a_collapse(self):
+        runner = self._runner()
+        runner.evaluators = {"safety": object(), "quality": object()}
+        fine = {"score": 1.0, "passed": True}
+        rows = [
+            {"scores": {"safety": fine, "quality": {"score": float(i < 20), "passed": i < 20}}}
+            for i in range(100)
+        ]
+        before = runner._aggregate_results(rows)["overall"]["score"]
+        rows[0]["scores"]["safety"] = {"score": float("nan"), "passed": True}
+
+        report = runner._aggregate_results(rows)
+
+        self.assertAlmostEqual(before, 0.6)
+        self.assertAlmostEqual(report["overall"]["score"], 0.6)
+        self.assertEqual(report["by_evaluator"]["safety"]["n"], 99)
+        self.assertEqual(report["by_evaluator"]["safety"]["coverage"], 0.99)
+        self.assertEqual(report["overall"]["coverage"], 0.995)
+        self.assertEqual(report["overall"]["pass_rate"], 19 / 99)
+
     def test_a_crashed_evaluator_does_not_raise_the_overall_score(self):
-        (runner_class,) = load_symbols(self.README, "EvalRunner")
-        runner = runner_class.__new__(runner_class)
+        runner = self._runner()
         runner.evaluators = {"safety": object(), "quality": object()}
         crashed = [
             {"scores": {"safety": {"score": 1.0, "passed": True}, "quality": {"score": None, "passed": None}}}
@@ -433,7 +500,7 @@ class CIAggregationExampleTests(unittest.TestCase):
             "required_n",
             "minimum_detectable_effect",
             "compare_results",
-            namespace={"ceil": ceil, "sqrt": sqrt, "NormalDist": NormalDist},
+            namespace={"ceil": ceil, "sqrt": sqrt, "NormalDist": NormalDist, "isfinite": isfinite},
         )
 
     @staticmethod
@@ -456,6 +523,42 @@ class CIAggregationExampleTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "measured overall scores"):
             compare_results(unmeasured, unmeasured)
+
+    def test_a_metric_without_a_measurement_fails_and_hides_nothing(self):
+        *_, compare_results = self._comparison()
+        baseline = self._summary({"format": 0.97, "quality": 0.90}, 500)
+
+        # One NaN score makes the mean of `format` NaN. The fall of `quality` must still show.
+        broken = compare_results(self._summary({"format": float("nan"), "quality": 0.20}, 500), baseline)
+        self.assertFalse(broken["passed"])
+        self.assertEqual([r["metric"] for r in broken["regressions"]], ["quality"])
+        self.assertEqual(broken["unmeasured"], ["format"])
+
+        # A judge that never answered leaves no overall score. That is a report, not a crash.
+        silent = self._summary({"format": 0.97}, 500)
+        silent["aggregated"]["overall"]["score"] = None
+        report = compare_results(silent, baseline)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["unmeasured"], ["quality"])
+        # The same when the silent judge is new and the baseline does not know it.
+        report = compare_results(silent, self._summary({"format": 0.97}, 500))
+        self.assertEqual((report["passed"], report["unmeasured"]), (False, []))
+
+    def test_note_and_detectable_effect_use_the_same_correction(self):
+        _, required_n, minimum_detectable_effect, compare_results = self._comparison()
+        names = ("a", "b", "c", "d")
+        report = compare_results(
+            self._summary(dict.fromkeys(names, 0.85) | {"a": 0.80}, 200),
+            self._summary(dict.fromkeys(names, 0.85), 200),
+        )
+
+        needed = required_n(0.85, 0.05, metrics=4)
+        self.assertEqual(needed, 1287)
+        self.assertIn(f"{needed:,}", report["indeterminate"][0]["note"])
+        self.assertEqual(
+            report["metrics"]["a"]["min_detectable"], minimum_detectable_effect(0.85, 200, metrics=4))
+        self.assertEqual(round(100 * minimum_detectable_effect(0.85, 200)), 11)
+        self.assertEqual(round(100 * minimum_detectable_effect(0.85, 200, metrics=4)), 14)
 
     def test_regression_comparison_fails_when_an_evaluator_vanished(self):
         *_, compare_results = self._comparison()
@@ -493,6 +596,8 @@ class CIAggregationExampleTests(unittest.TestCase):
 
         self.assertEqual(holm({"a": 0.001, "b": 0.013, "c": 0.02}, alpha=0.05), ["a", "b", "c"])
         self.assertEqual(holm({"a": 0.001, "b": 0.03, "c": 0.04}, alpha=0.05), ["a"])
+        with self.assertRaisesRegex(ValueError, "not measured"):
+            holm({"accuracy": 0.5, "format": float("nan"), "quality": 0.0001})
 
     def _gate_rules(self):
         return load_symbols(
@@ -537,6 +642,28 @@ class CIAggregationExampleTests(unittest.TestCase):
                 failures += 1
             self.assertLessEqual(risk, 0.05, (cases, margin))
 
+    def test_cases_needed_matches_the_text_and_gives_an_80_percent_chance_of_pass(self):
+        release_gate, *_ = self._gate_rules()
+
+        def run(n, rng=None):
+            """A harmless change: 7.5% of the cases get better and 7.5% get worse."""
+            if rng is None:
+                changes = [1] * round(0.075 * n) + [-1] * round(0.075 * n)
+                changes += [0] * (n - len(changes))
+            else:
+                changes = rng.choices([1, -1, 0], weights=[0.075, 0.075, 0.85], k=n)
+            return ({i: float(c == -1) for i, c in enumerate(changes)},
+                    {i: float(c == 1) for i, c in enumerate(changes)})
+
+        needed = {m: release_gate(*run(400), margin=m)["cases_needed"] for m in (0.05, 0.03, 0.01)}
+        for margin, published in {0.05: 410, 0.03: 1100, 0.01: 9500}.items():
+            self.assertAlmostEqual(needed[margin], published, delta=0.03 * published)
+
+        rng = random.Random(0)
+        passed = sum(release_gate(*run(needed[0.05], rng), margin=0.05)["status"] == "PASS"
+                     for _ in range(600))
+        self.assertAlmostEqual(passed / 600, 0.80, delta=0.06)
+
     def test_release_gate_does_not_pass_a_tiny_suite_or_mismatched_cases(self):
         release_gate, *_ = self._gate_rules()
         same = {i: 1.0 for i in range(5)}
@@ -547,54 +674,164 @@ class CIAggregationExampleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same cases"):
             release_gate({}, {}, margin=0.05)
 
+    def test_release_gate_refuses_wrong_units_and_missing_scores(self):
+        release_gate, *_ = self._gate_rules()
+        good, bad = {i: 1.0 for i in range(100)}, {i: 0.0 for i in range(100)}
+
+        self.assertEqual(release_gate(good, bad, margin=0.03)["status"], "BLOCK")
+        for margin in (3, 0, 1):
+            with self.assertRaisesRegex(ValueError, "margin"):
+                release_gate(good, bad, margin=margin)
+        for score in (87.0, -1.0, float("nan")):
+            with self.assertRaisesRegex(ValueError, "from 0 to 1"):
+                release_gate(good, good | {5: score}, margin=0.03)
+
+    def test_text_on_small_suites_matches_the_gate(self):
+        release_gate, *_ = self._gate_rules()
+
+        def fixes_needed(cases):
+            for fixes in range(cases + 1):
+                baseline = {i: float(i >= fixes) for i in range(cases)}
+                if release_gate(baseline, dict.fromkeys(baseline, 1.0), 0.05)["status"] == "PASS":
+                    return fixes
+
+        self.assertEqual([fixes_needed(n) for n in (50, 85, 86)], [2, 1, 0])
+
     def test_benjamini_hochberg_keeps_leads_that_holm_drops(self):
         _, benjamini_hochberg, _ = self._gate_rules()
         holm, *_ = self._comparison()
         p_values = {f"m{i}": 0.5 + i / 100 for i in range(19)} | {"accuracy": 0.004}
 
         self.assertEqual(benjamini_hochberg(p_values), ["accuracy"])
+        with self.assertRaisesRegex(ValueError, "not measured"):
+            benjamini_hochberg({"accuracy": 0.5, "format": float("nan"), "quality": 0.0001})
         self.assertEqual(holm(p_values, alpha=0.05), [])
 
     def test_early_stop_needs_evidence_and_ignores_balanced_flips(self):
         *_, early_stop = self._gate_rules()
 
-        self.assertFalse(early_stop(0, 0)[0])
-        self.assertFalse(early_stop(30, 30)[0])
-        self.assertFalse(early_stop(0, 40)[0])
-        self.assertTrue(early_stop(12, 0)[0])
-        self.assertTrue(early_stop(5000, 100)[0])
+        self.assertFalse(early_stop(0, 0, 0)[0])
+        self.assertFalse(early_stop(30, 30, 500)[0])
+        self.assertFalse(early_stop(0, 40, 0)[0])
+        self.assertTrue(early_stop(12, 0, 0)[0])
+        self.assertTrue(early_stop(5000, 100, 0)[0])
+
+    def test_early_stop_evidence_is_a_fair_bet_against_the_margin(self):
+        *_, early_stop = self._gate_rules()
+        stakes = (0.1, 0.3, 0.5, 0.7, 0.9)
+
+        for margin in (0.0, 0.03, 0.10):
+            # One case multiplies the stake by 1 + b * (-margin - change), and
+            # the evidence is the average over the five stakes.
+            changes = [-1] * 14 + [1] * 3 + [0] * 60
+            expected = sum(
+                prod(1 + b / (1 + margin) * (-margin - change) for change in changes)
+                for b in stakes) / 5
+            stop, evidence = early_stop(14, 3, 60, margin=margin)
+            self.assertAlmostEqual(evidence, expected, places=9)
+            self.assertEqual(stop, expected >= 20)
+
+            # If the true drop equals the margin, the stake does not grow on average.
+            worse, better = 0.10 + margin, 0.10
+            average = sum(chance * early_stop(*case, margin=margin)[1] for chance, case in (
+                (worse, (1, 0, 0)), (better, (0, 1, 0)), (1 - worse - better, (0, 0, 1))))
+            self.assertAlmostEqual(average, 1.0, places=9)
+
+    def test_early_stop_and_the_gate_agree_about_an_accepted_drop(self):
+        *_, early_stop = self._gate_rules()
+
+        def share_stopped(drop, margin, runs=150, cases=1000):
+            rng, stopped = random.Random(1), 0
+            for _ in range(runs):
+                worse = better = 0
+                for case in range(1, cases + 1):
+                    draw = rng.random()
+                    better += draw < 0.075 - drop / 2
+                    if draw > 1 - (0.075 + drop / 2):
+                        worse += 1
+                        if early_stop(worse, better, case - worse - better, margin)[0]:
+                            stopped += 1
+                            break
+            return stopped / runs
+
+        self.assertLess(share_stopped(drop=0.03, margin=0.05), 0.05)
+        self.assertGreater(share_stopped(drop=0.03, margin=0.0), 0.30)
+        self.assertGreater(share_stopped(drop=0.10, margin=0.05), 0.85)
+
+    @unittest.skipIf(find_spec("scipy") is None, "needs numpy and scipy")
+    def test_a_total_collapse_is_a_regression(self):
+        (comparator_class,) = load_symbols(self.README, "StatisticalEvalComparator")
+        import numpy
+        from scipy import stats
+
+        comparator_class.compare_means.__globals__.update(np=numpy, stats=stats)
+
+        def conclude(current, baseline):
+            with numpy.errstate(all="ignore"):
+                return comparator_class().compare_means(current, baseline)
+
+        collapse = conclude([0.0] * 50, [1.0] * 50)
+        self.assertEqual(collapse["conclusion"], "significant_regression")
+        self.assertTrue(collapse["is_significant"])
+        self.assertEqual(conclude([1.0] * 50, [0.0] * 50)["conclusion"], "significant_improvement")
+        self.assertEqual(conclude([0.0] * 5, [1.0] * 5)["conclusion"], "cannot_tell")
+        self.assertEqual(conclude([1.0] * 50, [1.0] * 50)["conclusion"], "cannot_tell")
+        self.assertEqual(conclude([0.0], [1.0])["conclusion"], "cannot_tell")
+        self.assertEqual(
+            conclude([float("nan")] + [1.0] * 49, [0.0, 0.0] + [1.0] * 48)["conclusion"], "cannot_tell")
+        self.assertEqual(conclude([0.0] * 9 + [1.0] * 41, [1.0] * 50)["conclusion"], "significant_regression")
+        self.assertEqual(conclude([0.0, 1.0] * 25, [1.0, 0.0] * 25)["conclusion"], "not_significant")
+
+    def _inspect_scores(self, *logs, scorer="match"):
+        _, case_scores = load_symbols(
+            self.README,
+            "as_number",
+            "case_scores",
+            namespace={
+                "sys": sys,
+                "list_eval_logs": lambda folder: [
+                    SimpleNamespace(name=f"{folder}/{i}.eval", log=item) for i, item in enumerate(logs)
+                ],
+                "read_eval_log": lambda info: info.log,
+            },
+        )
+        return case_scores("logs", scorer)
+
+    @staticmethod
+    def _inspect_log(value="C", status="success", **sample):
+        sample = {
+            "id": 1, "input": "2 + 2?", "error": None, "invalidation": None,
+            "scores": {"match": SimpleNamespace(value=value)},
+        } | sample
+        return SimpleNamespace(
+            status=status, eval=SimpleNamespace(task="qa"), samples=[SimpleNamespace(**sample)])
 
     def test_inspect_gate_stops_when_a_case_was_not_measured(self):
-        def log(status="success", **sample):
-            sample = {"id": 1, "error": None, "scores": {"match": SimpleNamespace(value="C")}} | sample
-            return SimpleNamespace(
-                status=status,
-                eval=SimpleNamespace(task="qa"),
-                samples=[SimpleNamespace(**sample)],
-            )
+        log, scores = self._inspect_log, self._inspect_scores
 
-        def scores(*logs, scorer="match"):
-            (case_scores,) = load_symbols(
-                self.README,
-                "case_scores",
-                namespace={
-                    "sys": sys,
-                    "list_eval_logs": lambda folder: [
-                        SimpleNamespace(name=f"{folder}/{i}.eval", log=item) for i, item in enumerate(logs)
-                    ],
-                    "read_eval_log": lambda info: info.log,
-                    "value_to_float": lambda: {"C": 1.0, "I": 0.0}.get,
-                },
-            )
-            return case_scores("logs", scorer)
-
-        wrong = {"match": SimpleNamespace(value="I")}
-        self.assertEqual(scores(log(), log(scores=wrong)), {("qa", 1): 0.5})
-        for logs in ([], [log(status="error")], [log(scores=None)], [log(error="timeout")]):
+        self.assertEqual(scores(log("C"), log("I")), {("qa", 1, "2 + 2?"): 0.5})
+        self.assertEqual(scores(log(0.25)), {("qa", 1, "2 + 2?"): 0.25})
+        for logs in ([], [log(status="error")], [log(scores=None)], [log(error="timeout")],
+                     [log(invalidation="wrong label")]):
             with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
                 scores(*logs)
         with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
             scores(log(), scorer="mtach")
+        # Inspect's own converter turns each of these into 0 and goes on.
+        for value in ({"accuracy": 1.0, "tone": 0.5}, "fail", "pass", [1.0], float("nan"), 87):
+            with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
+                scores(log(value))
+
+    def test_inspect_gate_never_pairs_two_different_questions(self):
+        release_gate, *_ = self._gate_rules()
+        chat = [SimpleNamespace(text="be brief"), SimpleNamespace(text="2 + 2?")]
+        before, after = self._inspect_log(), self._inspect_log(input="A new, easy question?")
+
+        with self.assertRaisesRegex(ValueError, "same cases"):
+            release_gate(self._inspect_scores(before), self._inspect_scores(after), margin=0.05)
+        self.assertEqual(
+            self._inspect_scores(self._inspect_log(input=chat)),
+            self._inspect_scores(self._inspect_log(input=list(chat))))
 
     def test_budget_counts_earlier_spend_and_rejects_unknown_suites(self):
         (manager_class,) = load_symbols(self.README, "CICDBudgetManager")
@@ -626,6 +863,38 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertTrue(report["is_flaky"])
         self.assertEqual(report["individual_runs"], [0.0, 1.0, 0.0, 1.0])
         self.assertNotIn("confidence", report)
+
+        detector = detector_class(variance_threshold=0.1)
+        replies = iter([1.0, None, 0.0, None, None, 1.0])
+        silent = SimpleNamespace(evaluate=lambda sample: {"score": next(replies)})
+        partly = detector.run_with_retries(silent, {"id": 1}, n_runs=3)
+        self.assertEqual((partly["mean_score"], partly["is_flaky"]), (0.5, True))
+        unknown = detector.run_with_retries(silent, {"id": 2}, n_runs=3)
+        self.assertIsNone(unknown["is_flaky"])
+
+        # Three pass/fail runs that disagree always average 0.33 or 0.67. The
+        # detector must still name the cause when it knows one.
+        row = {"id": 3, "variance": 0.22, "mean_score": 2 / 3}
+        rows = [row | {"judge_disagreement_rate": 0.9}, row | {"flags": ["ambiguous"]}, row, unknown]
+        self.assertEqual(
+            [case["reason"] for case in detector.identify_flaky_cases(rows)],
+            ["evaluator_instability", "ambiguous_input", "borderline_quality"])
+
+    def test_slack_message_names_the_check_that_did_not_run(self):
+        sent = []
+        (notifier_class,) = load_symbols(self.README, "SlackNotifier", namespace={
+            "os": SimpleNamespace(environ={}),
+            "requests": SimpleNamespace(post=lambda url, json: sent.append(json)),
+        })
+        results = {"suite": "core", "num_samples": 500, "duration_seconds": 1.0, "aggregated": {
+            "overall": {"score": None, "coverage": 0.75, "all_must_pass": True}}}
+        comparison = {"current_score": None, "baseline_score": 0.97, "passed": False,
+                      "regressions": [], "unmeasured": ["quality"]}
+
+        notifier_class("url", pass_threshold=0.85).notify_completion(results, comparison)
+
+        self.assertIn("*Not measured:* quality", str(sent[0]))
+        self.assertIn("❌", str(sent[0]))
 
 
 class PairwiseTournamentExampleTests(unittest.TestCase):
@@ -969,6 +1238,25 @@ class ShareOfCostExampleTests(unittest.TestCase):
 
         self.assertGreater(held / 400, 0.92)
 
+    def test_interval_ends_are_1_96_standard_errors_from_the_estimate(self):
+        # This is the definition of the Wilson interval. The standard error is
+        # taken at the end of the interval, not at the estimate.
+        p, (low, high) = type(self).share(self.traces, lambda t: t["x"], seed=3)
+
+        self.assertLess(low, p)
+        self.assertLess(p, high)
+        for end in (low, high):
+            self.assertAlmostEqual(abs(p - end) / sqrt(end * (1 - end) / 400), 1.96, places=9)
+
+    def test_up_to_5_percent_unclassified_is_accepted(self):
+        def verdicts(missing):
+            answers = iter([None] * missing + [True] * (400 - missing))
+            return lambda trace: next(answers)
+
+        self.assertEqual(type(self).share(self.traces, verdicts(20))[0], 1)
+        with self.assertRaises(ValueError):
+            type(self).share(self.traces, verdicts(21))
+
     def test_unclassified_traces_are_not_counted_as_no(self):
         with self.assertRaises(ValueError):
             type(self).share(self.traces, lambda t: True if t["x"] else None)
@@ -1174,6 +1462,16 @@ class EffortSweepExampleTests(unittest.TestCase):
         self.assertEqual(run["unmeasured"], {"refusal": 1, "max_tokens": 1})
         self.assertAlmostEqual(run["cost_usd"], 4 + 20, places=2)
 
+        def crash(text):
+            raise ConnectionError("the judge is down")
+
+        replies = iter([self._reply("end_turn", text="ok") for _ in range(4)])
+        checks = [crash, lambda text: None, lambda text: True, lambda text: False]
+        run = run_suite([{"id": i, "prompt": "p", "check": c} for i, c in enumerate(checks)], "low")
+        self.assertEqual(run["scores"], {2: 1, 3: 0})
+        self.assertEqual(run["unmeasured"], {"no verdict": 2})
+        self.assertEqual(run["coverage"], 0.5)
+
     def test_cheapest_level_stops_at_the_first_one_not_shown_to_be_good_enough(self):
         (release_gate,) = load_symbols(
             ROOT / "07-cicd-integration" / "README.md",
@@ -1200,6 +1498,14 @@ class EffortSweepExampleTests(unittest.TestCase):
         self.assertEqual(cheapest([top, run("high", 20, coverage=0.7)], 0.05), "max")
         self.assertIsNone(cheapest([run("max", 20, coverage=0.7), run("high", 20)], 0.05))
 
+        # `high` declines 5% of the cases and answers the rest as well as `max` does.
+        # On the shared cases it would pass. As something to ship, it is worse.
+        full = {"effort": "max", "coverage": 1.0, "scores": {i: 1 for i in range(1000)}}
+        shy = {"effort": "high", "coverage": 0.95, "scores": {i: 1 for i in range(950)}}
+        shared = {i: 1.0 for i in range(950)}
+        self.assertEqual(release_gate(shared, shared, 0.01)["status"], "PASS")
+        self.assertEqual(cheapest([full, shy], 0.01), "max")
+
     def test_judge_gives_a_verdict_only_when_the_reply_finished(self):
         def verdict_for(reply):
             client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kwargs: reply))
@@ -1222,6 +1528,68 @@ class EffortSweepExampleTests(unittest.TestCase):
             self.assertEqual((outcome, detail["reason"]), ("unmeasured", reason))
         outcome, detail = verdict_for(self._reply("refusal", category="bio"))
         self.assertEqual((outcome, detail["category"]), ("unmeasured", "bio"))
+
+        # An earlier text block can hold unfinished JSON. The verdict is in the last one.
+        two_blocks = finished("FAIL")
+        two_blocks.content.insert(0, SimpleNamespace(type="text", text='{"verdict": "PA'))
+        self.assertEqual(verdict_for(two_blocks)[0], "fail")
+        for unreadable in (self._reply("end_turn"), self._reply("end_turn", "I think it is fine.")):
+            outcome, detail = verdict_for(unreadable)
+            self.assertEqual((outcome, detail["reason"]), ("unmeasured", "no readable JSON"))
+
+    def test_report_reads_outcomes_that_were_saved_as_text(self):
+        Outcome, _, report = self._outcomes()
+        saved = ["pass", "pass", "fail", "unmeasured"]
+        self.assertEqual(report(saved), report([Outcome(value) for value in saved]))
+        self.assertIn("pass 66.7% on 3 measured", report(saved))
+        with self.assertRaises(ValueError):
+            report(["PASSED"])
+
+    @unittest.skipIf(find_spec("scipy") is None, "needs numpy and scipy")
+    def test_exact_interval_matches_its_definition(self):
+        from scipy.stats import beta
+
+        (interval,) = load_symbols(self.README, "clopper_pearson", namespace={"beta_dist": beta})
+
+        def at_least(k, n, p):
+            return sum(comb(n, i) * p**i * (1 - p) ** (n - i) for i in range(k, n + 1))
+
+        for k, n, conf in ((87, 100, 0.95), (1, 8, 0.95), (5, 40, 0.90), (59, 60, 0.99)):
+            low, high = interval(k, n, conf)
+            tail = (1 - conf) / 2
+            # At each end of the interval, a result this extreme has a chance of `tail`.
+            self.assertAlmostEqual(at_least(k, n, low), tail, places=9)
+            self.assertAlmostEqual(1 - at_least(k + 1, n, high), tail, places=9)
+            self.assertTrue(low < k / n < high)
+        self.assertEqual(interval(0, 50)[0], 0.0)
+        self.assertEqual(interval(50, 50)[1], 1.0)
+        self.assertAlmostEqual(interval(0, 50)[1], 1 - 0.025 ** (1 / 50), places=9)
+        self.assertAlmostEqual(interval(50, 50)[0], 0.025 ** (1 / 50), places=9)
+
+    @unittest.skipIf(find_spec("scipy") is None, "needs numpy and scipy")
+    def test_required_n_gives_the_power_that_it_promises(self):
+        (required_n,) = load_symbols(self.README, "required_n")
+
+        def power(p1, p2, n):
+            """Exact chance that the usual two-sided test sees the difference."""
+            def chances(p):
+                return [comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(n + 1)]
+
+            first, second, total = chances(p1), chances(p2), 0.0
+            for a, chance_a in enumerate(first):
+                for b, chance_b in enumerate(second):
+                    pooled = (a + b) / (2 * n)
+                    error = sqrt(2 * pooled * (1 - pooled) / n)
+                    if error and abs(a - b) / n > 1.959964 * error:
+                        total += chance_a * chance_b
+            return total
+
+        needed = required_n(0.85, 0.10)
+        self.assertEqual(needed, 250)
+        self.assertAlmostEqual(power(0.85, 0.75, needed), 0.80, delta=0.015)
+        self.assertLess(power(0.85, 0.75, needed * 7 // 10), 0.70)
+        self.assertGreater(required_n(0.85, 0.10, power=0.90), needed * 1.3)
+        self.assertGreater(required_n(0.85, 0.10, alpha=0.01), needed * 1.4)
 
     def test_fallback_answers_do_not_count_for_the_requested_model(self):
         Outcome, _, report = self._outcomes()

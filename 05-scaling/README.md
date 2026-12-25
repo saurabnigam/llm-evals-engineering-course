@@ -157,20 +157,23 @@ creating that 1,500-token cache entry costs 1,500 × $5/1M = $0.0075, once per
 5-minute TTL window — one call in that window gets none of the discount back;
 a thousand calls in the same window make the write cost negligible per call.
 
-**"40% less to run" — list price only explains half of it:**
+**"40% less to run": how much of it is price?**
 
 ```
-List price ratio (input and output alike):  $4/$5 = $20/$25 = 0.80   → a 20% cut
-Anthropic's claimed workload-cost ratio:                     0.60   → a 40% cut
-Unexplained remainder:                 0.60 / 0.80          = 0.75   → ~25% fewer
-                                                                        tokens/task
+Input, output, cache writes:   $4/$5 = $20/$25 = 0.80   → 20% cheaper
+Cache reads:                   $0.20/$0.50     = 0.40   → 60% cheaper
+
+Share of cache reads in your old bill:    0%     25%    50%    75%
+New cost as a share of the old cost:      0.80   0.70   0.60   0.50
 ```
 
-That 0.75 is **our arithmetic**, not a published figure — Anthropic states the
-"40% less... on typical workloads" line and the per-token prices separately and
-never reconciles them. One plausible source of the missing 25%: the API default
-`effort` dropped from `high` (Opus 5) to `medium` (Opus 5.5). Swap the model string without pinning `effort` and
-you're measuring two variables at once, not one.
+The table is **our arithmetic**: 0.80 − 0.40 × the share of cache reads. The
+[launch page](https://www.anthropic.com/claude-opus-5-5) says that cache reads make
+up most of the cost of agentic and coding work, and that the model also uses fewer
+tokens per task. So if cache reads were half of your old bill, the new prices alone
+save 40%. Without caching they save 20%. The API default `effort` also dropped from
+`high` (Opus 5) to `medium` (Opus 5.5). Swap the model string without pinning
+`effort` and you're measuring two variables at once, not one.
 
 **Lesson:** don't budget a migration from list price. Measure cost per usable
 verdict at a pinned effort level, with your actual cache-hit rate, on your
@@ -1258,10 +1261,10 @@ def judge(sample_input: str, sample_output: str) -> str:
                    "content": f"INPUT:\n{sample_input}\n\nOUTPUT:\n{sample_output}\n\n"
                               "Score per the rubric. Return JSON."}],
     )
-    if msg.stop_reason != "end_turn":  # refused or truncated: unmeasured
+    texts = [b.text for b in msg.content if b.type == "text"]   # skips thinking blocks
+    if msg.stop_reason != "end_turn" or not texts:  # refused or truncated: unmeasured
         raise RuntimeError(f"No usable verdict: {msg.stop_reason}")
-    # The first block can be a thinking block, so select by type.
-    return next(b.text for b in msg.content if b.type == "text")
+    return texts[-1]
 
 # First call:  1.25× input price on 12k system tokens + small user at full price.
 # Calls 2..N within 5 min: 10% of system token price + full user.

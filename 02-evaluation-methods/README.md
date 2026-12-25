@@ -434,9 +434,10 @@ class LLMJudge:
                            "effort": self.effort},
             messages=[{"role": "user", "content": prompt}],
         )
-        if r.stop_reason != "end_turn":   # refusal, max_tokens, schema failure
+        texts = [b.text for b in r.content if b.type == "text"]
+        if r.stop_reason != "end_turn" or not texts:   # refusal, max_tokens, schema failure
             return None       # UNMEASURED — not a FAIL. See Module 15 §15.4
-        return Verdict(**json.loads(next(b.text for b in r.content if b.type == "text")))
+        return Verdict(**json.loads(texts[-1]))        # an earlier block can hold unfinished JSON
 
 
 # Example usage — note one call per criterion, not one call for all of them
@@ -853,9 +854,10 @@ def grade(conversation: str, response: str) -> dict:
             messages=[{"role": "user", "content": GRADER.format(
                 criterion=c["text"], conversation=conversation,
                 response=response)}])
+        texts = [b.text for b in msg.content if b.type == "text"]
         results[c["id"]] = (
-            json.loads(next(b.text for b in msg.content if b.type == "text"))
-            if msg.stop_reason == "end_turn"      # else refused or cut off
+            json.loads(texts[-1])                 # the last block holds the finished JSON
+            if msg.stop_reason == "end_turn" and texts      # else refused or cut off
             else {"evidence": "", "met": "unknown"})
 
     graded  = [c for c in criteria if results[c["id"]]["met"] != "unknown"]
@@ -1469,10 +1471,10 @@ Models rate their own outputs higher.
 
 **Solution:** Use different models for generation and evaluation.
 
-### Pitfall 3: Style Bias (the verbosity story, revised)
-The classic claim was "longer responses get higher scores." The 2026 picture is subtler: a systematic evaluation of bias mitigations ([Judging the Judges, arXiv 2604.23178](https://arxiv.org/html/2604.23178)) found **style/formatting bias is the most robust bias across models (severity 0.76–0.92)** — and, notably, all five tested judge models preferred *concise* responses over padded ones. The bias is toward confident, well-formatted, list-heavy *style*, not raw length.
+### Pitfall 3: Style and Length Bias
+Many judges prefer a formatted answer to a plain one with the same content. In a 2026 test of five judge models, this was the largest bias: +0.40 to +0.76 for four judges and +0.10 for GPT-4o, on a scale from −1 to 1 ([Judging the Judges, arXiv 2604.23178](https://arxiv.org/abs/2604.23178), version 2). Length was different. Llama 3.3-70B and both Gemini 2.5 judges preferred the longer, padded answer (+0.24 to +0.44). GPT-4o was close to neutral, and Claude Sonnet 4 slightly preferred the shorter one (−0.12). Module 01 §1.4d has the full table.
 
-**Solution:** Anchor rubric criteria to content ("states X", "cites Y"), not presentation; strip or normalize formatting before judging where feasible; check judge agreement separately on style-mismatched pairs.
+**Solution:** Anchor rubric criteria to content ("states X", "cites Y"), not presentation; strip or normalize formatting before judging where feasible. Test your own judge on two kinds of pairs: the same content with and without Markdown, and the same content short and padded.
 
 ### Pitfall 4: Annotator Fatigue
 Human annotators lose focus over time.
@@ -1962,9 +1964,10 @@ def judge_once(user, a, b):
         messages=[{"role": "user",
                    "content": JUDGE_PROMPT.format(user=user, a=a, b=b)}],
     )
-    if msg.stop_reason != "end_turn":
+    texts = [b.text for b in msg.content if b.type == "text"]
+    if msg.stop_reason != "end_turn" or not texts:
         return None                               # refused or cut off
-    return json.loads(next(b.text for b in msg.content if b.type == "text"))["winner"]
+    return json.loads(texts[-1])["winner"]        # the last block holds the finished JSON
 
 def pairwise(user, a, b):
     """Run BOTH orderings; only count agreements as a real win."""

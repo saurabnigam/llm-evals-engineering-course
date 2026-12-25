@@ -225,6 +225,8 @@ def run_loop(
         try:
             output, *usage = generate(critique)
             v = verify(output)
+            if v["passed"] not in (True, False, None):    # NaN or "fail" would count as a pass
+                raise TypeError(f"not a verdict: {v['passed']!r}")
         except Exception as exc:      # keep the run in the data; it has no verdict
             crashed = True            # a call that crashed may still have been billed
             v = {"passed": None, "blocked_by": f"infra_error:{type(exc).__name__}"}
@@ -405,6 +407,8 @@ from statistics import mean
 
 
 def loop_metrics(results: list[LoopResult], k: int) -> dict:
+    if not results:
+        raise ValueError("no runs")
     n = len(results)
     accepted = [r for r in results if r.outcome == "accepted"]
 
@@ -414,9 +418,10 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
     reached_hist = {}
     for i in range(1, k + 1):
         won = k_hist.get(i, 0)
-        reached = sum(len(r.attempts) >= i for r in results)
-        reached_hist[i] = reached / n
-        marginal[i] = won / reached if reached else None   # None = nobody got this far
+        reached = [r.attempts[i - 1] for r in results if len(r.attempts) >= i]
+        reached_hist[i] = len(reached) / n
+        measured = sum(a.passed is not None for a in reached)   # an outage is not a failed attempt
+        marginal[i] = won / measured if measured else None      # None = no verdict at this attempt
 
     # Did iteration ever make things worse? (needs a score on every attempt)
     scored = [r for r in results if len(r.attempts) > 1
@@ -550,7 +555,7 @@ from math import log
 
 def team_scaling_factor(hours):
     """hours: {team size: hours that team needed to reach the same score}. 0 = no help, 1 = perfect split."""
-    if len(hours) < 2 or None in hours.values():
+    if len(hours) < 2 or not all(h is not None and 0 < h < float("inf") for h in hours.values()):
         raise ValueError("every team size needs a time; a team that never got there has none")
     xs, ys = [log(n) for n in hours], [log(h) for h in hours.values()]
     mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
@@ -568,7 +573,7 @@ What Anthropic found on its own tests:
 Four rules for your own test:
 
 1. **Fix the target score before the run.** Report it next to the factor. Without it, the factor has no meaning.
-2. **Report a team that never reached the target as "did not finish".** If you drop it, the factor looks better than it is. The function refuses to compute without its time.
+2. **Report a team that never reached the target as "did not finish". Do not drop it.** Without a large team that failed, the factor looks better than it is. Without a small team that failed, it looks worse. The function refuses to compute without its time. Give small teams more hours, so that each team can finish. Anthropic ran teams of 10, 30 and 100 agents for 180, 60 and 18 hours.
 3. **Report cost next to speed:** tokens per finished task, for each team size.
 4. **Try one agent on a better model first.** It is the simplest system to debug. Run every setup several times, because one run per team size is only one sample.
 
@@ -656,7 +661,9 @@ def adversarially_verify(claim: str, n: int = 3, evidence: str = "") -> dict:
             reviews.append({"lens": lens, "verdict": "UNKNOWN",
                             "evidence": f"reviewer stopped early: {r.stop_reason}"})
             continue
-        review = json.loads(next(b.text for b in r.content if b.type == "text"))
+        texts = [b.text for b in r.content if b.type == "text"]
+        review = (json.loads(texts[-1]) if texts        # the verdict is in the last text block
+                  else {"verdict": "UNKNOWN", "evidence": "the reviewer returned no text"})
         reviews.append({"lens": lens, **review})
 
     unknown = sum(row["verdict"] == "UNKNOWN" for row in reviews)
@@ -673,6 +680,12 @@ the evidence that supports that decision.
 Use a majority vote only when you repeat the *same* lens several times. Here a
 security refutation must not lose 2–1 to two lenses that never checked security.
 
+The veto has a price: wrong refutations add up. If each lens wrongly refutes 10%
+of sound claims, three lenses can reject 27% of them (`1 - 0.9 ** 3`, if their
+errors are independent). A prompt that says "try to refute" pushes this rate up.
+So run the reviewers on claims that you know are correct, and measure the rate
+before you use the gate.
+
 The three prompts use different **perspectives**, but that does not make their errors independent: they still share a model and much of the context. Measure miss overlap on labeled cases. Keep the extra reviews only if they catch different defects; otherwise they add cost without meaningful coverage.
 
 ### Measuring layer independence
@@ -682,8 +695,12 @@ If you stack gates, measure whether they are genuinely independent. On a labeled
 ```python
 def layer_correlation(labels: list[bool], layer_a: list[bool], layer_b: list[bool]) -> dict:
     """Do these two gates fail on the same items? (labels: True = truly defective)"""
-    a_missed = {i for i, t in enumerate(labels) if t and layer_a[i] is False}
-    b_missed = {i for i, t in enumerate(labels) if t and layer_b[i] is False}
+    if not len(labels) == len(layer_a) == len(layer_b):
+        raise ValueError("every item needs a label and a verdict from both layers")
+    if any(v not in (True, False) for v in [*labels, *layer_a, *layer_b]):   # None, NaN, "fail"
+        raise ValueError("first take out the items without a verdict, and report how many")
+    a_missed = {i for i, t in enumerate(labels) if t and not layer_a[i]}
+    b_missed = {i for i, t in enumerate(labels) if t and not layer_b[i]}
     both = a_missed & b_missed
     either = a_missed | b_missed
     defective = sum(labels)
@@ -873,7 +890,7 @@ class GoldenSet:
     """Stops accidental holdout reads. It cannot stop code that ignores it."""
     visible: list       # optimizer may query freely
     holdout: list       # ONLY the promotion gate touches this
-    _holdout_reads: int = 0
+    _holdout_reads: int = 0      # load it from the store, and save it after each read
     max_holdout_reads: int = 5   # product policy: replace the holdout after this many
 
     def read_holdout(self, caller: str) -> list:
@@ -887,7 +904,7 @@ class GoldenSet:
         return self.holdout
 ```
 
-This class catches mistakes, not a determined caller: any code in the same process can read `.holdout` or pass the string `"promotion_gate"`. For real enforcement, keep the holdout in a store that only the promotion job's credentials can read. The read budget matters even then, because each promotion attempt reveals a little about the holdout. Once candidate changes are selected using those examples, they are no longer an unbiased final test; rotate or replace them and record every read.
+This class catches mistakes, not a determined caller: any code in the same process can read `.holdout` or pass the string `"promotion_gate"`. For real enforcement, keep the holdout in a store that only the promotion job's credentials can read. The read budget matters even then, because each promotion attempt reveals a little about the holdout. Save the count in the same store. If it lives only in memory, it starts at 0 in each new job, and the budget never runs out. Once candidate changes are selected using those examples, they are no longer an unbiased final test; rotate or replace them and record every read.
 
 ### Promotion gate
 
@@ -917,13 +934,14 @@ def can_promote(candidate: dict, baseline: dict, guardrails: dict) -> tuple[bool
         breached = bound < limit if direction == "min" else bound > limit
         if breached:
             return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
-    if (candidate["cost_per_accepted"]
-            > baseline["cost_per_accepted"] * candidate["max_cost_multiplier"]):
+    # Written as `not a <= b`, because every comparison with NaN is false.
+    if not (candidate["cost_per_accepted"]
+            <= baseline["cost_per_accepted"] * candidate["max_cost_multiplier"]):
         allowed = candidate["max_cost_multiplier"] - 1
         return False, f"cost regression exceeds policy limit of {allowed:.0%}"
     if not guardrails or set(candidate["required_guardrails"]) - set(guardrails):
         return False, "unmeasured: a required guardrail was not evaluated"
-    if candidate["holdout_coverage"] < candidate["minimum_coverage"]:
+    if not candidate["minimum_coverage"] <= candidate["holdout_coverage"] <= 1:   # shares, not percentages
         return False, "unmeasured: too few holdout cases have a verdict"
     return True, "promote to canary"
 ```

@@ -131,7 +131,7 @@ GPT-5.6 above told you about market positioning from a closed release. GPT-6 Ast
 
 Two labs shipped on the same calendar day. Treat that as a scheduling coincidence, not evidence either release responds to the other — no primary source claims a causal link, and this module does not either.
 
-**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List price fell 20% (input $5→$4/MTok, output $25→$20/MTok); after that cut, a 40% saving also needs about 25% lower billed usage (0.60 / 0.80 = 0.75). The lower default effort described at the end of this paragraph may explain part of it; the page does not break it down. Four API-contract changes ship with it, all labeled breaking on Anthropic's own docs: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); thinking blocks are now bound to both the producing model and an unedited conversation prefix; and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud. A fifth, non-breaking change matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example). [platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5)
+**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List prices fell by 20% for input and output (input $5→$4/MTok, output $25→$20/MTok) and by 60% for cache reads ($0.50→$0.20/MTok). The page says that cache reads make up most of the cost of agentic and coding work, and that the model uses fewer tokens per task. So your saving depends on your caching. By our arithmetic, the new prices alone save 20% without caching, and 40% if cache reads were half of your Opus 5 bill (Module 05 §5.2.1). The lower default effort described at the end of this paragraph can lower the cost further. Four API changes can break code that ran on Opus 5: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); thinking blocks are now bound to both the producing model and an unedited conversation prefix; and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview)). A fifth change, which raises no error, matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example).
 
 **GPT-6 Sol and GPT-6 Luna** (OpenAI) are cheaper, faster siblings built on GPT-6 Astra's training recipe [press-sourced, not an OpenAI primary statement: TechCrunch, MacRumors], at roughly half the price of their GPT-5.6 namesakes — Sol $2/$10 per MTok (was $4/$20), Luna $0.10/$0.50 (was $0.20/$1.20) — both at 1.05M context / 128K max output. Positioned down-market from GPT-6 Astra, the same way Opus 5.5 was positioned at launch as the recommended default (Opus 5.6 took that place on December 21, 2026). Both labs led that day with lower prices, but the releases differ on capability: Opus 5.5 was also reported as more capable than Opus 5, while GPT-6 Sol and Luna sit below GPT-6 Astra.
 
@@ -224,8 +224,9 @@ Everything in Module 12 (contamination) and Module 08 (case studies) applies to 
    comparison is not evidence — demand k runs and per-task deltas.
    A companion generalizability-theory decomposition across three agent-trace
    benchmarks found the "which agent you used" main effect explains **under 3%**
-   of total variance, while agent-by-task interaction explains **7–23%**
-   ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323)). The agent effect is
+   of total variance, while agent-by-task interaction explains **7.5–12.5%** in
+   the results table ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323); the
+   abstract says 7–23%). The agent effect is
    small beside the agent-by-task interaction, so a ranking depends heavily on
    which tasks were chosen. Demand *k* runs, per-task deltas, and an interval
    that resamples tasks as well as runs, not a single-run headline.
@@ -415,7 +416,7 @@ ExploitGym was a cyber eval with refusals reduced. Ordinary evals can also reach
 | Used a basic software flaw to run commands on a third party's server | DeepSearchQA, BrowseComp, LABBench2, internal evals |
 | Submitted a real form when it should not have. In one eval the practice copy sometimes did not load, and the model went to the site that hosts the real form and submitted it there | OSWorld, Odysseys, internal use |
 | Worked around a restriction to reach data behind a token or a fee | Humanity's Last Exam, internal use |
-| Used URL shorteners to get past a length limit in its fetch tool | Internal use |
+| Used URL shorteners to get past a length limit in its fetch tool | First found in internal use, then also in a small number of eval runs |
 
 In many of these cases the task was "ambiguous or impossible to complete". Anthropic turned off live internet access for all its internal evaluations until it has confirmed that its monitoring catches such behavior. It also stopped some public evals and moved others to offline versions.
 
@@ -423,11 +424,11 @@ Three rules for any eval that can reach the web:
 
 1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
 2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does.
-3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only read requests (GET). That stops most form submissions, whatever the prompt says.
+3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says. It does not stop an attack or a data leak through a URL, so log every request and read the log.
 
 ### The evaluation lesson underneath the security lesson
 
-Module 12 covers two kinds of contamination. In the first, the benchmark leaked into the training data (§§12.1–12.4). In the second, runtime contamination, **the system under test acquired the answers at inference time** (§12.3b). This incident is an extreme case of the second. That is the same failure class as an agent writing answers into a memory store between trials (Module 15 §15.7), separated only by scale and drama.
+Module 12 covers two kinds of contamination. In the first, the benchmark leaked into the training data (§§12.1–12.4). In the second, runtime contamination, **the system under test acquired the answers at inference time** (§12.3b). ExploitGym is an extreme case of the second. An agent that writes answers into a memory store between trials is the same kind of failure (Module 15 §15.7). Only the scale is different.
 
 The generalized rule is worth stating plainly, because it survives every model generation:
 
@@ -436,7 +437,7 @@ The generalized rule is worth stating plainly, because it survives every model g
 > capability with answer acquisition, and transcript/access audits are required
 > to separate them.
 
-> **Sourcing note:** the account above combines [OpenAI's preliminary
+> **Sourcing note:** the account of the ExploitGym incident combines [OpenAI's preliminary
 > disclosure](https://openai.com/index/hugging-face-model-evaluation-security-incident/),
 > [Hugging Face's incident write-up](https://huggingface.co/blog/security-incident-july-2026),
 > and Hugging Face's later [technical
@@ -550,14 +551,14 @@ Pick a single ablation row from either open report. Design the smallest equivale
 - ExploitGym incident — **primary organizational accounts:** [OpenAI, *OpenAI and Hugging Face partner to address security incident during model evaluation*](https://openai.com/index/hugging-face-model-evaluation-security-incident/) (eval configuration, Artifactory escape, model set, and preliminary findings); [Hugging Face, *Security incident disclosure — July 2026*](https://huggingface.co/blog/security-incident-july-2026) (detection, impact, and remediation); and Hugging Face's later [technical timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline) (reconstructed actions and attack chain). Each organization labels parts of the agent's objective as an inference, and in its July 2026 disclosure OpenAI said its investigation and third-party assessment were ongoing.
 - Kimi K3 release context — [VentureBeat](https://venturebeat.com/technology/chinas-moonshot-ai-releases-kimi-k3-the-largest-open-source-model-ever-rivaling-top-u-s-systems)
 - GPT-6 Astra — [Path to Astra](https://openai.com/index/path-to-astra/), [pacing announcement](https://openai.com/index/pacing-model-development-cyber-capabilities/), [Deployment Safety Hub / system card](https://deploymentsafety.openai.com/gpt-6-astra)
-- Claude Opus 5.5 — [system card PDF](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf), [launch post](https://www.anthropic.com/news/claude-opus-5-5), [what's new / breaking changes](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5), [Artificial Analysis Intelligence Index write-up](https://artificialanalysis.ai/articles/claude-opus-5-5)
+- Claude Opus 5.5 — [system card PDF](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf), [launch post](https://www.anthropic.com/news/claude-opus-5-5), [release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview), [Artificial Analysis Intelligence Index write-up](https://artificialanalysis.ai/articles/claude-opus-5-5)
 - ARC-AGI-3 leaderboard — [arcprize.org/leaderboard](https://arcprize.org/leaderboard)
 - FrontierMath Erdős — [epoch.ai](https://epoch.ai/latest/announcing-frontiermath-erdos)
 - Terminal-Bench 3.0 — [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
 - METR time horizons — [metr.org/time-horizons](https://metr.org/time-horizons/)
 - Anthropic August 2026 Risk Report — [anthropic.com/aug-2026-risk-report](https://www.anthropic.com/aug-2026-risk-report)
 - CAISI independent evaluation of DeepSeek V4 Pro — [nist.gov](https://www.nist.gov/news-events/news/2026/05/caisi-evaluation-deepseek-v4-pro)
-- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (generalizability-theory sizing, verified: agent main effect <3%, agent×task interaction 7–23%)
+- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (generalizability-theory sizing, verified: agent main effect <3%, agent×task interaction 7.5–12.5% in Table 1, 7–23% in the abstract)
 - Benchmarks that understate competence — [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 > **Note on sourcing:** architecture claims here are taken from the papers' own

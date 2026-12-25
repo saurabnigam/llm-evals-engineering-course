@@ -57,8 +57,9 @@ def load_example_function(name: str):
     return load_example_symbols(name)[0]
 
 
-def attempt(score: float = 1.0):
+def attempt(score: float = 1.0, passed: bool | None = False):
     return SimpleNamespace(
+        passed=passed,
         input_tokens=1_000,
         cache_read_tokens=0,
         cache_creation_5m_tokens=0,
@@ -72,7 +73,10 @@ def result(outcome: str, accepted_at: int | None, attempts: int):
     return SimpleNamespace(
         outcome=outcome,
         accepted_at=accepted_at,
-        attempts=[attempt() for _ in range(attempts)],
+        attempts=[
+            attempt(passed=None if outcome in ("unmeasured", "error") and i == attempts else i == accepted_at)
+            for i in range(1, attempts + 1)
+        ],
         cost_usd=0.01 * attempts,
     )
 
@@ -125,6 +129,24 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
 
         self.assertEqual(adversarially_verify("claim")["status"], "FAIL")
 
+    def test_review_is_read_from_the_last_text_block(self):
+        def text(body):
+            return SimpleNamespace(type="text", text=body)
+
+        def verify(*blocks):
+            function = load_example_function("adversarially_verify")
+            reply = SimpleNamespace(stop_reason="end_turn", content=list(blocks))
+            function.__globals__.update({
+                "MODEL": "test-model", "REFUTE_SCHEMA": {}, "json": json,
+                "client": SimpleNamespace(
+                    messages=SimpleNamespace(create=lambda **kwargs: reply)),
+            })
+            return function("claim", n=1)["status"]
+
+        final = text(json.dumps({"verdict": "REFUTED", "evidence": "e"}))
+        self.assertEqual(verify(text('{"verdict": "NOT_REF'), final), "FAIL")
+        self.assertEqual(verify(), "UNMEASURED")
+
 
 class LoopMetricsExampleTests(unittest.TestCase):
     def test_marginal_yield_uses_only_runs_that_reached_the_attempt(self):
@@ -142,6 +164,20 @@ class LoopMetricsExampleTests(unittest.TestCase):
         self.assertEqual(metrics["accepted_at"], {1: 1 / 3, 2: 1 / 3})
         self.assertEqual(metrics["reached_attempt"], {1: 1.0, 2: 1 / 3})
         self.assertEqual(metrics["marginal_yield"][2], 1.0)
+
+    def test_an_outage_is_not_a_failed_attempt(self):
+        loop_metrics = load_example_function("loop_metrics")
+        runs = [result("accepted", 2, 2)] * 5 + [result("error", None, 2)] * 5
+        metrics = loop_metrics(runs, k=2)
+        self.assertEqual(metrics["reached_attempt"][2], 1.0)
+        self.assertEqual(metrics["marginal_yield"], {1: 0.0, 2: 1.0})
+        self.assertEqual(metrics["accepted_by_k"], 0.5)      # a lower bound: 5 runs have no verdict
+        self.assertEqual(metrics["error_rate"], 0.5)
+
+        silent = loop_metrics([result("unmeasured", None, 1)] * 4, k=1)
+        self.assertIsNone(silent["marginal_yield"][1])
+        with self.assertRaisesRegex(ValueError, "no runs"):
+            loop_metrics([], k=3)
 
     def test_metrics_include_preflight_exhaustion_with_zero_attempts(self):
         """Budget-blocked runs belong in rates even though they have no attempt 1."""
@@ -290,6 +326,12 @@ class LoopOutcomeExampleTests(unittest.TestCase):
         self.assertEqual(result.outcome, "unmeasured")
         self.assertEqual(len(result.attempts), 1)
 
+    def test_only_a_real_verdict_can_accept_an_output(self):
+        for reply in (None, {}, {"passed": float("nan")}, {"passed": "fail"}, {"passed": "PASS"}):
+            run = self.run_with(lambda output, reply=reply: reply)
+            self.assertEqual((run.outcome, run.accepted_at), ("error", None), reply)
+            self.assertEqual([a.passed for a in run.attempts], [None])
+
     def test_crashed_verifier_keeps_the_run_and_its_spend(self):
         def verify(output):
             raise TimeoutError("judge timed out")
@@ -329,6 +371,15 @@ class LayerCorrelationExampleTests(unittest.TestCase):
         overlap = layer_correlation(labels, layer_a, layer_b)
 
         self.assertAlmostEqual(overlap["miss_jaccard"], 1 / 3)
+
+    def test_a_missing_verdict_is_not_a_catch(self):
+        layer_correlation = load_example_function("layer_correlation")
+        for missing in (None, float("nan"), "fail"):
+            with self.assertRaisesRegex(ValueError, "without a verdict"):
+                layer_correlation([True] * 4, [False, missing, missing, missing], [True] * 4)
+        with self.assertRaisesRegex(ValueError, "both layers"):
+            layer_correlation([True] * 4, [False] * 3, [True] * 4)
+        self.assertEqual(layer_correlation([1, 1], [0, 1], [1, 1])["a_miss_rate"], 0.5)
 
     def test_all_clean_labels_are_unmeasured(self):
         """With no true defects in the slice, a miss rate was never measured."""
@@ -416,6 +467,10 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run(good, holdout_score=nan, holdout_delta_ci_low=nan))
         self.assertFalse(run({"complaints": (0.40, 0.01, "max")}))
         self.assertFalse(run(good, holdout_coverage=0.5))
+        self.assertFalse(run(good, holdout_coverage=nan))        # 0 / 0 in pandas and numpy
+        self.assertFalse(run(good, holdout_coverage=10))         # 10%, written as a percentage
+        self.assertFalse(run(good, minimum_coverage=nan))
+        self.assertFalse(run(good, max_cost_multiplier=nan))
 
     def test_team_scaling_factor(self):
         factor = load_example_function("team_scaling_factor")
@@ -424,7 +479,8 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertAlmostEqual(factor({1: 8, 2: 4, 4: 2}), 1.0)
         self.assertAlmostEqual(factor({1: 8, 2: 8, 4: 8}), 0.0)
         self.assertLess(factor({1: 8, 4: 10}), 0)
-        for unusable in ({10: 5}, {10: 5, 100: None}):
+        for unusable in ({10: 5}, {10: 5, 100: None}, {10: 5, 100: float("nan")},
+                         {10: 5, 100: float("inf")}, {10: 5, 100: 0}):
             with self.assertRaises(ValueError):
                 factor(unusable)
 

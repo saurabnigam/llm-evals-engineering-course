@@ -1061,8 +1061,8 @@ def accuracy_evaluator(run, example) -> dict:
     if prediction is None or not reference:
         return {"key": "accuracy", "score": None, "comment": "UNMEASURED: no output or no reference"}
     
-    # Match whole words, so that "14" or "4.5" does not count as "4"
-    pattern = rf"(?<![\w.]){re.escape(reference)}(?!\w|\.\d)"
+    # Match whole words, so that "14", "4.5", "4,000" or "-4" does not count as "4"
+    pattern = rf"(?<![\w.,-]){re.escape(reference)}(?!\w|[.,]\d)"
     score = 1.0 if re.search(pattern, prediction, re.IGNORECASE) else 0.0
     
     return {

@@ -277,8 +277,11 @@ def reliability_report(trial_results: list[dict], k: int,
     trial_results: [{"task_id": "t1", "success": True}, ...]
     Uses ALL trials per task, not just the first k.
     Pass expected_task_ids: a task whose trials all crashed leaves no rows, so
-    without this list it disappears and the averages rise. Rerun crashed trials;
-    do not log them as successes or failures.
+    without this list it disappears and the averages rise.
+    Did the harness, the network or the grader crash? Then the trial was not
+    measured: rerun it. Did the agent cause the crash (it broke its sandbox, never
+    stopped, or ran out of time or turns)? Then log success=False. If you rerun
+    those trials until one works, you hide real failures.
     """
     if k <= 0:
         raise ValueError("k must be a positive integer")
@@ -514,11 +517,23 @@ broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
 | Bias | What it looks like | Mitigation |
 |------|--------------------|------------|
 | **Position bias** | Prefers the response shown first (or last) in pairwise comparisons | Randomize order; run both orderings and require agreement; report tie rate |
-| **Verbosity bias** | Rates longer / more elaborate responses higher even when content is equal — *but see the 2026 revision below* | Match lengths; penalize unjustified length in the rubric; use a length-controlled paired baseline |
+| **Verbosity bias** | Rates longer / more elaborate responses higher even when content is equal. *The size and the direction depend on the judge (see below)* | Match lengths; penalize unjustified length in the rubric; use a length-controlled paired baseline |
 | **Style / formatting bias** | Rewards confident tone, headers, and bullet-heavy formatting over plain-but-correct prose | Explicit rubric criteria for substance; strip or normalize formatting before judging |
 | **Self-enhancement bias** | May prefer responses produced by the same model family | Measure the effect on human-labeled data; a diverse panel (PoLL — Verga et al. 2024, [arXiv:2404.18796](https://arxiv.org/abs/2404.18796)) can be one mitigation |
 
-**The 2026 revision:** a systematic evaluation of bias mitigations (["Judging the Judges"](https://arxiv.org/html/2604.23178), 2026) found **style/formatting bias is the most robust bias across models (severity 0.76–0.92)** — and, surprisingly, all five judge models tested preferred *concise* responses over padded ones. In that study the older "longer scores higher" pattern did not hold for the five judges tested, while a bias toward polished, confident *presentation* did. Your judge may differ. Don't fight last year's bias: measure which biases *your* judge actually has against *your* data.
+**What a 2026 test found.** ["Judging the Judges"](https://arxiv.org/abs/2604.23178) (version 2, June 2026) tested five judge models on controlled pairs:
+
+| Judge | Prefers Markdown over plain prose with the same content | Prefers the longer, padded answer |
+|---|---|---|
+| Gemini 2.5 Pro | +0.76 | +0.40 |
+| Gemini 2.5 Flash | +0.72 | +0.24 |
+| Claude Sonnet 4 | +0.68 | −0.12 |
+| Llama 3.3-70B | +0.40 | +0.44 |
+| GPT-4o | +0.10 | −0.04 |
+
+The scale runs from −1 to 1, and 0 means no preference. **Formatting was the largest bias overall. The length bias changed its direction from judge to judge.** So a length control that one judge needs can be useless for another. Measure the biases of *your* judge on *your* data, and measure them again when you change the judge.
+
+One warning about sources: version 1 of this paper reported that all five judges preferred the shorter answer. The authors corrected the calculation, and the result for three of the five judges changed its sign. Check which version of a paper you quote.
 
 In the PoLL experiments, a panel of smaller judges matched or exceeded the tested single-judge baselines on several tasks at roughly one-seventh the cost of the GPT-4 comparator. That is a result for those models, tasks, and prices—not a universal panel guarantee. Calibrate any proposed panel against your own human labels.
 
@@ -690,7 +705,7 @@ The right choice comes from the *cost asymmetry*:
 - **False negative** (missed escalation): furious customer, churn, possibly a regulatory complaint — expensive.
 - **False positive** (unnecessary escalation): a human agent spends two minutes confirming the bot could have handled it — cheap.
 
-So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. Do not apply the gate to the raw 90%. With only 50 escalation cases, 45/50 has a 95% Wilson interval of about 79% to 96%, so this test set cannot show that recall is at least 90%. Gate on the lower bound, and collect more escalation cases if it is too low. This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
+So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. Do not apply the gate to the raw 90%. With only 50 escalation cases, 45/50 has a 95% Wilson interval of about 79% to 96%, so this test set cannot show that recall is at least 90%. Gate on the lower bound, and choose the number of escalation cases before you run. With 50 cases, only a perfect 50 out of 50 passes this gate. A bot that really catches 95% passes it about 8% of the time with 50 cases, 70% with 200, and 81% with 250. Do not add cases and test again until the gate passes, because repeated looks raise the error rate (Module 07 §7.4.2b). This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
 
 ---
 

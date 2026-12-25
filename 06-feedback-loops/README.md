@@ -1421,7 +1421,8 @@ async def online_judge(trace_id: str, user: str, output: str, policy_context: st
                 f"<answer>{output}</answer>"}],
         )
         if msg.stop_reason == "end_turn":
-            row.update(json.loads(next(b.text for b in msg.content if b.type == "text")))
+            texts = [b.text for b in msg.content if b.type == "text"]
+            row.update(json.loads(texts[-1]))    # the last block holds the finished JSON
         else:
             row["reason"] = msg.stop_reason  # refused or truncated
     except Exception as exc:

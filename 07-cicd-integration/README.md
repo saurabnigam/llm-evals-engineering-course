@@ -248,8 +248,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       
+      # The suite step fails when a check gave no verdict. Report that run too.
       - name: Compare with baseline
         id: regression
+        if: ${{ !cancelled() }}
         run: |
           python scripts/compare_baseline.py \
             results/core.json \
@@ -257,7 +259,7 @@ jobs:
             --output comparison.json
       
       - name: Post results to PR
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         uses: actions/github-script@v7
         with:
           script: |
@@ -288,6 +290,7 @@ jobs:
             });
       
       - name: Fail on a shown regression or a missing metric
+        if: ${{ !cancelled() }}
         run: |
           python -c "import json,sys; c=json.load(open('comparison.json')); sys.exit(0 if c['passed'] else 1)"
       
@@ -343,6 +346,7 @@ jobs:
 import argparse
 import asyncio
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -524,7 +528,7 @@ class EvalRunner:
                     )
                     # Never cache a refusal, a timeout or an unreadable verdict:
                     # one bad judge call would become permanent.
-                    if score.get('score') is not None and score.get('passed') is not None:
+                    if self.is_measured(score):
                         self.cache[cache_key] = score
                 
                 sample_result['scores'][eval_name] = score
@@ -535,6 +539,17 @@ class EvalRunner:
                 print(f"  Progress: {i + 1}/{len(samples)}")
         
         return results
+    
+    @staticmethod
+    def is_measured(verdict: Optional[dict]) -> bool:
+        """A verdict needs a real score and a pass/fail decision.
+
+        NaN is not a score. One NaN would make the average NaN, and
+        `nan < threshold` is false, so the whole suite would pass.
+        """
+        score = (verdict or {}).get('score')
+        return (score is not None and math.isfinite(score)
+                and verdict.get('passed') is not None)
     
     def _aggregate_results(self, results: List[dict]) -> dict:
         """Compute aggregate metrics"""
@@ -550,9 +565,7 @@ class EvalRunner:
             measured_rows = [
                 r['scores'][eval_name]
                 for r in results
-                if eval_name in r['scores']
-                and r['scores'][eval_name].get('score') is not None
-                and r['scores'][eval_name].get('passed') is not None
+                if self.is_measured(r['scores'].get(eval_name))
             ]
             scores = [row['score'] for row in measured_rows]
             
@@ -591,16 +604,13 @@ class EvalRunner:
         case_verdicts = []
         for row in results:
             expected = [row['scores'].get(name) for name in self.evaluators]
-            if all(item is not None and item.get('passed') is not None for item in expected):
+            if all(map(self.is_measured, expected)):
                 case_verdicts.append(all(item['passed'] is True for item in expected))
         aggregated['overall']['pass_rate'] = (
             sum(case_verdicts) / len(case_verdicts) if case_verdicts else None
         )
         expected_measurements = len(results) * len(self.evaluators)
-        measured = sum(
-            1 for r in results for score in r['scores'].values()
-            if score and score.get('score') is not None and score.get('passed') is not None
-        )
+        measured = sum(self.is_measured(score) for r in results for score in r['scores'].values())
         aggregated['overall']['coverage'] = (
             measured / expected_measurements if expected_measurements else 0.0
         )
@@ -676,13 +686,15 @@ if __name__ == '__main__':
 import argparse
 import json
 import sys
-from math import ceil, sqrt
+from math import ceil, isfinite, sqrt
 from statistics import NormalDist
 from typing import Dict
 
 
 def holm(p_values: Dict[str, float], alpha: float = 0.025) -> list:
     """Metrics that still fail after correcting for testing many of them at once."""
+    if any(p != p for p in p_values.values()):       # NaN breaks the sort and hides real drops
+        raise ValueError("a p-value is NaN, so that metric was not measured")
     failed, ranked = [], sorted(p_values.items(), key=lambda item: item[1])
     for i, (name, p) in enumerate(ranked):
         if p > alpha / (len(ranked) - i):
@@ -728,16 +740,17 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
     """
     current_score = current['aggregated']['overall']['score']
     baseline_score = baseline['aggregated']['overall']['score']
-    if current_score is None or baseline_score is None:
-        raise ValueError(
-            "current and baseline must both contain measured overall scores"
-        )
+    if baseline_score is None:
+        raise ValueError("the baseline has no measured overall scores")
 
-    now = current['aggregated']['by_evaluator']
-    before = baseline['aggregated']['by_evaluator']
+    def measured(run):               # an average of NaN is not a measurement
+        return {name: m for name, m in run['aggregated']['by_evaluator'].items()
+                if isfinite(m['mean'])}
+
+    now, before = measured(current), measured(baseline)
     shared = sorted(set(now) & set(before))
     comparison = {
-        'current_score': current_score,
+        'current_score': current_score,      # None: an evaluator gave no verdict at all
         'baseline_score': baseline_score,
         'metrics': {},
         'regressions': [],
@@ -780,20 +793,24 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
             # Silence here teaches a team to believe every wiggle.
             comparison['indeterminate'].append({
                 'metric': name, **m,
-                'note': f"need ~{required_n(m['baseline'], abs(m['delta'])):,} cases to resolve this",
+                'note': f"need ~{required_n(m['baseline'], abs(m['delta']), metrics=len(shared)):,}"
+                        " cases to resolve this",
             })
 
     comparison['has_regressions'] = bool(comparison['regressions'])
-    comparison['passed'] = not comparison['regressions'] and not comparison['unmeasured']
+    comparison['passed'] = (current_score is not None and not comparison['regressions']
+                            and not comparison['unmeasured'])
     return comparison
 ```
 
 > ### ⚠️ Sizing your gate: two numbers that most CI configs mix up
 >
-> Every comparison has two different numbers. For an 85% baseline and 200 cases per run, they are:
+> Every comparison has two different numbers. For one metric with an 85% baseline and 200 cases per run, they are:
 >
 > - **The firing line, about 8 points.** A drop larger than this is more than chance would normally produce, so the gate fires.
 > - **The smallest drop you can rely on catching, about 11 points.** A true drop that sits exactly on the firing line is caught only about half the time, because half of the runs land on the lucky side of it. To catch a drop four times out of five, it has to be about one and a half times the firing line. This is the *minimum detectable effect*, or MDE.
+>
+> More metrics move both numbers up, because Holm makes the test stricter. With the four metrics of the core suite, they can reach 10 and 14 points. The script prints the MDE with this correction.
 >
 > Fixed rules such as `--max-regression 0.05` or `delta < -0.02` ignore both numbers. On a 200-case suite, a gate that fails on any drop of 2 points fires on about 3 of every 10 runs in which nothing changed. The team learns that a red build means "run it again", and after that nobody trusts the gate.
 >
@@ -842,7 +859,9 @@ def main():
     print("\n" + "=" * 60)
     print("EVALUATION COMPARISON REPORT")
     print("=" * 60)
-    print(f"\nOverall Score: {comparison['current_score']:.3f} (baseline: {comparison['baseline_score']:.3f})")
+    score = comparison['current_score']
+    shown = "not measured" if score is None else f"{score:.3f}"
+    print(f"\nOverall Score: {shown} (baseline: {comparison['baseline_score']:.3f})")
     
     if comparison['regressions']:
         print(f"\n⚠️  REGRESSIONS DETECTED:")
@@ -966,18 +985,22 @@ class StatisticalEvalComparator:
         ci_high = (current_mean - baseline_mean) + t_crit * se
         
         # Determine significance
-        is_significant = p_value < self.alpha
+        if delta_std == 0 and current_mean != baseline_mean:
+            # Every case moved by the same amount. The t test has no spread to
+            # work with, so use the exact sign test.
+            p_value = min(1.0, 2 * 0.5 ** n1)
+        is_significant = bool(p_value < self.alpha)
         
         # Determine direction
-        if delta_std == 0:
-            # One case, or every delta identical: no spread to test against.
-            # The interval above has no width, and that is not certainty.
-            conclusion = 'cannot_tell'
-        elif is_significant:
+        if is_significant:
             if current_mean > baseline_mean:
                 conclusion = 'significant_improvement'
             else:
                 conclusion = 'significant_regression'
+        elif delta_std == 0 or np.isnan(p_value):
+            # Too few cases, no case changed, or a score is missing (NaN).
+            # The interval above can have no width, and that is not certainty.
+            conclusion = 'cannot_tell'
         else:
             # This does NOT mean "no regression". See §7.4.2b.
             conclusion = 'not_significant'
@@ -1059,6 +1082,10 @@ def release_gate(baseline, candidate, margin):
     """
     if not baseline or set(baseline) != set(candidate):
         raise ValueError("both versions must be measured on the same cases")
+    if not 0 < margin < 1:
+        raise ValueError("write a margin of 3 points as 0.03")
+    if not all(0 <= score <= 1 for run in (baseline, candidate) for score in run.values()):
+        raise ValueError("scores must be from 0 to 1, with no missing score")
     changes = [candidate[c] - baseline[c] for c in baseline]
     # Two safeguards. Without them, a small suite where nothing changed gets an
     # interval of zero width, and a suite where every change is a failure passes
@@ -1080,15 +1107,19 @@ def release_gate(baseline, candidate, margin):
 
 def benjamini_hochberg(p_values, q=0.10):
     """Metrics worth investigating. On average, at most a share q are false leads."""
+    if any(p != p for p in p_values.values()):
+        raise ValueError("a p-value is NaN, so that metric was not measured")
     ranked = sorted(p_values.items(), key=lambda item: item[1])
     keep = max((i for i, (_, p) in enumerate(ranked, 1) if p <= q * i / len(ranked)), default=0)
     return [name for name, _ in ranked[:keep]]
 
 
-def early_stop(new_failures, new_fixes, alpha=0.05):
-    """Safe to call after every case. True means: stop, the candidate is worse."""
-    bets = (0.55, 0.65, 0.75, 0.85, 0.95)     # guesses at the share of flips that are failures
-    logs = [new_failures * log(2 * p) + new_fixes * log(2 * (1 - p)) for p in bets]
+def early_stop(new_failures, new_fixes, unchanged, margin=0.0, alpha=0.05):
+    """Safe to call after every case. True means: stop, the drop is larger than `margin`."""
+    bets = [b / (1 + margin) for b in (0.1, 0.3, 0.5, 0.7, 0.9)]     # from careful to bold
+    logs = [new_failures * log(1 + b * (1 - margin))     # a new failure makes the stake grow
+            + new_fixes * log(1 - b * (1 + margin))      # a new fix makes it shrink
+            + unchanged * log(1 - b * margin) for b in bets]
     top = max(logs)
     evidence = exp(min(top, 700.0)) * sum(exp(x - top) for x in logs) / len(bets)
     return evidence >= 1 / alpha, evidence
@@ -1105,18 +1136,20 @@ With a margin of 5 points, and two versions that disagree on 15% of cases:
 
 *(Calculated exactly, not simulated. The usual rule here is a paired test at the two-sided 5% level.)*
 
-The 5% promise holds in the hard cases too. We calculated the risk of passing a drop as large as the margin for suites of 10 to 3,000 cases and margins of 1 to 20 points. It never went above 5%, even when every changed case was a failure.
+The 5% promise holds in the hard cases too. For pass/fail scores, we calculated the risk of passing a drop as large as the margin, for suites of 10 to 3,000 cases and margins of 1 to 20 points. It never went above 5%, even when every changed case was a failure. For graded scores and for averages over several runs, the risk can reach 7%. The worst case we found is a version that gains a little on most cases and fails a few completely.
 
 A small margin is expensive. Under the same conditions, an 80% chance of PASS for a harmless change takes about 410 cases at a margin of 5 points, 1,100 at 3 points, and 9,500 at 1 point. `cases_needed` works this out from your own run. If results change from run to run, running each case three times and passing the averages also helps.
 
-Two limits:
+Four limits:
 
-- **A small suite cannot pass.** At a margin of 5 points, fewer than 86 cases never give a PASS, even when not one result changed. The answer is UNRESOLVED, because that few cases can miss a drop of 5 points.
+- **A small suite where nothing changed cannot pass.** At a margin of 5 points, that takes at least 86 cases. With fewer, the answer is UNRESOLVED, because so few cases can miss a drop of 5 points. A smaller suite can pass only if the candidate also fixes cases. On 50 cases, 2 fixes and no new failure are enough.
+- **The cases must be independent.** Cases from the same customer or the same repository tend to fail together. In a simulation with 20 customers and 10 cases each, a version exactly at the margin passed 17% of the time, not 5%. Average each customer's cases into one score first, and count that as one case. You then need more customers, not more cases per customer.
+- **One look only.** Suppose you add 200 cases after every UNRESOLVED and test again. After five looks, a version exactly at the margin has passed 11% of the time. Decide the number of looks before the first run, and make each look stricter. For two looks, use 1.96 in place of 1.645.
 - **Margins add up.** Four releases in a row that each lose 2 points pass a 3-point margin. Together they lose 8. Keep one older release as a second, fixed baseline and test against that too.
 
 #### 2. Many metrics
 
-Test twenty unchanged metrics at 5% each, and at least one gives a false alarm in 64% of runs. There are two corrections, for two purposes.
+Test twenty unchanged metrics at 5% each, and at least one gives a false alarm in 64% of runs, if the metrics are independent. Metrics scored on the same cases often move together. Then the rate is lower, but still above 5%. There are two corrections, for two purposes.
 
 - **Holm** (`holm` in 7.3.3) keeps the chance of *any* false alarm at the level you chose. Use it when one failing metric stops the build.
 - **Benjamini-Hochberg** limits the *share* of false leads in a list. Use it to pick what a person should look at. In a simulation with 4 of 20 metrics truly worse, it found 82% of them, and 8% of its leads were false. Holm found 59%.
@@ -1129,17 +1162,20 @@ So the cheapest correction is a short list of blocking metrics, written down bef
 
 If you watch a run and stop as soon as the test turns significant, you have tested many times. Checking a 5% test after every 25 cases, up to 1,000 cases, stopped 18% of harmless changes in our simulation. A published example is worse because it allows more looks. In 2,000 simulated comparisons with a true effect of exactly zero, checking an ordinary 95% interval after every hand of poker, for up to 5,000 hands, claimed a difference in 61% of them ([AV-AIVAT](https://arxiv.org/abs/2608.06362), preprint, August 2026).
 
-`early_stop` is safe to call after every case. It works like a bet. If the candidate is no worse, a case whose result changed is at least as likely to be a new fix as a new failure, like a fair coin. The function bets on "new failure" and tracks how much the stake has grown. Against a fair coin, the chance that the stake *ever* reaches 20 times its starting value is at most 1 in 20, however often you look. So 20 is the stopping point. This growing stake is called an **e-value** ([Ramdas and others](https://arxiv.org/abs/2210.01948) explain the theory).
+`early_stop` is safe to call after every case. It works like a bet. The function bets that the next case is a new failure, and it tracks how much the stake has grown. If the true drop is no larger than the margin, the stake does not grow on average. The chance that it *ever* reaches 20 times its starting value is then at most 1 in 20, however often you look. So 20 is the stopping point. This growing stake is called an **e-value** ([Ramdas and others](https://arxiv.org/abs/2210.01948) explain the theory).
 
-| True drop, up to 1,000 cases | `early_stop` stops the run | Average cases when it stops | One exact test after all 1,000 cases |
-|---|---|---|---|
-| None | 3% | — | 4% |
-| 3 points | 44% | 464 | 76% |
-| 5 points | 94% | 370 | 99% |
+| True drop | Margin 0: `early_stop` stops | after, on average | One exact test after all 1,000 cases | Margin of 5 points: `early_stop` stops | after, on average |
+|---|---|---|---|---|---|
+| None | 3% | — | 4% | 0% | — |
+| 3 points | 46% | 462 cases | 78% | 1% | — |
+| 5 points | 92% | 374 cases | 99% | 3% | — |
+| 10 points | 100% | 102 cases | 100% | 95% | 338 cases |
 
-*(1,500 or more simulated runs per row, 15% disagreement.)*
+*(6,000 simulated runs per row, up to 1,000 cases each, 15% disagreement.)*
 
 Early stopping saves money on large regressions and misses small ones. A run that was not stopped has not passed. Send it to `release_gate`.
+
+**Use the same margin in both functions.** With a margin of 0, `early_stop` also stops versions that `release_gate` accepts. We tried a true drop of 3 points on 3,000 cases, with a margin of 5 points in the gate. `early_stop` without that margin stopped 90% of the runs, and `release_gate`, used alone, passed 87% of them.
 
 Two conditions apply. The cases must arrive in random order, and they must be independent. If ten cases come from the same customer or the same repository, count them as one.
 
@@ -1149,13 +1185,13 @@ Two conditions apply. The cases must arrive in random order, and they must be in
 |---|---|---|
 | Pull request, 50 to 200 cases | Any failed must-pass check; `release_gate` says BLOCK | UNRESOLVED, shown on the PR with the number of cases needed |
 | Nightly, all metrics | A regression that survives Holm on the blocking metrics | The Benjamini-Hochberg list, sent to triage |
-| Release | Anything other than PASS on a blocking metric. UNRESOLVED needs more cases, or a named person who signs the decision | Every other metric |
-| Long or costly agent run | `early_stop`, then `release_gate` on the full set | — |
+| Release | Anything other than PASS on a blocking metric. UNRESOLVED needs a named person who signs the decision, or a larger run that you planned before the first one | Every other metric |
+| Long or costly agent run | `early_stop`, then `release_gate` on the full set, with the same margin | — |
 
 #### Write this down before you look at any result
 
 - [ ] The blocking metrics, the margin for each one, and the reason for that margin
-- [ ] The number of cases, and the number of runs per case
+- [ ] The number of cases, the number of runs per case, and the number of looks
 - [ ] The stopping rule, if the run may stop early
 - [ ] What counts as unmeasured, and the coverage below which the run is void
 - [ ] Who decides when the answer is UNRESOLVED
@@ -1178,10 +1214,10 @@ class FlakyEvalDetector:
                          n_runs: int = 3) -> dict:
         """Run evaluation multiple times to detect flakiness"""
         
-        results = []
-        for _ in range(n_runs):
-            result = evaluator.evaluate(sample)
-            results.append(result['score'])
+        runs = [evaluator.evaluate(sample)['score'] for _ in range(n_runs)]
+        results = [score for score in runs if score is not None]
+        if len(results) < 2:      # too few verdicts to say anything about flakiness
+            return {'id': sample.get('id'), 'is_flaky': None, 'individual_runs': runs}
         
         variance = np.var(results)
         mean = np.mean(results)
@@ -1193,7 +1229,7 @@ class FlakyEvalDetector:
             'mean_score': mean,
             'variance': variance,
             'is_flaky': is_flaky,
-            'individual_runs': results,
+            'individual_runs': runs,
             'score_range': [min(results), max(results)],
         }
     
@@ -1217,10 +1253,8 @@ class FlakyEvalDetector:
     def _diagnose_flakiness(self, result: dict) -> str:
         """Try to diagnose why a case is flaky"""
         
-        # Check if it's borderline. Three pass/fail runs can only average
-        # 0, 0.33, 0.67 or 1, so a narrow band around 0.5 would never match.
-        if 0.25 < result['mean_score'] < 0.75:
-            return 'borderline_quality'
+        # Look for a specific cause first. Three pass/fail runs that disagree
+        # always average 0.33 or 0.67, so "borderline" would hide the others.
         
         # Check if input is ambiguous
         if 'ambiguous' in result.get('flags', []):
@@ -1230,6 +1264,9 @@ class FlakyEvalDetector:
         # a calibrated error probability.
         if result.get('judge_disagreement_rate', 0.0) > 0.2:
             return 'evaluator_instability'
+        
+        if 0.25 < result['mean_score'] < 0.75:
+            return 'borderline_quality'
         
         return 'unknown'
 ```
@@ -1327,8 +1364,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          # Compare a pull request with its base branch. github.event.before is
-          # empty there, and an empty list would send a prompt change to "smoke".
+          # Compare a pull request with its base branch, not with github.event.before.
+          # That field is empty when a pull request is opened. After a later push it
+          # shows only the newest commits. Both can send a prompt change to "smoke".
           CHANGED_FILES=$(git diff --name-only "$BASE...$HEAD")
           if [ -z "$CHANGED_FILES" ]; then
             echo "No changed files found; refusing to guess a tier"
@@ -1519,16 +1557,26 @@ class SlackNotifier:
         
         # Add comparison if available
         if comparison:
-            delta = comparison['current_score'] - comparison['baseline_score']
-            delta_emoji = '📈' if delta > 0 else '📉' if delta < 0 else '➡️'
+            if comparison['current_score'] is not None:
+                delta = comparison['current_score'] - comparison['baseline_score']
+                delta_emoji = '📈' if delta > 0 else '📉' if delta < 0 else '➡️'
+                
+                blocks.append({
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": f"{delta_emoji} *vs Baseline:* {delta:+.3f}"
+                    }
+                })
             
-            blocks.append({
-                "type": "section",
-                "text": {
-                    "type": "mrkdwn",
-                    "text": f"{delta_emoji} *vs Baseline:* {delta:+.3f}"
-                }
-            })
+            if comparison.get('unmeasured'):
+                blocks.append({
+                    "type": "section",
+                    "text": {
+                        "type": "mrkdwn",
+                        "text": "❌ *Not measured:* " + ", ".join(comparison['unmeasured'])
+                    }
+                })
             
             if comparison.get('regressions'):
                 blocks.append({
@@ -1648,10 +1696,10 @@ jobs:
             --limit 50 \
             --log-dir logs/ \
             --fail-on-error
-      # baseline_logs/ holds the logs of the approved release, on the same 50 cases
+      # baseline_logs/smoke/ holds the logs of the approved release, on the same 50 cases
       - name: Block if the candidate is clearly worse
         run: |
-          python evals/gate.py logs/ baseline_logs/ --scorer match --margin 0.05
+          python evals/gate.py logs/ baseline_logs/smoke/ --scorer match --margin 0.05
       - uses: actions/upload-artifact@v4
         if: always()          # you need the logs most when the gate fails
         with: { name: eval-logs, path: logs/ }
@@ -1668,22 +1716,33 @@ Don’t fail a PR because mean accuracy dropped 0.01. That is noise. Compare the
 import argparse
 import sys
 from inspect_ai.log import list_eval_logs, read_eval_log
-from inspect_ai.scorer import value_to_float
 from release_gate import release_gate          # §7.4.2b
+
+
+def as_number(value):
+    """A verdict as a number from 0 to 1. None means: this is not a verdict."""
+    if isinstance(value, str):
+        return {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}.get(value)      # Inspect's letter grades
+    if isinstance(value, (int, float)) and 0 <= value <= 1:
+        return float(value)
+    return None          # a dict, a list, a number off the scale, or NaN ("unscored" in Inspect)
 
 
 def case_scores(log_dir, scorer):
     """case -> average score over epochs. Stops the build if a case was not measured."""
-    to_float, runs = value_to_float(), {}
+    runs = {}
     for info in list_eval_logs(log_dir):
         log = read_eval_log(info)
         if log.status != "success":
             sys.exit(f"UNMEASURED: {info.name} ended with status '{log.status}'")
         for sample in log.samples or []:
             score = (sample.scores or {}).get(scorer)
-            if sample.error or score is None or score.value is None:
-                sys.exit(f"UNMEASURED: case {sample.id} has no '{scorer}' score")
-            runs.setdefault((log.eval.task, sample.id), []).append(to_float(score.value))
+            number = None if score is None else as_number(score.value)
+            if sample.error or sample.invalidation or number is None:
+                sys.exit(f"UNMEASURED: case {sample.id} has no usable '{scorer}' score")
+            # The question is part of the key, so an id can never pair two different questions.
+            question = sample.input if isinstance(sample.input, str) else [m.text for m in sample.input]
+            runs.setdefault((log.eval.task, sample.id, str(question)), []).append(number)
     if not runs:
         sys.exit(f"UNMEASURED: no samples found in {log_dir}")
     return {case: sum(values) / len(values) for case, values in runs.items()}
@@ -1703,11 +1762,13 @@ print(result)
 sys.exit(result["status"] != "PASS" if args.release else result["status"] == "BLOCK")
 ```
 
-We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. It stopped with "UNMEASURED" on an empty folder, a log that ended in an error, and a wrong scorer name. Three details matter:
+We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. It stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a case without a readable score, and a case that a person had marked as invalid. Five details matter:
 
 - **Read logs through `inspect_ai.log`, not as JSON.** Inspect writes binary `.eval` files by default. A script that looks for `*.json` finds nothing, and an average over nothing must not pass.
+- **Do not turn scores into numbers with Inspect's `value_to_float`.** For a score that it cannot read, such as a dictionary or the word "pass", it logs a warning and returns 0. Then both versions score 0 on every case, nothing changes, and the gate passes a version that fails everything.
+- **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the text of the questions.
 - **Keep one run per folder.** The gate averages repeated epochs of a case. It would also average two different versions if their logs share a folder.
-- **Decide what a refusal means.** Inspect scores a refused answer like any other wrong answer. If a refusal is not a valid answer in your eval, run with `--fail-on-refusal`, and the sample ends as an error instead.
+- **Decide what a refusal means.** Inspect gives a refused answer to the scorer like any other answer, and `match` marks it wrong. If a refusal is not a valid answer in your eval, run with `--fail-on-refusal --no-fail-on-error`. The refused sample then ends as an error, the run goes on, and this gate stops with "UNMEASURED". Without `--no-fail-on-error`, the first refusal stops the whole eval. If refusals are normal for your cases, count them apart, and set a limit for their share before the run.
 
 #### Example 3 — Two-tier CI: smoke on every pull request, full eval on merge to main
 
@@ -1739,7 +1800,7 @@ jobs:
             --log-dir logs/
       - name: Only a PASS counts here
         run: |
-          python evals/gate.py logs/ baseline_logs/ --scorer match --margin 0.03 --release
+          python evals/gate.py logs/ baseline_logs/full/ --scorer match --margin 0.03 --release
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: full-eval-logs, path: logs/ }
@@ -1772,12 +1833,13 @@ An average hides most of this. Report five things:
 
 Also test both directions of triggering: requests that should make the agent use the skill, and similar requests that should not.
 
-**`claude plugin eval` runs both arms for you.** It needs Claude Code v2.1.269 or later ([documentation](https://code.claude.com/docs/en/plugin-evals)). `claude plugin eval init` proposes cases and graders. Each case then runs three times with the plugin and three times without. Know these four behaviours before you use it as a gate:
+**`claude plugin eval` runs both arms for you** ([documentation](https://code.claude.com/docs/en/plugin-evals)). It exists since Claude Code v2.1.269. Use v2.1.299 or later as a gate, because older versions could pass a run that the API had refused. `claude plugin eval init` proposes cases and graders. Each case then runs three times with the plugin and three times without. Know these five behaviours before you use it as a gate:
 
 | What the command does | What to add |
 |---|---|
 | It reports the difference between the arms, but that difference "never changes the exit code". A plugin that adds nothing passes | Read `aggregates.meanDelta` and each `cases[].aggregates.delta` from the `--json` output, and apply your own margin |
-| A run that ends on an API error scores 0, and the command exits 1 | Look at `cases[].arms.with[].error`. Rerun those cases as unmeasured. They say nothing about the plugin |
+| A run that ends on an API error scores 0, and the command exits 1 | Read `error` in both `cases[].arms.with[]` and `cases[].arms.without[]`. If it names an API error, run the case again, because it says nothing about the plugin. If it names a time-out or the turn limit, keep the result, because the plugin can cause that |
+| A case whose arms cannot be compared, for example after an API error, has no `delta`. So `aggregates.meanDelta` says nothing about it | Count the cases without a `delta`. Fail the gate if there are too many, or if the output says `partial: true` |
 | A case passes when the average of its runs reaches `--threshold` | Three runs find a broken plugin. They do not measure a small change. Raise `--runs` on the cases that block |
 | It uses Claude Code's default model unless you choose one | Pin `--model` and `--judge-model`, so that a new model does not look like a plugin regression |
 

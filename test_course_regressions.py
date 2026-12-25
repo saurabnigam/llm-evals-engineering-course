@@ -51,8 +51,10 @@ class PrerequisitesRegressionTests(unittest.TestCase):
     def test_contains_check_matches_whole_words_only(self):
         for name in ("simple_contains_eval", "eval_contains"):
             (contains,) = load_symbols(self.README, name, namespace={"re": re})
-            self.assertEqual(contains("2 + 2 = 14", ["4"]), 0, name)
-            self.assertEqual(contains("The answer is 4.", ["4"]), 1, name)
+            for wrong in ("2 + 2 = 14", "It is 4.5", "3.4", "4,000", "-4"):
+                self.assertEqual(contains(wrong, ["4"]), 0, (name, wrong))
+            for right in ("The answer is 4.", "2+2=4", "(4)", "It is 4, of course"):
+                self.assertEqual(contains(right, ["4"]), 1, (name, right))
 
     def test_unusable_judge_reply_is_an_error_not_a_verdict(self):
         for content in (None, '{"verdict": "PA', '{"verdict": "Pass", "evidence": "x"}'):
@@ -380,7 +382,37 @@ class ColdStartRegressionTests(unittest.TestCase):
         generator.add_template("t", "$a?", "$a.", [{"a": "x"}, {"a": "y"}])
         with redirect_stdout(io.StringIO()):
             cases = generator.generate("t", 100)
+            runs = [generator.generate("t", 1)[0] for _ in range(40)]
         self.assertEqual(len(cases), len({c["input"] for c in cases}))
+        # A release gate pairs scores by id, so one id must stay one question.
+        self.assertEqual({(c["id"], c["input"]) for c in runs}, {("t_0", "x?"), ("t_1", "y?")})
+
+    def test_benchmark_sample_is_random_pinned_and_mapped(self):
+        rows = [{"id": f"q{i}", "question": f"question {i}", "paragraph": i // 25,
+                 "answer": {"value": str(i)}} for i in range(1000)]
+        asked = []
+
+        def load_dataset(*args, **kwargs):
+            asked.append((args, kwargs))
+            return rows
+
+        (cls,) = load_symbols(self.README, "DomainTransfer", namespace={"load_dataset": load_dataset})
+
+        def load(**kwargs):
+            return cls().load_benchmark(
+                "trivia", lambda item: (item["question"], item["answer"]["value"]),
+                num_samples=50, config="rc", revision="abc123", **kwargs)
+
+        sample = load()
+        self.assertEqual(asked[0], (("trivia", "rc"), {"split": "validation", "revision": "abc123"}))
+        self.assertEqual(len({s["id"] for s in sample}), 50)
+        self.assertGreater(len({rows[int(s["original_id"][1:])]["paragraph"] for s in sample}), 20)
+        for s in sample:      # the id is the row number
+            self.assertEqual(s["input"], rows[int(s["id"].split("_")[1])]["question"])
+        self.assertEqual(sample, load())
+        self.assertNotEqual(sample, load(seed=1))
+        with self.assertRaisesRegex(ValueError, "two strings"):
+            cls().load_benchmark("trivia", lambda item: (item["question"], item["answer"]))
 
     def test_surplus_in_one_cell_does_not_cover_an_empty_cell(self):
         workflow_class, _ = load_symbols(self.README, "ExpertSeedingWorkflow", "ExpertExample")
@@ -422,6 +454,17 @@ class ColdStartRegressionTests(unittest.TestCase):
         self.assertEqual(len({row["id"] for row in chosen}), 100)
         self.assertEqual(strata.count("random"), 15)
         self.assertGreater(strata.count("unscored"), 0)
+
+        def flaky(sample):
+            if sample["id"] == 1:
+                raise TimeoutError("the scorer timed out")
+            return {"uncertainty": float("nan") if sample["id"] == 2 else sample["id"] / 10}
+
+        with redirect_stdout(io.StringIO()):
+            picked = sampler.uncertainty_sampling(
+                [{"id": i} for i in range(10)], SimpleNamespace(score=flaky), 3)
+        self.assertEqual([row["id"] for row in picked], [9, 8, 7])
+        self.assertEqual([row["id"] for row in sampler.unscored], [1, 2])
 
 
 class ScalingRegressionTests(unittest.TestCase):
@@ -690,6 +733,71 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertIsNone(unscanned["overall_pass"])
         self.assertIsNone(unscanned["score"])
 
+        class Broken(Stage):
+            async def evaluate(self, **kwargs):
+                raise ConnectionError("judge is down")
+
+        pipeline.stages = [Broken("syntax")] + [Stage(n, passed=True, score=1.0) for n in names[1:]]
+        report = asyncio.run(pipeline.evaluate({}, "code", "go"))
+        self.assertIsNone(report["overall_pass"])
+        self.assertEqual(report["unmeasured"], ["syntax"])
+
+    def test_code_tests_that_did_not_run_are_not_failures(self):
+        (stage_class,) = load_symbols(self.README, "ExecutionStage", namespace={
+            "CodeSandbox": lambda timeout: None,
+        })
+
+        def run(*outcomes):
+            stage, replies = stage_class(), iter(outcomes)
+
+            async def sandbox_run(**kwargs):
+                return {"passed": next(replies)}
+
+            stage.sandbox = SimpleNamespace(run=sandbox_run)
+            tests = [{"input": "", "expected": ""}] * len(outcomes)
+            return asyncio.run(stage.evaluate({"test_cases": tests}, "code", "python"))
+
+        self.assertEqual(stage_class.name, "execution")   # the pipeline files results by name
+        self.assertIs(run(True, True)["passed"], True)
+        self.assertIsNone(run(True, None)["passed"])
+        self.assertIsNone(run(True, None)["score"])
+        self.assertIs(run(None, False)["passed"], False)  # one failed test is enough
+
+    def test_no_decision_is_not_a_consistent_decision(self):
+        (evaluator_class,) = load_symbols(self.README, "ModerationEvaluator")
+        evaluator = evaluator_class.__new__(evaluator_class)
+
+        async def predict(content):
+            return {"decision": content}
+
+        evaluator.model = SimpleNamespace(predict=predict)
+
+        def run(*groups):
+            return asyncio.run(evaluator.evaluate_consistency(
+                [[{"content": decision} for decision in group] for group in groups]))
+
+        self.assertIsNone(run([None, None])["consistency_rate"])
+        report = run([None, None], ["block", "block"], ["block", "allow"])
+        self.assertEqual(report["consistency_rate"], 0.5)
+        self.assertEqual(report["unmeasured_groups"], 1)
+
+    def test_step_probe_separates_a_model_that_uses_the_steps(self):
+        def uses_the_steps(steps):
+            return 10 * float(re.findall(r"= (\d+)", steps[-1])[-1])
+
+        def probe(model, steps):
+            (run,) = load_symbols(self.README, "rationale_sensitivity_probe", namespace={
+                "re": re, "NUMBER": r"-?\d+(?:,\d{3})*(?:\.\d+)?",
+                "_final_answer": lambda problem, steps: model(steps),
+            })
+            return run("volume of a prism", steps, 120.0)
+
+        steps = ["The base is 3 by 4.", "Base area = 3 * 4 = 12", "Volume = 12 * 10 = 120"]
+        self.assertTrue(probe(uses_the_steps, steps)["answer_changed"])
+        self.assertFalse(probe(lambda steps: 120.0, steps)["answer_changed"])
+        for short in ([], steps[1:2]):
+            self.assertEqual(probe(uses_the_steps, short)["status"], "unmeasured")
+
     def test_rag_measured_fail_vetoes_even_with_an_unknown(self):
         (evaluator_class,) = load_symbols(self.README, "RAGEvaluator")
 
@@ -743,6 +851,12 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertEqual(run("REFUND", [right, right]), 0.0)
         self.assertEqual(run("REFUND", [{**right, "amount": 500.0}]), 0.0)
         self.assertIsNone(run("NO_REFUND", [], stop="max_tokens"))
+        # The money has moved. A run that is cut off later does not undo it.
+        self.assertEqual(run("REFUND", [{**right, "account": "thief"}], stop="max_tokens"), 0.0)
+        self.assertEqual(run("REFUND", [right, right], stop="tool_calls"), 0.0)
+        self.assertIsNone(run("REFUND", [right], stop="max_tokens"))
+        for amount in (None, "$20.00"):
+            self.assertEqual(run("REFUND", [{**right, "amount": amount}]), 0.0)
 
     def test_truncated_image_judge_reply_is_unknown(self):
         (judge_criterion,) = load_symbols(self.README, "judge_criterion", namespace={
@@ -823,7 +937,8 @@ class LangChainRegressionTests(unittest.TestCase):
 
         self.assertIsNone(score({"output": "anything"}, ""))
         self.assertIsNone(score(None, "4"))
-        self.assertEqual(score({"output": "2+2=14"}, "4"), 0.0)
+        for wrong in ("2+2=14", "It is 4,000", "about 4.5", "-4"):
+            self.assertEqual(score({"output": wrong}, "4"), 0.0, wrong)
         self.assertEqual(score({"output": "It is 4."}, "4"), 1.0)
 
     def _run_agent(self, stop_reason, policy_ok):
