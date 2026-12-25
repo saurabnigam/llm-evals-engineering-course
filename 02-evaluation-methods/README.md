@@ -851,7 +851,8 @@ def grade(conversation: str, response: str) -> dict:
     for c in criteria:   # one ISOLATED call per criterion — never omnibus
         msg = client.messages.create(
             model="claude-sonnet-4-6", max_tokens=1000,
-            output_config={"format": {"type": "json_schema", "schema": MET_SCHEMA}},
+            output_config={"effort": "high",      # set it: the default differs between models
+                           "format": {"type": "json_schema", "schema": MET_SCHEMA}},
             messages=[{"role": "user", "content": GRADER.format(
                 criterion=c["text"], conversation=conversation,
                 response=response)}])
@@ -898,8 +899,10 @@ Two caveats specific to reasoning judges:
 A judge you haven't calibrated is a random number generator with good vibes. The converged 2025-2026 loop:
 
 ```
-1. Build a golden set      20-50 examples, human-labeled (expand to
-                           200-500 from production failures over time)
+1. Build a golden set      20-50 examples, human-labeled: enough to improve
+                           the prompt. Label at least 100 held-out rows before
+                           the judge gates or reports anything. Grow the set
+                           to 200-500 from production failures over time
 2. Run judge side-by-side  same examples, same rubric
 3. Measure agreement       Cohen's κ for categorical verdicts;
                            TPR/TNR per failure mode for binary judges
@@ -1050,12 +1053,12 @@ Both functions refuse a calibration set with fewer than 10 human passes or 10 hu
 | Good judge (TPR 90%, TNR 95%), random sample | 41% (±1.8) | 96% (±5.5) | 95% (±3.4) | 96% (±4.8) |
 | Ordinary judge (70%, 90%), random sample | 40% (±1.8) | 96% (±5.5) | 95% (±4.6) | 96% (±8.9) |
 | Weak judge (60%, 65%), random sample | 0% (±2.1) | 95% (±5.5) | 95% (±5.4) | 98% (±26.0) |
-| Ordinary judge, labels from a set where only half pass | 41% (±1.8) | **0%** (±6.9) | **0%** (±5.0) | 96% (±9.3) |
+| Ordinary judge, labels from a set where only half pass | 41% (±1.8) | **0%** (±6.9) | **0%** (±5.7) | 96% (±9.3) |
 
 Read it row by row.
 
 - **The raw judge has the narrowest interval and is wrong most of the time.** Even the good judge fails, because its errors do not cancel.
-- **A good judge is worth real labels.** In row 1, matching ±3.4 with humans alone would take about 540 labels instead of 200.
+- **A good judge is worth real labels.** In row 1, matching ±3.4 with humans alone would take about 520 labels instead of 200.
 - **A weak judge is worth nothing, and PPI++ says so.** Row 3 gives ±5.4 against ±5.5 from the 200 labels alone. The method is still valid. The judge just added no information.
 - **Row 4 is the common mistake.** Teams calibrate on a golden set packed with failures, then feed those labels to PPI. The answer is off by 16 points and looks precise.
 
@@ -1074,13 +1077,13 @@ Read it row by row.
 5. The number of cases with no judge verdict or no human label. They are unmeasured. If they are more than a few percent, fix that first.
 6. For a comparison: J for each system separately. If the two values differ clearly, do not report the raw difference, or a difference corrected with one shared calibration set. Run `ppi_rate` on each system with its own random labelled sample. The half-width of the difference is about √(a² + b²), where a and b are the half-widths of the two rates. Print the human-only difference next to it.
 
-A judge can be right for one job and wrong for the other. TPR 90% with TNR 60% finds most bad traces, but only if someone can afford to read about eight false alarms for each real failure. Its raw score cannot tell you your pass rate. Decide which job you are validating before you read the numbers.
+A judge can be right for one job and wrong for the other. TPR 90% with TNR 60% finds most bad traces, but only if someone can afford to read the false alarms: about eight for each real failure when 5% of the traces are bad, and about two when 20% are bad. Its raw score cannot tell you your pass rate. Decide which job you are validating before you read the numbers.
 
 #### Six 2026 findings that change how you validate a judge
 
 The TPR/TNR loop above assumes the judge's verdict tracks the *response*. These findings say that assumption needs its own tests:
 
-1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Part of the reason is harmless: some criteria are harder to meet than others, so rubric text can predict a perfect judge too. Add a **rubric-only baseline** to every judge validation, and run it twice: once on the judge's verdicts, and once on the human labels of the same cases. It is a warning sign only if the text predicts the judge clearly better than it predicts the humans. Then test directly. Change the response so that it breaks the criterion, and check that the verdict changes. In the paper, it changed as it should in only 37.7% of 493 pairs.
+1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Part of the reason is harmless: some criteria are harder to meet than others, so rubric text can predict a perfect judge too. Add a **rubric-only baseline** to every judge validation, and run it twice: once on the judge's verdicts, and once on the human labels of the same cases. It is a warning sign only if the text predicts the judge clearly better than it predicts the humans. Then test directly. Change the response so that it breaks the criterion, and check that the verdict changes. In the paper, the judge was a small open model, Qwen2.5-7B. Its verdict changed as it should in only 37.7% of 493 pairs. Measure your own judge.
 
 ```python
 # Sketch: rubric-only baseline (arXiv 2609.02942)
@@ -1272,7 +1275,7 @@ class AnnotationQualityControl:
             if actual is None or actual != actual:  # None, or NaN from an empty CSV cell
                 return None  # skipped question: unmeasured
             if isinstance(expected_value, (int, float)):
-                if abs(actual - expected_value) > gold['tolerance']:
+                if abs(actual - expected_value) > gold['tolerance'] + 1e-9:  # 0.8 - 0.6 > 0.2
                     return False
             elif actual != expected_value:
                 return False
@@ -1651,7 +1654,7 @@ class AdaptiveEvaluator:
         if not found:
             return None
         marks = "*_`\"' \t\r"
-        clean = lambda text: text.lower().strip(marks).rstrip(".").strip(marks)
+        clean = lambda text: str(text).lower().strip(marks).rstrip(".").strip(marks)
         return clean(found[-1]) == clean(expected)
     
     def _estimate_stable(self, recent):
@@ -1925,7 +1928,7 @@ Compare the typical gap with the chance gap. Chance never cancels, so even a per
 Reasoning models perform additional internal computation before the final answer, but access depends on the evaluation setting. Frontier labs may inspect internal reasoning in controlled research; ordinary APIs often expose only a summary or no reasoning text at all. Keep those settings separate:
 
 - **Outcome accuracy** — the usual answer-correctness metric.
-- **CoT faithfulness (internal research access)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? Labs can probe this by perturbing recorded reasoning and checking whether the answer changes coherently. A displayed rationale is not automatically the underlying chain. (See Anthropic's [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-always-say-what-they-think).)
+- **CoT faithfulness (internal research access)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? Labs can probe this by perturbing recorded reasoning and checking whether the answer changes coherently. A displayed rationale is not automatically the underlying chain. (See Anthropic's [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-say-think).)
 - **CoT monitorability — a *lab-evaluated safety property* reported in system cards.** These figures describe controlled access, not a promise that application developers receive raw CoT:
   - OpenAI reports a deception monitor over internal reasoning traces (precision 81%, recall 84%); it flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)).
   - DeepMind's Gemini 3 Pro FSF report graded **99.98%** of sampled reasoning transcripts as comprehensible, using metrics from Emmons et al. 2025 ([FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)).
@@ -1991,7 +1994,8 @@ def judge_once(user, a, b):
     msg = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=1000,
-        output_config={"format": {"type": "json_schema", "schema": WINNER_SCHEMA}},
+        output_config={"effort": "high",          # set it: the default differs between models
+                       "format": {"type": "json_schema", "schema": WINNER_SCHEMA}},
         messages=[{"role": "user",
                    "content": JUDGE_PROMPT.format(user=user, a=a, b=b)}],
     )

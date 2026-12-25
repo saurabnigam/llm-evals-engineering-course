@@ -407,8 +407,8 @@ def llm_quality_eval(input_text: str, response: str) -> dict:
                 f"Question asked: {input_text}\n"
                 f"Response given: {response}\n\n"
                 f"Criterion — {name}: {question}\n"
-                "Answer PASS or FAIL, then quote the exact text you relied on.\n"
-                'Return JSON: {"verdict": "PASS"|"FAIL", "evidence": "..."}'
+                "Quote the exact text you relied on, then answer PASS or FAIL.\n"
+                'Return JSON: {"evidence": "...", "verdict": "PASS"|"FAIL"}'
             )}],
             response_format={"type": "json_object"},
         )

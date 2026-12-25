@@ -889,11 +889,11 @@ a violation, or UNKNOWN when the output does not support a verdict."""
                     "schema": {
                         "type": "object",
                         "properties": {
-                            "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
-                            "evidence": {"type": "string"},
+                            "evidence": {"type": "string"},  # before the verdict (Module 02 §2.3.1)
                             "issues": {"type": "array", "items": {"type": "string"}},
+                            "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
                         },
-                        "required": ["verdict", "evidence", "issues"],
+                        "required": ["evidence", "issues", "verdict"],
                         "additionalProperties": False,
                     },
                 },

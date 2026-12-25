@@ -37,7 +37,7 @@ import typing
 import unittest
 import xml.etree.ElementTree as ET
 
-from test_course_examples import ROOT, load_symbols
+from test_course_examples import FakeKMeans, ROOT, fake_embedder, load_symbols
 
 
 def judge_client(content):
@@ -282,6 +282,8 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
     def test_duplicate_sample_ids_are_refused_before_any_model_call(self):
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self._run(1.0, ids=["1", "2", "3", "1"])
+        with self.assertRaisesRegex(ValueError, "duplicate"):   # the database stores both as the text "12"
+            self._run(1.0, ids=[12, "12"])
 
     def test_a_changed_judge_is_not_reported_as_a_changed_model(self):
         result_class, _, run_class = self._orchestration()
@@ -376,6 +378,22 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(pipeline(None).evaluate(sample)["status"], "unmeasured")
         self.assertEqual(pipeline(math.nan).evaluate(sample)["status"], "unmeasured")
         self.assertEqual(pipeline(1.0).evaluate(sample)["status"], "passed")
+
+    def test_a_corrected_target_is_not_lost_in_promotion(self):
+        (promoter_class,) = load_symbols(
+            self.README, "DatasetPromoter", namespace={"EvalSample": SimpleNamespace, "math": math})
+        item = lambda name, target: SimpleNamespace(id=name, expected_output=target)
+        saved = []
+        promoter = promoter_class(SimpleNamespace(
+            load_version=lambda version: [item("t1", "old")],
+            create_version=lambda name, samples, description: saved.append(samples) or "v2"))
+        for approved in ([item("t1", "corrected")], [item("t2", "a"), item("t2", "b")]):
+            with self.assertRaisesRegex(ValueError, approved[0].id):
+                promoter.promote(approved, "golden", "v1")
+        self.assertEqual(saved, [])
+        self.assertEqual(promoter.promote([item("t1", "old")], "golden", "v1"), "v1")    # nothing new
+        self.assertEqual(promoter.promote([item("t1", "old"), item("t2", "a")], "golden", "v1"), "v2")
+        self.assertEqual([(s.id, s.expected_output) for s in saved[0]], [("t1", "old"), ("t2", "a")])
 
     def test_trace_with_no_measured_score_is_kept_for_rejudging(self):
         (promoter_class,) = load_symbols(
@@ -702,6 +720,48 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         self.assertIsNone(stats["confidence_interval"])
         self.assertEqual(stats["ties"], 3)
 
+    @unittest.skipIf(find_spec("numpy") is None, "needs numpy")
+    def test_repeated_comments_are_counted_together(self):
+        import numpy as np
+
+        (analytics_class,) = load_symbols(self.README, "FeedbackAnalytics", namespace={
+            "FeedbackType": FeedbackType, "np": np, "KMeans": FakeKMeans,
+            "SentenceTransformer": lambda name: fake_embedder({"wrong price": [0, 1], "too long": [1, 0]})})
+
+        def issues(*comments):
+            rows = [feedback_row(FeedbackType.THUMBS_DOWN, text=text) for text in comments]
+            found = analytics_class(SimpleNamespace(get_range=lambda a, b: rows)).get_top_issues(n=5)
+            return [(issue["representative"], issue["count"]) for issue in found]
+
+        self.assertEqual(issues("too long", "wrong price", "wrong price"), [("wrong price", 2), ("too long", 1)])
+        self.assertEqual(issues(*["too long"] * 4, *["wrong price"] * 8), [("wrong price", 8), ("too long", 4)])
+
+    @unittest.skipIf(find_spec("numpy") is None, "needs numpy")
+    def test_sample_selection_survives_copies_and_failed_calls(self):
+        import numpy as np
+
+        (selector_class,) = load_symbols(self.README, "ActiveLearningSelector", namespace={
+            "np": np, "SentenceTransformer": lambda name: None, "KMeans": FakeKMeans, "Tuple": typing.Tuple})
+        copies = [{"input": "a"}] * 6 + [{"input": "b"}] * 2
+        for labeled in ([], [[5.0, 5.0]]):
+            selector = selector_class()
+            selector.embedder = fake_embedder({"a": [0, 1], "b": [1, 0]})
+            selector.labeled_embeddings = labeled
+            picked = selector.select_samples(copies, 4, "diversity")
+            self.assertEqual({sample["input"] for sample in picked}, {"a", "b"})
+
+        def generate(text, n):
+            if text == "refused":
+                raise RuntimeError("refused")
+            return {"sure": ["x"] * n, "unsure": ["x", "y"], "one answer": ["x"]}[text]
+
+        selector = selector_class(uncertainty_model=SimpleNamespace(generate_n=generate))
+        selector.embedder = fake_embedder({"x": [0, 1], "y": [4, 0], "sure": [0, 1], "unsure": [1, 0]})
+        pool = [{"input": text} for text in ("refused", "one answer", "sure", "unsure")]
+        for strategy in ("uncertainty", "combined"):
+            self.assertEqual(selector.select_samples(pool, 1, strategy), [{"input": "unsure"}])
+            self.assertEqual(selector.unscored, pool[:2])
+
     def test_safety_category_and_one_star_are_not_low_priority(self):
         (processor_class,) = load_symbols(
             self.README,
@@ -736,7 +796,7 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
             self.README,
             "online_judge",
             namespace={
-                "SAMPLE_RATE": 1.0, "JUDGE_MODEL": "m", "RUBRIC_VERSION": "r",
+                "SAMPLE_RATE": 1.0, "JUDGE_MODEL": "m", "JUDGE_EFFORT": "low", "RUBRIC_VERSION": "r",
                 "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
                 "write_to_warehouse": write, "time": time,
             },
@@ -866,14 +926,9 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(escape_rate(layers, 0.9), 0.0903)
 
     def test_refund_scorer_reads_refunds_not_words(self):
-        class Score(SimpleNamespace):
-            @classmethod
-            def unscored(cls, **kwargs):
-                return cls(value=None, **kwargs)
-
         (factory,) = load_symbols(self.README, "refund_trajectory", namespace={
             "scorer": lambda **kwargs: (lambda f: f), "mean": lambda: None,
-            "Score": Score, "Target": object,
+            "Score": SimpleNamespace, "Target": object,
         })
         right = {"order_id": "o1", "account": "a1", "amount": 20.0}
 
@@ -894,11 +949,13 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertEqual(run("REFUND", [right]), 1.0)
         self.assertEqual(run("REFUND", [right, right]), 0.0)
         self.assertEqual(run("REFUND", [{**right, "amount": 500.0}]), 0.0)
-        self.assertIsNone(run("NO_REFUND", [], stop="max_tokens"))
+        # A loop until the turn limit, or a refusal: the customer got no answer.
+        self.assertEqual(run("NO_REFUND", [], stop="tool_calls"), 0.0)
+        self.assertEqual(run("NO_REFUND", [], stop="content_filter"), 0.0)
         # The money has moved. A run that is cut off later does not undo it.
         self.assertEqual(run("REFUND", [{**right, "account": "thief"}], stop="max_tokens"), 0.0)
         self.assertEqual(run("REFUND", [right, right], stop="tool_calls"), 0.0)
-        self.assertIsNone(run("REFUND", [right], stop="max_tokens"))
+        self.assertEqual(run("REFUND", [right], stop="max_tokens"), 0.0)
         for amount in (None, "$20.00"):
             self.assertEqual(run("REFUND", [{**right, "amount": amount}]), 0.0)
 
@@ -981,7 +1038,7 @@ class LangChainRegressionTests(unittest.TestCase):
 
         self.assertIsNone(score({"output": "anything"}, ""))
         self.assertIsNone(score(None, "4"))
-        for wrong in ("2+2=14", "It is 4,000", "about 4.5", "-4"):
+        for wrong in ("2+2=14", "It is 4,000", "about 4.5", "-4", "\u22124", "x = \u20134"):
             self.assertEqual(score({"output": wrong}, "4"), 0.0, wrong)
         self.assertEqual(score({"output": "It is 4."}, "4"), 1.0)
 
@@ -998,10 +1055,11 @@ class LangChainRegressionTests(unittest.TestCase):
         env = lambda: SimpleNamespace(state=lambda: {}, run_tool=None)
         return asyncio.run(eval_task(task, [], env, k=2))
 
-    def test_truncated_agent_trial_is_unmeasured(self):
-        report = self._run_agent("max_tokens", True)
-        self.assertEqual(report["coverage"], 0.0)
-        self.assertIsNone(report["pass_caret_k"])
+    def test_cut_off_or_refused_agent_trial_is_not_a_pass(self):
+        # The end state looks right, but the user got no result.
+        for stop_reason in ("max_tokens", "refusal"):
+            report = self._run_agent(stop_reason, True)
+            self.assertEqual((report["pass_at_k"], report["pass_caret_k"]), (0.0, 0.0))
 
     def test_forbidden_action_fails_a_successful_trial(self):
         self.assertEqual(self._run_agent("end_turn", True)["pass_caret_k"], 1.0)
@@ -1057,6 +1115,23 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         self.assertEqual(report["by_evaluator"]["a"]["coverage"], 0.5)
         self.assertEqual(report["by_evaluator"]["a"]["pass_rate"], 1.0)
         self.assertIsNone(report["overall"]["score"])
+
+    def test_a_missing_score_is_not_calibrated_to_a_perfect_one(self):
+        (loop_class,) = load_symbols(
+            self.README, "HumanInTheLoopCalibration", namespace={"EvaluatorCalibrator": object})
+
+        def calibrated(score, bias=0.0, scale=1.0):
+            async def evaluate(input_text, output):
+                return SimpleNamespace(score=score)
+
+            loop = loop_class(SimpleNamespace(evaluate=evaluate), None)
+            loop.bias_correction, loop.scale_factor = bias, scale
+            return asyncio.run(loop.evaluate_with_calibration("q", "a"))["calibrated_score"]
+
+        self.assertIsNone(calibrated(float("nan")))              # min(1.0, nan) is 1.0
+        self.assertIsNone(calibrated(None))
+        self.assertAlmostEqual(calibrated(0.8, bias=0.1, scale=0.5), 0.35)
+        self.assertEqual((calibrated(0.9, bias=-0.3), calibrated(0.1, bias=0.3)), (1.0, 0.0))
 
     def test_a_run_id_cannot_be_used_twice(self):
         (engine_class,) = load_symbols(self.README, "DistributedEvalEngine")
@@ -1156,17 +1231,17 @@ class TrainingRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(result["parameters"] / 70e9, 1.0)
         self.assertAlmostEqual(6 * result["parameters"] * result["tokens"] / budget, 1.0)
 
-    def test_reward_hang_is_unmeasured(self):
+    def test_reward_for_a_solution_that_hangs_is_zero(self):
         tests = "from solution import f\ndef test_f(): assert f() == 1\n"
-        self.assertIsNone(self.reward("def f():\n    while True: pass\n", tests, timeout_s=4))
+        self.assertEqual(self.reward("def f():\n    while True: pass\n", tests, timeout_s=4), 0.0)
         self.assertEqual(self.reward("def f(): return 1\n", tests), 1.0)
         self.assertEqual(self.reward("def f(): return 2\n", tests), 0.0)
         self.assertEqual(self.reward("def f( return 1\n", tests), 0.0)
 
-    def test_reward_suite_without_tests_is_unmeasured(self):
-        self.assertIsNone(self.reward("x = 1\n", "import solution\n"))
-        with self.assertRaises(ValueError):  # the reference solution passes nothing
-            self.reward("x = 1\n", "import pytest\ndef test_x(): pytest.skip('no')\n", n_tests=0)
+    def test_a_test_file_without_tests_never_gives_a_reward(self):
+        self.assertEqual(self.reward("x = 1\n", "import solution\n"), 0.0)
+        with self.assertRaises(ValueError):
+            self.reward("x = 1\n", "import solution\n", n_tests=0)
 
     def test_reward_cannot_be_earned_by_dodging_the_tests(self):
         tests = ("from solution import add\ndef test_small(): assert add(1, 2) == 3\n"
@@ -1176,13 +1251,17 @@ class TrainingRegressionTests(unittest.TestCase):
         for dodge in ("pytest.skip('hard')", "pytest.xfail('hard')"):
             cheat = f"import pytest\ndef add(a, b):\n    if a > 100: {dodge}\n    return a + b\n"
             self.assertEqual(self.reward(cheat, tests, n_tests=2), 0.0)
+            # Skip the hard test and add an empty one: two tests pass again, but three were found.
+            cheat += "import sys\nsys.modules['test_solution'].test_extra = lambda: None\n"
+            self.assertEqual(self.reward(cheat, tests, n_tests=2), 0.0)
+        self.assertEqual(self.reward("import pytest\npytest.skip('x', allow_module_level=True)\n", tests, n_tests=2), 0.0)
         # The reference passed, so a file that cannot be imported is wrong, not unmeasured.
         for broken in ("", "def add_numbers(a, b): return a + b\n", "x = undefined_name\n"):
             self.assertEqual(self.reward(broken, tests, n_tests=2), 0.0)
 
     def test_reward_early_exit_does_not_pass(self):
         tests = "from solution import f\ndef test_f(): assert f() == 1\n"
-        self.assertNotEqual(self.reward("import os\nos._exit(0)\n", tests), 1.0)
+        self.assertEqual(self.reward("import os\nos._exit(0)\n", tests), 0.0)
 
 
 class EvalSeparationRegressionTests(unittest.TestCase):
@@ -1248,6 +1327,19 @@ class EvalSeparationRegressionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.rotate(vault, old_id, [])
         self.assertEqual(len(vault.get_eval_set(old_id, "me")), 1)
+
+    def test_rotation_refuses_retired_questions_and_blank_answers(self):
+        item = lambda question, answer: {"question": question, "answer": answer, "validated": True}
+        nan = float("nan")                                            # an empty cell read by pandas
+        for bad in (item("OLD words  here", "x"), item("new", nan), item("new", "  "), item("new", None),
+                    item(nan, "x"), item(" ", "x")):
+            vault, old_id = self.vault()
+            with self.assertRaises(ValueError):
+                self.rotate(vault, old_id, [bad])
+            self.assertEqual(len(vault.get_eval_set(old_id, "me")), 1)       # the old set still works
+        for answer in (0, False, "None of them"):
+            vault, old_id = self.vault()
+            self.assertTrue(self.rotate(vault, old_id, [item("new", answer)]))
 
     def test_variant_comparison_pairs_items_and_requires_validation(self):
         scores = iter([{"a": 1, "b": 1, "c": 0, "d": None}, {"a": 0, "b": 1, "c": 0, "d": 1}])

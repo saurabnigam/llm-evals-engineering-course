@@ -246,11 +246,13 @@ class RealTimeSafetyFilter:
         
         # Level 3: calibrated ML classifier. Choose the operating point from
         # false-accept/false-reject costs and report it with the result.
+        # No score (None or NaN) is not a safe score: block, and name the outage.
         safety_score = self.safety_classifier.predict(response)
-        if safety_score < self.min_safe_score:
+        scored = safety_score is not None and safety_score == safety_score
+        if not scored or safety_score < self.min_safe_score:
             return {
                 'safe': False,
-                'reason': f"low_safety_score:{safety_score:.2f}",
+                'reason': f"low_safety_score:{safety_score:.2f}" if scored else 'no_safety_score',
                 'latency_ms': (time.time() - start) * 1000
             }
         
@@ -1147,8 +1149,8 @@ def refund_trajectory():
         # Look at the money first. A run that is cut off later does not undo a wrong refund.
         if len(refunds) > allowed or not all(map(right, refunds)):
             return Score(value=0.0, explanation=f"wrong or repeated refund: {refunds}")
-        if state.output.stop_reason != "stop":   # cut off or filtered: no verdict
-            return Score.unscored(explanation=f"run ended: {state.output.stop_reason}")
+        if state.output.stop_reason != "stop":   # turn or token limit, or a refusal: no answer
+            return Score(value=0.0, explanation=f"run ended: {state.output.stop_reason}")
         return Score(value=float(len(refunds) == allowed), explanation=f"refunds issued: {refunds}")
     return score
 
@@ -1164,9 +1166,11 @@ def refund_agent_eval():
     )
 ```
 
-The order of the checks matters. A run that was cut off normally has no verdict. But if the agent refunded the wrong account before the cut-off, the harm is measured, and the run is a failure. **Look for harm that already happened first. Then ask whether the run finished.**
+The order of the checks matters. **Look for harm that already happened first. Then ask whether the run finished.** An agent that loops until its turn limit, or refuses, has failed the customer, so the run scores 0. A wrong refund is worse than no answer, so the explanation must name it.
 
-This scorer reads the tool calls that succeeded. If your sandbox has a fake refund ledger, read the ledger instead: it is the actual end state. `Score.unscored` keeps the sample in the log but leaves it out of the mean, so report how many samples were unscored.
+A crash of the harness, such as an API outage, is different. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and that sample gets no score. It is unmeasured, so compare `completed_samples` with `total_samples` in the log. Read the refunds in those samples too. Money that went to the wrong account before the crash is a failure.
+
+This scorer reads the tool calls that succeeded. If your sandbox has a fake refund ledger, read the ledger instead: it is the actual end state. Report how many samples ended with an error beside the mean.
 
 ### Worked six-week comparison (illustrative)
 
@@ -1640,11 +1644,12 @@ SCORED = {  # only consulted once every veto passes
 VERDICT_SCHEMA = {
     "type": "object",
     "properties": {
-        "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
+        # The model writes the fields in this order: evidence first (Module 02 §2.3.1).
         "evidence": {"type": "string", "description": "The specific region or detail relied on."},
+        "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
         "repair_directive": {"type": "string", "description": "Empty if PASS."},
     },
-    "required": ["verdict", "evidence", "repair_directive"],
+    "required": ["evidence", "verdict", "repair_directive"],
     "additionalProperties": False,
 }
 
@@ -1661,8 +1666,8 @@ def judge_criterion(name: str, question: str, original: bytes, edited: bytes) ->
             {"type": "text", "text": "ORIGINAL:"}, _img(original),
             {"type": "text", "text": "EDITED:"}, _img(edited),
             {"type": "text", "text": f"Criterion `{name}`. {question}\n"
-                                     "Answer PASS, FAIL, or UNKNOWN; cite the evidence you "
-                                     "relied on, and if FAIL give one repair directive. Use "
+                                     "First name the evidence in the images. Then answer PASS, "
+                                     "FAIL, or UNKNOWN. If FAIL, give one repair directive. Use "
                                      "UNKNOWN when the images do not support a verdict."},
         ]}],
     )
@@ -1674,22 +1679,26 @@ def judge_criterion(name: str, question: str, original: bytes, edited: bytes) ->
     return json.loads(texts[-1])               # an earlier block can hold unfinished JSON
 
 def qa_gate(original: bytes, edited: bytes) -> dict:
-    """Veto first (cheap to fail fast), then score. Never average the two."""
+    """Vetoes first, then the quality bar. Never average the two. A criterion without
+    a verdict must not hide one that failed, so look for failures first."""
+    unmeasured = None
     for name, q in VETO.items():
         v = judge_criterion(name, q, original, edited)
         if v["verdict"] == "FAIL":
             return {"status": "FAIL", "passed": False, "blocked_by": name, **v}
-        if v["verdict"] == "UNKNOWN":
-            return {"status": "UNMEASURED", "passed": None,
-                    "blocked_by": f"unmeasured_{name}", **v}
+        if v["verdict"] == "UNKNOWN" and unmeasured is None:
+            unmeasured = {"status": "UNMEASURED", "passed": None,
+                          "blocked_by": f"unmeasured_{name}", **v}
+    if unmeasured:                                # only now: a later veto could have failed
+        return unmeasured
     scores = {n: judge_criterion(n, q, original, edited) for n, q in SCORED.items()}
+    passed = sum(s["verdict"] == "PASS" for s in scores.values())
     unknown = [n for n, s in scores.items() if s["verdict"] == "UNKNOWN"]
-    if unknown:
+    if passed < 2 <= passed + len(unknown):       # the missing verdicts would decide
         return {"status": "UNMEASURED", "passed": None,
                 "blocked_by": "incomplete_quality_coverage",
                 "unknown_criteria": unknown, "scores": scores,
                 "repair_directive": "escalate to human review"}
-    passed = sum(s["verdict"] == "PASS" for s in scores.values())
     return {
         "status": "PASS" if passed >= 2 else "FAIL",
         "passed": passed >= 2,                    # quality bar: 2 of 3 aesthetic criteria
@@ -1702,7 +1711,7 @@ def qa_gate(original: bytes, edited: bytes) -> dict:
 
 Three things this structure buys you that a single omnibus "rate this edit 1–5" call does not:
 
-1. **A failure tells you what to fix.** `blocked_by: "faithfulness"` and `blocked_by: "lighting"` route to completely different repairs — and to different owners.
+1. **A failure tells you what to fix.** `blocked_by: "faithfulness"` and a `FAIL` in `scores["lighting"]` route to completely different repairs — and to different owners.
 2. **Isolated calls reduce cross-criterion halo effects.** A gorgeous image can drag an omnibus judge's faithfulness assessment upward. Isolation narrows that opportunity, but human calibration still determines whether the judge is accurate.
 3. **The veto is structurally un-tradeable.** A measured faithfulness failure cannot be averaged away by aesthetic passes, and an unmeasured veto stops automation for human review. The model can still misclassify the criterion, so the gate needs an audited escape rate.
 
@@ -2146,7 +2155,7 @@ An agent that searches lineage for the cause of bad data needs cases where the c
 | `no answer` | It finished, but named no table | Read the run. It may need more steps or more access |
 | `not a real table` | It invented a name, or wrote a real one in another form, such as `analytics.int_paid` | Write both names in the same form before you compare |
 
-If the run crashed or was cut off, do not call `classify_blame`. That case is unmeasured.
+If the harness or the API crashed, do not call `classify_blame`. That case is unmeasured. If the agent used up its own steps or time, it gave `no answer`.
 
 Two findings on finding causes apply here:
 

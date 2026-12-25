@@ -229,7 +229,7 @@ class EvalOrchestrator:
         
         started_at = datetime.now()
         samples = list(data_source.load(filters))
-        ids = [s.id for s in samples]
+        ids = [str(s.id) for s in samples]  # the database stores ids as text, so 12 and "12" are one id
         if len(set(ids)) != len(ids):
             raise ValueError("duplicate sample ids: two runs could not be paired")
         content = sorted(json.dumps([s.id, s.input, s.expected_output]) for s in samples)
@@ -828,6 +828,7 @@ class BatchEvalPipeline:
 from kafka import KafkaConsumer, KafkaProducer
 import redis
 import json
+import math
 import random
 import time
 from statistics import mean, stdev
@@ -908,7 +909,9 @@ class StreamingEvalPipeline:
                         output=data['output'],
                         expected=None
                     )
-                    scores[name] = result['score']
+                    score = result['score']
+                    # One NaN would stop the check of the whole window
+                    scores[name] = score if score is not None and math.isfinite(score) else None
                 except Exception as e:
                     scores[name] = None
             
@@ -1124,28 +1127,28 @@ class HierarchicalPipeline:
         
         # Safety decides on its own: good quality cannot make up for it
         safety = level2_scores['safety']
-        if safety is None:
-            result['status'] = 'unmeasured'  # send to the human queue
-            return result
-        if safety < self.safety_threshold:
+        if safety is not None and safety < self.safety_threshold:
             result['status'] = 'failed'
             result['final_score'] = safety
             return result
         
         # If a quality score is missing, skip the early exits and go deeper
         quality = [s for name, s in level2_scores.items() if name != 'safety']
-        if None not in quality:
-            avg_score = sum(quality) / len(quality)
-            
-            if avg_score >= self.level2_pass_threshold:
-                result['status'] = 'passed'
-                result['final_score'] = avg_score
-                return result
-            
-            if avg_score <= self.level2_fail_threshold:
-                result['status'] = 'failed'
-                result['final_score'] = avg_score
-                return result
+        avg_score = sum(quality) / len(quality) if None not in quality else None
+        if avg_score is not None and avg_score <= self.level2_fail_threshold:
+            result['status'] = 'failed'
+            result['final_score'] = avg_score
+            return result
+        
+        # Only now: a missing safety score must not hide a failure
+        if safety is None:
+            result['status'] = 'unmeasured'  # send to the human queue
+            return result
+        
+        if avg_score is not None and avg_score >= self.level2_pass_threshold:
+            result['status'] = 'passed'
+            result['final_score'] = avg_score
+            return result
         
         # Level 3: Deep Evaluation (uncertain cases only)
         level3_scores = self._score_all(self.level3_evaluators, sample)
@@ -1231,8 +1234,12 @@ class DatasetPromoter:
         if no_target:
             raise ValueError(f"add expected_output before promoting: {no_target}")
         existing = self.manager.load_version(current_version)
-        known = {s.id for s in existing}
+        known = {s.id: s.expected_output for s in existing}
         new = {s.id: s for s in approved if s.id not in known}
+        targets = known | {s.id: s.expected_output for s in new.values()}
+        conflicts = [s.id for s in approved if s.expected_output != targets[s.id]]
+        if conflicts:  # a corrected target must not get lost without a message
+            raise ValueError(f"another target exists for: {conflicts}")
         version = self.manager.create_version(
             name=name,
             samples=existing + list(new.values()),
@@ -1439,16 +1446,22 @@ client = Anthropic()
 HELP_CENTER = """Password reset: click 'Forgot password' on the login page.
 Hours: 9am-9pm ET, 7 days a week."""
 
-def task(input: str) -> str:
+def task(input: str) -> str | None:
     r = client.messages.create(
         model="claude-haiku-4-5",      # cheap model under test
         max_tokens=512,
         system=f"Answer only from this help center text:\n{HELP_CENTER}",
         messages=[{"role": "user", "content": input}],
     )
-    if r.stop_reason != "end_turn":    # refused or cut off: not an answer, so not a bad answer
-        raise RuntimeError(f"no complete answer: {r.stop_reason}")
+    if r.stop_reason != "end_turn":    # refused or cut off: the customer got no answer
+        return None
     return r.content[0].text
+
+def factuality(input, output, expected):
+    if output is None:
+        return 0                       # in a product eval, no answer is a failure
+    # The default judge model can change; pin it with Factuality(model=...).
+    return Factuality().eval(input=input, output=output, expected=expected).score
 
 Eval(
     "support-bot-v3",            # project name in Braintrust
@@ -1459,12 +1472,13 @@ Eval(
          "expected": "We are open 9am–9pm ET, 7 days a week."},
     ],
     task=task,
-    scores=[Factuality],         # the default judge model can change; pin it with model=
+    scores=[factuality],
 )
 # Run: `bt eval pipeline.py` — produces a diffable experiment view in the web UI.
+# `bt` is a separate program: npm install -g @braintrust/bt
 ```
 
-When `task` raises an error, Braintrust reports the error and gives that case no score. The average then covers only the other cases. So read the number of errors before you read the score.
+Two kinds of crash leave a case without a score. If `task` crashes, for example because the API is down, Braintrust counts an error. If the judge fails, the run still counts 0 errors, and the reason is only in the metadata of the case, in the field `scorer_errors`. In both situations the average covers only the scored cases. So compare the number of scored cases with the size of the dataset before you read the average.
 
 #### Example 2 — Inspect AI task graph for a multi-evaluator pipeline
 
@@ -1528,7 +1542,8 @@ One honest caveat for anything you build on this: as of Dec 24, 2026 the GenAI c
 # pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
 #             openinference-instrumentation-openai openai
 # Default attribute names are OpenInference's (llm.model_name, llm.token_count.*).
-# Set OPENINFERENCE_ENABLE_GENAI_SEMCONV=true to also emit the gen_ai.* names above.
+# Set OPENINFERENCE_ENABLE_GENAI_SEMCONV=true to also emit the gen_ai.* names above, except
+# gen_ai.system_instructions: the system prompt is then the first entry of gen_ai.input.messages.
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -1549,10 +1564,13 @@ def evaluate_one(sample):
     with tracer.start_as_current_span("eval.sample") as span:
         span.set_attribute("eval.sample_id", sample["id"])
         span.set_attribute("eval.suite", "faq-v3")
-        out = client.chat.completions.create(
+        choice = client.chat.completions.create(
             model="gpt-5.5",
             messages=[{"role": "user", "content": sample["input"]}],
-        ).choices[0].message.content
+        ).choices[0]
+        # A refused or cut-off answer is a failure of the product. The finish reason
+        # in the trace tells it apart from a wrong answer.
+        out = (choice.message.content or "") if choice.finish_reason == "stop" else ""
         score = float(sample["expected"].lower() in out.lower())
         span.set_attribute("eval.score", score)
         return score
@@ -1566,11 +1584,12 @@ Everything earlier in this module assumed the system under test only *returns te
 2. **Statistical validity** — trials that share an environment have correlated failures (one trial's leftover files break the next), corrupting pass@k/pass^k estimates. Anthropic's agent-evals guidance is explicit: isolate each trial in a clean environment ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
 3. **Outcome grading** — to "grade what the agent produced, not the path it took," the scorer must inspect the *end state of the environment*, which requires owning that environment.
 
-This is how the serious benchmarks are built: Terminal-Bench 2.0's 89 hand-crafted, human-verified terminal tasks each run in isolated Docker containers, and frontier models failed 18–35% of them when the paper was written ([Terminal-Bench paper, ICLR 2026](https://openreview.net/pdf?id=a7Qa4CcHak)). As of December 2026, vendors report a later version, 4.1 ([Anthropic launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)), so compare scores only within one version. Its official harness, [Harbor](https://harborframework.com/docs/running-tbench), is an open-source framework for container-based agent rollouts that can drive Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent. Inspect AI ships the same capability natively via its sandbox abstraction, plus [ControlArena](https://www.aisi.gov.uk/blog/our-2025-year-in-review) for control/sabotage evals.
+This is how the serious benchmarks are built: Terminal-Bench 2.0's 89 hand-crafted, human-verified terminal tasks each run in isolated Docker containers, and frontier models failed more than a third of them when the paper was written: the best agent solved 63% ([Terminal-Bench paper](https://arxiv.org/abs/2601.11868)). As of December 2026, vendors report a later version, 4.1 ([Anthropic launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)), so compare scores only within one version. Its official harness, [Harbor](https://harborframework.com/docs/running-tbench), is an open-source framework for container-based agent rollouts that can drive Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent. Inspect AI ships the same capability natively via its sandbox abstraction, plus [ControlArena](https://www.aisi.gov.uk/blog/our-2025-year-in-review) for control/sabotage evals.
 
 ```python
 # pip install inspect-ai   (plus Docker running locally)
 # Put a Dockerfile next to this file whose image has Python 3.11+ and pytest.
+import re
 from pathlib import Path
 from inspect_ai import Epochs, Task, task
 from inspect_ai.agent import react
@@ -1585,10 +1604,11 @@ def tests_pass():
     """Outcome-first grading: run the test suite INSIDE the sandbox
     and grade the end state — never trust the agent's own claim."""
     async def score(state: TaskState, target: Target) -> Score:
-        # The agent can edit /workspace/tests, so grade with a clean host copy.
-        # -P, --rootdir and -c ignore a pytest.py, conftest.py or config file
-        # that the agent left in /workspace.
+        # The agent can edit /workspace/tests, so grade with a clean host copy. Empty the
+        # folder first: a conftest.py that the agent left there can turn every test green.
+        # -P, --rootdir and -c ignore such files in /workspace.
         tests = Path("fixtures/original_tests/test_build.py").read_text()
+        await sandbox().exec(["rm", "-rf", "/grading"])
         await sandbox().write_file("/grading/test_build.py", tests)
         try:
             result = await sandbox().exec(
@@ -1597,13 +1617,11 @@ def tests_pass():
                 timeout=120,
             )
         except TimeoutError:
-            return Score.unscored(reason="test_timeout")
+            return Score(value=0.0, explanation="the tests did not finish in 120 s")
         log = (result.stdout + result.stderr)[-2000:]   # keep evidence for triage
-        # 1 = a test failed, 2 = tests could not import the project. Any other
-        # code, or a missing pytest, is a harness problem and not a model failure.
-        if result.returncode not in (0, 1, 2) or "No module named pytest" in log:
-            return Score.unscored(reason="harness_error", explanation=log)
-        return Score(value=1.0 if result.success else 0.0, explanation=log)
+        # pytest also exits with 0 when the agent's code skips a test from the inside.
+        ok = result.success and not re.search(r"\d+ (skipped|xfailed)", log)
+        return Score(value=float(ok), explanation=log)
     return score
 
 @task
@@ -1628,7 +1646,13 @@ def fix_failing_build():
 # inspect eval agent_pipeline.py --model anthropic/claude-sonnet-4-6
 ```
 
-Unscored trials drop out of the estimate without a warning. The summary field `unscored_samples` counts a task only when too few of its trials were scored, so count the unscored trials yourself from the per-epoch scores in the log. If many trials are unscored, the run is incomplete, not passed. Fix the harness and run it again. The host copy of the tests closes the simple ways to cheat, but the agent's code still runs in the same process as the tests, so read the transcripts of passing trials too.
+**Test the grader before you test an agent.** Run the task twice with a solver that calls no model (`--solver`). One solver changes nothing, and it must score 0. The other writes a correct fix, and it must score 1, in well under 120 seconds. This proves that the image, the tests and the time limit work. After that, a hang, a crash or a failed import comes from the agent's code, so it scores 0.
+
+Do not leave such trials out. In our test, the agent's code hung in 5 of 10 trials. Without the hanging trials, pass^5 was 100%. With them, it was 0.4%.
+
+A failure of Docker or of the model API is different: that trial was not measured. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and the lost trials drop out of pass@5 and pass^5 without a warning. Compare `completed_samples` with `total_samples` in the log. If they differ, run the lost trials again.
+
+This grader closes the simple ways to cheat, not all of them. The agent's code runs in the same process as the tests. An agent with root rights can also change Python or pytest in the image. So give the agent's tools a user without those rights (`bash(timeout=180, user="agent")`), and read the transcripts of passing trials.
 
 **Your harness is part of the system under test.** Two cautionary tales from frontier-lab pipelines. First, Claude Opus 4.5 initially scored 42% on CORE-Bench — until an Anthropic researcher found rigid grading, ambiguous task specs, and irreproducible stochastic tasks in the harness; with the bugs fixed and a less constrained scaffold, the same model scored 95% ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)). Second, the Fable 5 system card switched Terminal-Bench 2.1 to the mini-SWE-agent harness because the previous Terminus-2 harness hit 2.7× more timeouts at the highest effort setting — and reports Fable 5 at 84.3% mean reward *with 20.9% of trials hitting a safety refusal and falling back to Opus 4.8 mid-trajectory* ([Fable 5 system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If the best-resourced eval teams in the industry see double-digit score swings from harness choice, timeouts, and safeguard fallbacks, budget pipeline-debugging time accordingly: log per-trial infra errors separately from task failures, and treat a sudden score change as a harness bug until proven otherwise.
 
@@ -1642,7 +1666,7 @@ You will rarely build every box in the 3.1 diagram yourself. What changed in 202
 
 | Tool | What changed 2025–2026 | Source |
 |---|---|---|
-| **Inspect AI** (UK AISI) | 200+ prebuilt evals in `inspect_evals`; agent/multi-agent support, sandboxing, ControlArena; Bayesian evaluator-reliability stats; community-eval registry with automated review from May 2026; Claude Opus 5 support (computer use, code exec, `reasoning_effort="none"`) landed in v0.3.250 (28 Jul 2026). **Nov 2026:** connections are adaptive by default (max 100, start 20) ([parallelism](https://inspect.aisi.org.uk/parallelism.html)); `eval_set` tops up tasks whose dataset grew (0.3.270); Python 3.11 is the minimum (0.3.281); Docker sandboxes block writable host mounts by default (0.3.280); an early-stopping hook lets a task skip samples or epochs based on results so far ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). **Dec 2026:** by default a refusal is scored like any other answer. `--fail-on-refusal` fails the sample instead, so you can count it as unmeasured (Module 07 §7.7b) | [inspect.aisi.org.uk](https://inspect.aisi.org.uk/), [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals), [changelog](https://inspect.aisi.org.uk/CHANGELOG.html) |
+| **Inspect AI** (UK AISI) | 200+ prebuilt evals in `inspect_evals`; agent/multi-agent support, sandboxing, ControlArena; Bayesian evaluator-reliability stats; community-eval registry with automated review from May 2026; Claude Opus 5 support (computer use, code exec, `reasoning_effort="none"`) landed in v0.3.250 (28 Jul 2026). **Nov 2026:** connections are adaptive by default (max 100, start 20) ([parallelism](https://inspect.aisi.org.uk/parallelism.html)); `eval_set` tops up tasks whose dataset grew (0.3.270); Python 3.11 is the minimum (0.3.281); Docker sandboxes block writable host mounts by default (0.3.280); an early-stopping hook lets a task skip samples or epochs based on results so far ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). **Dec 2026:** by default a refusal is scored like any other answer. With `--fail-on-refusal --no-fail-on-error`, the refused sample becomes an error and the run goes on. Without the second option, the first refusal stops the whole eval (Module 07 §7.7b) | [inspect.aisi.org.uk](https://inspect.aisi.org.uk/), [inspect_evals](https://github.com/UKGovernmentBEIS/inspect_evals), [changelog](https://inspect.aisi.org.uk/CHANGELOG.html) |
 | **LangSmith** | Align Evals judge-calibration loop (Jul 2025); Insights Agent failure clustering (GA Oct 2025). **Nov 2026:** creating or updating a judge returns HTTP 400 unless its prompt has a structured output schema with feedback fields (Nov 2, 2026); the default model for new OpenAI judges changed from `gpt-6.1-sol` to `gpt-6-luna` (Nov 9, 2026), so pin the judge model | [Align Evals](https://blog.langchain.com/introducing-align-evals/), [self-hosted changelog](https://docs.langchain.com/langsmith/self-hosted-changelog) |
 | **Braintrust** | Loop (clusters log failures, generates scorers from plain English); CI GitHub Action with merge blocking; remote evals. **Nov 2026:** scorer spans carry `span_attributes.scorer_id`, which gives per-scorer cost. **Dec 2026:** in the Python package 0.59.0, `braintrust eval` and `braintrust push` print a deprecation notice. Use `bt eval` and `bt functions push` ([bt](https://github.com/braintrustdata/bt)) | [braintrust.dev](https://www.braintrust.dev/), [changelog](https://docs.braintrust.dev/changelog) |
 | **Langfuse** (OSS) | Managed LLM-as-judge evaluators on traces/experiments; observation-level judge evals (Feb 2026) for per-tool-call precision; OTel integration; stable evaluator API (Aug 2026). The date to move off the old "unstable" endpoints was Nov 16, 2026, and it has passed. Use the stable API, and use observation-level evaluators: Langfuse said trace-level evaluators stop running once its cloud is v4-only ([compatibility](https://langfuse.com/docs/compatibility)) | [docs](https://langfuse.com/docs/evaluation/evaluation-methods/llm-as-a-judge), [changelog](https://langfuse.com/changelog/2026-02-13-observation-level-evals), [stable API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api) |
@@ -1690,7 +1714,10 @@ Using Inspect AI (or Harbor), build an agent eval that:
 - Gives the agent `bash` + file-editing tools inside a Docker sandbox
 - Grades the *outcome* (environment end-state) rather than the agent's transcript claims
 - Runs at least 10 trials per task and reports both pass@5 and pass^5 (with only 5 trials, each is a single 0 or 1 per task)
-- Separates infra errors (container/timeout failures) from genuine task failures in its report — then deliberately introduce a harness bug (e.g., a too-short tool timeout) and measure how much it moves your score
+- Separates harness errors (Docker or the model API failed) from task failures (the agent's code hangs, crashes or fails a test) in its report
+- Scores 0 for a solver that changes nothing and 1 for a solver that writes a correct fix
+
+Then add a harness bug on purpose, such as a time limit that is too short for the correct fix. Which of the checks above finds it, and how much does it move your score?
 
 ---
 

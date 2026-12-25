@@ -150,6 +150,11 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         })
 
         self.assertEqual(adversarially_verify("claim")["status"], "FAIL")
+        for replies, status, coverage in ((["NOT_REFUTED"] * 3, "PASS", 1.0),
+                                          (["NOT_REFUTED", "UNKNOWN", "NOT_REFUTED"], "UNMEASURED", 2 / 3)):
+            verdicts = iter(replies)
+            report = adversarially_verify("claim")
+            self.assertEqual((report["status"], report["coverage"]), (status, coverage))
 
     def test_review_is_read_from_the_last_text_block(self):
         def text(body):
@@ -227,6 +232,51 @@ class LoopMetricsExampleTests(unittest.TestCase):
 
         self.assertEqual(metrics["accepted_by_k"], 0.5)
         self.assertEqual(metrics["accepted_at"], {1: 0.5, 2: 0.0})
+
+    def test_rates_and_costs_worked_out_by_hand(self):
+        """Six runs: two accepted, and one of each way to stop without an accepted output."""
+        loop_metrics = load_example_function("loop_metrics")
+        runs = [result("accepted", 1, 1), result("accepted", 2, 2), result("oscillated", None, 3),
+                result("no_progress", None, 2), result("unmeasured", None, 1), result("error", None, 1)]
+
+        metrics = loop_metrics(runs, k=3)
+
+        for rate in ("oscillation_rate", "no_progress_rate", "unmeasured_rate", "error_rate"):
+            self.assertAlmostEqual(metrics[rate], 1 / 6)
+        self.assertAlmostEqual(metrics["accepted_by_k"], 2 / 6)
+        self.assertAlmostEqual(metrics["mean_attempts"], 10 / 6)
+        # Ten attempts at $0.01 bought two accepted outputs.
+        self.assertAlmostEqual(metrics["cost_per_accepted"], 0.05)
+        # One first attempt: 1,000 input tokens at $5 and 100 output tokens at $25 per million.
+        self.assertAlmostEqual(metrics["loop_tax"], (0.10 / 6) / (0.005 + 0.0025))
+        # Attempt 1: six runs reached it, four have a verdict, one was accepted.
+        self.assertEqual(metrics["marginal_yield"], {1: 1 / 4, 2: 1 / 3, 3: 0.0})
+        self.assertEqual(metrics["reached_attempt"], {1: 1.0, 2: 0.5, 3: 1 / 6})
+        self.assertEqual(loop_metrics(runs[2:], k=1)["cost_per_accepted"], float("inf"))
+        self.assertIsNone(loop_metrics([result("exhausted", None, 0)], k=1)["loop_tax"])
+
+    def test_every_token_price_is_in_the_loop_tax(self):
+        loop_metrics = load_example_function("loop_metrics")
+        first = SimpleNamespace(passed=True, score=1.0, input_tokens=1_000, cache_read_tokens=2_000,
+                                cache_creation_5m_tokens=400, cache_creation_1h_tokens=100,
+                                output_tokens=200, verifier_cost_usd=0.0065)
+        run = SimpleNamespace(outcome="accepted", accepted_at=1, attempts=[first], cost_usd=0.042)
+        one_attempt = 0.005 + 0.001 + 0.0025 + 0.001 + 0.005 + 0.0065      # = $0.021
+        self.assertAlmostEqual(loop_metrics([run], k=1)["loop_tax"], 0.042 / one_attempt)
+
+    def test_a_revision_that_made_the_work_worse_is_counted(self):
+        loop_metrics = load_example_function("loop_metrics")
+
+        def rate(*runs):
+            rows = [result("exhausted", None, len(scores)) for scores in runs]
+            for row, scores in zip(rows, runs):
+                for one, score in zip(row.attempts, scores):
+                    one.score = score
+            return loop_metrics(rows, k=1)["regression_rate"]
+
+        self.assertEqual(rate([0.8, 0.9, 0.5], [0.5, 0.5], [0.4, 0.6], [0.9]), 1 / 3)
+        self.assertEqual(rate([0.8, 0.5], [float("nan"), 0.5], [0.9, None], [None, 0.1]), 1.0)
+        self.assertIsNone(rate([0.9], [float("nan"), 0.5]))
 
 
 class LoopResultExampleTests(unittest.TestCase):
@@ -374,6 +424,18 @@ class LoopOutcomeExampleTests(unittest.TestCase):
         self.assertEqual(result.outcome, "oscillated")
         self.assertAlmostEqual(result.cost_usd, 3 * (0.0075 + 0.05))
 
+    def test_each_stop_reason_has_its_own_label(self):
+        def outcome(blockers, outputs=("one", "two", "three")):
+            _, _, run_loop = load_example_symbols("Attempt", "LoopResult", "run_loop")
+            made, reasons = iter(outputs), iter(blockers)
+            run = run_loop("r", lambda critique: (next(made), 1_000, 0, 0, 0, 100),
+                           lambda output: {"passed": False, "blocked_by": next(reasons)})
+            return run.outcome, len(run.attempts)
+
+        self.assertEqual(outcome(["a", "b", "c"]), ("exhausted", 3))      # three different reasons
+        self.assertEqual(outcome(["a", "a", "b"]), ("no_progress", 2))    # the same reason twice
+        self.assertEqual(outcome(["a", "b", "c"], ("one", "one", "two")), ("oscillated", 2))
+
     def test_attempt_nobody_reached_has_no_marginal_yield(self):
         loop_metrics = load_example_function("loop_metrics")
 
@@ -393,6 +455,13 @@ class LayerCorrelationExampleTests(unittest.TestCase):
         overlap = layer_correlation(labels, layer_a, layer_b)
 
         self.assertAlmostEqual(overlap["miss_jaccard"], 1 / 3)
+
+    def test_miss_rates_when_one_gate_misses_more(self):
+        layer_correlation = load_example_function("layer_correlation")
+        # Gate A misses items 0, 1 and 2. Gate B misses only item 2. Item 4 has no defect.
+        nested = layer_correlation([1, 1, 1, 1, 0], [0, 0, 0, 1, 0], [1, 1, 0, 1, 1])
+        self.assertEqual((nested["a_miss_rate"], nested["b_miss_rate"]), (0.75, 0.25))
+        self.assertEqual((nested["a_miss_given_b_miss"], nested["b_miss_given_a_miss"]), (1.0, 1 / 3))
 
     def test_a_missing_verdict_is_not_a_catch(self):
         layer_correlation = load_example_function("layer_correlation")
@@ -433,6 +502,10 @@ class StandaloneExampleTests(unittest.TestCase):
             golden.read_holdout("optimizer")
         self.assertEqual(golden.read_holdout("promotion_gate"), ["secret"])
         self.assertEqual(golden._holdout_reads, 1)
+        for _ in range(golden.max_holdout_reads - 1):
+            golden.read_holdout("promotion_gate")
+        with self.assertRaisesRegex(PermissionError, "budget"):
+            golden.read_holdout("promotion_gate")
 
 
 class PromotionGateExampleTests(unittest.TestCase):
@@ -486,6 +559,7 @@ class PromotionGateExampleTests(unittest.TestCase):
         good = {"complaints": (0.005, 0.01, "max")}
         self.assertTrue(run(good))
         self.assertFalse(run({}))
+        self.assertFalse(run({}, required_guardrails=[]))        # a policy without entries approves nothing
         self.assertFalse(run(good, holdout_score=nan, holdout_delta_ci_low=nan))
         self.assertFalse(run({"complaints": (0.40, 0.01, "max")}))
         self.assertFalse(run(good, holdout_coverage=0.5))
@@ -493,6 +567,21 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run(good, holdout_coverage=10))         # 10%, written as a percentage
         self.assertFalse(run(good, minimum_coverage=nan))
         self.assertFalse(run(good, max_cost_multiplier=nan))
+
+        # A value exactly at a limit is allowed, except an interval that touches zero.
+        self.assertTrue(run(good, minimum_effect=0.05))          # 0.85 - 0.80 is 0.04999999999999993
+        self.assertFalse(run(good, minimum_effect=0.051))
+        self.assertFalse(run(good, holdout_delta_ci_low=0.0))
+        self.assertTrue(run(good, cost_per_accepted=1.1))
+        self.assertFalse(run(good, cost_per_accepted=1.11))
+        self.assertTrue(run(good, holdout_coverage=0.95))
+        self.assertFalse(run(good, holdout_coverage=0.94))
+        self.assertTrue(run({"complaints": (0.01, 0.01, "max")}))
+        self.assertTrue(run(good | {"diversity": (0.7, 0.7, "min")}))
+        self.assertFalse(run(good | {"diversity": (0.69, 0.7, "min")}))
+        self.assertFalse(run({"diversity": (0.9, 0.7, "min")}))  # the required guardrail is missing
+        with self.assertRaisesRegex(ValueError, "direction"):
+            run({"complaints": (0.0, 0.01, "low")})
 
     def test_team_scaling_factor(self):
         factor = load_example_function("team_scaling_factor")

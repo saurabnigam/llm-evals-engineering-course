@@ -102,10 +102,10 @@ This checklist joins the modules together. Ask the questions in this order. The 
 | 6 | Did enough cases get a verdict? Would the answer stay the same if every missing case counted against the new version? | There is no result yet, good or bad. Report the coverage and find the cause | [07 §7.4.2b](./07-cicd-integration/) |
 | 7 | Did the model that you asked for answer every request? | Report the requested model and the whole routed system as two numbers | [15 §15.4](./15-opus5-eval-techniques/) |
 | 8 | Did both versions run the same cases, with the same harness and the same judge? | You compared two setups, not two models | [07 §7.7b](./07-cicd-integration/), [12 §12.3c](./12-eval-training-separation/) |
-| 9 | If a model was the judge, did you compare it with human labels on the same kind of data? | The pass rate is wrong by an unknown amount. Label a sample and correct the rate | [02 §2.3.6](./02-evaluation-methods/) |
+| 9 | If a model was the judge, did you compare it with human labels on the same kind of data? | The pass rate is wrong by an unknown amount. Label a random sample of this run's cases and correct the rate | [02 §2.3.6](./02-evaluation-methods/) |
 | 10 | Is the whole interval on one side of your margin? | The answer is UNRESOLVED. Find out where the noise comes from, then buy the cheapest signal | [07 §7.4.2b](./07-cicd-integration/), [05 §5.6c.6](./05-scaling/) |
-| 11 | Is it unlikely that the model had seen the answers in training, on the web or in its memory? | Repeat with private or new cases and compare | [12 §12.7](./12-eval-training-separation/), [15 §15.7](./15-opus5-eval-techniques/) |
-| 12 | For a safety eval: does the model act the same when it does not think it is a test? | Report both numbers. The test may show better behavior than real use | [10 §10.9](./10-advanced-topics/) |
+| 11 | Is it unlikely that the model had seen the answers in training, on the web or in its memory? | Start each run with an empty memory and no path to the answers. Then repeat with private or new cases and compare | [12 §12.3b and §12.7](./12-eval-training-separation/), [15 §15.7](./15-opus5-eval-techniques/) |
+| 12 | For a safety eval: does the model act the same when it does not think it is a test? | Report how often the model noticed the test, and how much its behavior changed when it did. The test may show better behavior than real use | [10 §10.9](./10-advanced-topics/) |
 
 ---
 
@@ -113,13 +113,13 @@ This checklist joins the modules together. Ask the questions in this order. The 
 
 This update does three things. It corrects examples that were wrong or unsafe. It adds methods that the course lacked. It brings model, API and tool facts up to December 24, 2026.
 
-**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. If a judge or a grader refuses, times out, crashes, is cut off or cannot be read, the case is **unmeasured**. So is a case that your own harness failed to run. It lowers coverage, and low coverage stops a release. If the system that you test refuses or runs out of time, decide before the run what that means. In a product eval it is usually a failure, because the user got no answer (Module 15 §15.4). A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
+**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. If a judge or a grader refuses, times out, crashes, is cut off or cannot be read, the case is **unmeasured**. So is a case that your own harness failed to run. It lowers coverage, and low coverage stops a release. If the system that you test refuses or runs out of time, decide before the run what that means. In a product eval it is usually a failure, because the user got no answer (Module 15 §15.4 for refusals, Module 08 Case Study 12 for time-outs). A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
 
 ### Corrections that can change a decision
 
 | Where | What was wrong | What it says now |
 |---|---|---|
-| [Module 07](./07-cicd-integration/) CI gate | It passed on empty logs, on errored runs and on a wrong scorer name. It also read "not significant" as "no regression". On 50 cases, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
+| [Module 07](./07-cicd-integration/) CI gate | It could not fail. `evals/gate.py` printed two intervals and always ended with exit code 0, even if every case had failed. The comparison with the baseline read "not significant" as "no regression". On 50 cases, if two versions differ on 15% of them, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
 | [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator changed. Grade the baseline again with the new evaluator first (§7.3.3) |
 | [Module 10](./10-advanced-topics/) deployment gate | It compared the average of all evaluators with one minimum, so good accuracy could hide failed safety cases | Each evaluator has its own minimum. The examples require 100% for safety (§10.7) |
 | [Module 11](./11-how-frontier-models-are-trained/) reward for code | A solution got full marks if it skipped the tests that it could not pass | It counts the tests that passed. The number must match a reference solution (§11.7) |
@@ -162,7 +162,7 @@ section and one currency sweep.
 - **[Module 05 §5.6c](./05-scaling/) (new: Evals as a Platform)**: the scalable design, for teams that have outgrown a worker pool. It covers the three limits that appear at scale (provider quota, statistical signal, trust between teams); a content-addressed unit of work with a ledger, so re-runs, resumes and re-grades stop paying twice; scheduling against tokens per minute instead of queue depth, with the arithmetic showing that prompt caching buys throughput as well as money; batch, sandbox and online lanes; Anthropic's measurement of how container resource limits move agent scores; paired differences, clustered errors and sample-size planning from Miller's "Adding Error Bars to Evals"; multi-tenancy and cost attribution; and a build-or-adopt table (script, Inspect eval sets, or a Hawk-style platform). Three new code examples carry six new tests.
 - **[Module 05 §5.6c.7](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (economics)**: Claude Haiku 5.5 at $0.10 / $0.50 per MTok makes the screening tier 2.5% of the arbiter's cost, down from 20%. The re-priced cascade table (naive Opus 5.5 $140.00 → cascade + caching + batch $9.38 for 10,000 judge calls) shows that the escalation rate, not the screen, is now the lever. Four caveats come with it: thinking on by default, a tokenizer that counts about 30% more tokens, a price step above 100,000 prompt tokens, and billed refusals.
 - **[Module 15](./15-opus5-eval-techniques/) (API changes)**: Sonnet 5.5 (Sept 28), Haiku 5.5 (Oct 7) and Fable 5.2 (Nov 9) added to the model table, with the changes that break a harness: Sonnet 5.5 rejects `thinking: disabled`; Fable 5.2 applies the thinking-block history check to every account; API version `2026-10-21` rejects sampling parameters on every model.
-- **[Module 03](./03-pipeline-architecture/) (tooling)**: Inspect's adaptive connection limits and early-stopping hook; judge defaults that changed under their users (LangSmith, `verifiers`), which is why the judge model must be pinned; Harbor's failure classification; the Langfuse Nov 16 cutover; the OpenAI Evals shutdown on Nov 30; METR's Hawk and UK AISI's Transect as new rows; and the OpenTelemetry GenAI conventions' status (still Development, moved to their own repository).
+- **[Module 03](./03-pipeline-architecture/) (tooling)**: Inspect's adaptive connection limits and early-stopping hook; judge defaults that changed under their users (LangSmith, `verifiers`), which is why the judge model must be pinned; Harbor's failure classification; the Langfuse Nov 16 cutover; the OpenAI Evals shutdown date of Nov 30; METR's Hawk and UK AISI's Transect as new rows; and the OpenTelemetry GenAI conventions' status (still Development, moved to their own repository).
 - **[Module 12](./12-eval-training-separation/) (rulers that changed)**: Terminal-Bench 4.1 changed its verifiers, the Artificial Analysis index is at v5.0.1, and the Epoch Capabilities Index moved to a Bayesian model.
 - **[Module 02](./02-evaluation-methods/) (judge and agent findings)**: Arena's measurement of judge self-preference, strict success versus goal attainment for agents (BizAgentBench), and scoring agent behaviour alongside team outcomes.
 
@@ -196,7 +196,7 @@ monitorability:
 - **[Module 13](./13-advancing-ai-research/) (research frontier)**: Anthropic's RSP v3.4, Petri's donation to Meridian Labs, and a 12-paper "Autumn 2026" reading list on eval-awareness, sandbagging, and chain-of-thought monitor reliability.
 - **[Module 16](./16-frontier-architectures-and-research-thinking/) (reading the frontier)**: a new GPT-6 Astra reading case, and "Reading Benchmark Claims Without Being Had" extended from four questions to seven — run-to-run noise, saturation vs. instrument ceilings, and self-reported vs. independent measurement.
 - **[Module 02](./02-evaluation-methods/) (judge and agent-eval science)**: two 2026 findings that change how you validate a judge (rubric-artifact leakage; reliability is not validity), plus Senior SWE-Bench's layered grading, MemoryArena, and Agents' Last Exam as agent-eval references.
-- **[Module 03](./03-pipeline-architecture/), [Module 06](./06-feedback-loops/), [Module 07](./07-cicd-integration/) & [Module 09](./09-langchain-examples/) (tooling sweep)**: the OpenAI Evals platform's sunset (read-only Oct 31, 2026; shut down Nov 30), Google's Agent + Model Evaluations GA, Langfuse's stable evaluator API, Arize Phoenix's session-level PII evaluator, and Claude Code's `claude plugin eval` are threaded through the pipeline, feedback-loop, CI/CD, and LangChain-example modules, each of which also flags the Fable 5.1 forced-tool-call break where it applies to an existing example.
+- **[Module 03](./03-pipeline-architecture/), [Module 06](./06-feedback-loops/), [Module 07](./07-cicd-integration/) & [Module 09](./09-langchain-examples/) (tooling sweep)**: the OpenAI Evals platform's sunset (read-only Oct 31, 2026; shutdown date Nov 30), Google's Agent + Model Evaluations GA, Langfuse's stable evaluator API, Arize Phoenix's session-level PII evaluator, and Claude Code's `claude plugin eval` are threaded through the pipeline, feedback-loop, CI/CD, and LangChain-example modules, each of which also flags the Fable 5.1 forced-tool-call break where it applies to an existing example.
 
 ## What's New in the August 2026 Edition
 
@@ -403,12 +403,12 @@ This guide uses:
 
 | Category | Tools |
 |----------|-------|
-| **Eval frameworks** | [Inspect AI](https://inspect.aisi.org.uk/) (UK AISI — agent-first, sandboxed, 200+ benchmarks), [OpenAI Evals](https://github.com/openai/evals) (the open-source framework; the hosted platform had a [shutdown date](https://developers.openai.com/api/docs/deprecations) of Nov 30, 2026, with Promptfoo as the migration path), [Promptfoo](https://www.promptfoo.dev/), [DeepEval](https://github.com/confident-ai/deepeval), [Google Agent + Model Evaluations](https://developers.googleblog.com/agent-and-model-evaluations-in-gemini-enterprise-agent-platform-are-now-ga/) (GA Jul 31, 2026 — Gemini Enterprise Agent Platform), Claude Code [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals) (since Sept 2026, public beta: runs each case 3x with and 3x without the plugin) |
+| **Eval frameworks** | [Inspect AI](https://inspect.aisi.org.uk/) (UK AISI — agent-first, sandboxed, 200+ benchmarks), [OpenAI Evals](https://github.com/openai/evals) (the open-source framework; the hosted platform had a [shutdown date](https://developers.openai.com/api/docs/deprecations) of Nov 30, 2026, with Promptfoo as the migration path), [Promptfoo](https://www.promptfoo.dev/), [DeepEval](https://github.com/confident-ai/deepeval), [Google Agent + Model Evaluations](https://developers.googleblog.com/agent-and-model-evaluations-in-gemini-enterprise-agent-platform-are-now-ga/) (GA Jul 31, 2026 — Gemini Enterprise Agent Platform), Claude Code [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals) (since Sept 2026: runs each case 3x with and 3x without the plugin) |
 | **Hosted eval + tracing** | [LangSmith](https://docs.langchain.com/langsmith/evaluation), [Braintrust](https://www.braintrust.dev/), [Arize Phoenix](https://phoenix.arize.com/) (its evals package had two major releases in December 2026, so pin the version), [Weights & Biases Weave](https://wandb.ai/site/weave), [Langfuse](https://langfuse.com/) ([stable evaluator API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api); the date to leave the old endpoints was Nov 16, 2026), [Helicone](https://www.helicone.ai/) |
 | **RAG-specific** | [RAGAS](https://docs.ragas.io/), [TruLens](https://www.trulens.org/), [DeepEval RAG metrics](https://github.com/confident-ai/deepeval) |
 | **Tracing standards** | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (still Development status on Dec 24, 2026; now in [their own repository](https://github.com/open-telemetry/semantic-conventions-genai), first release v0.1.0), [OpenLLMetry / Traceloop](https://github.com/traceloop/openllmetry) |
 | **Safety / red-team** | [Inspect Evals safety suite](https://inspect.aisi.org.uk/evals/), [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT), Anthropic's [SHADE-Arena](https://alignment.anthropic.com/2025/strengthening-red-teams/) |
-| **Public leaderboards** | [Arena (formerly LMArena/LMSYS)](https://arena.ai/) — note "The Leaderboard Illusion" critique; [Epoch AI Benchmarking Hub + Capabilities Index (ECI)](https://epoch.ai/benchmarks/eci); [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/methodology/intelligence-benchmarking) (vendors quoted v5.1 in December 2026, and the parts of the index changed several times this year, so name the version with every score; see [Module 12](./12-eval-training-separation/)); [SEAL / SEAL Showdown (Scale)](https://scale.com/leaderboard); [Terminal-Bench](https://www.tbench.ai/) (4.1 since Nov 9, 2026; scores from different versions are not comparable), [LiveBench](https://livebench.ai/), [SWE-bench Verified/Pro](https://www.swebench.com/), [ARC-AGI-3 leaderboard](https://arcprize.org/leaderboard), [FrontierMath Erdős](https://epoch.ai/latest/announcing-frontiermath-erdos), [Agents' Last Exam](https://agents-last-exam.org/) |
+| **Public leaderboards** | [Arena (formerly LMArena/LMSYS)](https://arena.ai/) — note "The Leaderboard Illusion" critique; [Epoch AI Benchmarking Hub + Capabilities Index (ECI)](https://epoch.ai/benchmarks/eci); [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/methodology/intelligence-benchmarking) (Anthropic quoted v5.1 in December 2026, and the parts of the index changed several times this year, so name the version with every score; see [Module 12](./12-eval-training-separation/)); [SEAL / SEAL Showdown (Scale)](https://scale.com/leaderboard); [Terminal-Bench](https://www.tbench.ai/) (4.1 since Nov 9, 2026; scores from different versions are not comparable), [LiveBench](https://livebench.ai/), [SWE-bench Verified/Pro](https://www.swebench.com/), [ARC-AGI-3 leaderboard](https://arcprize.org/leaderboard), [FrontierMath Erdős](https://epoch.ai/latest/announcing-frontiermath-erdos), [Agents' Last Exam](https://agents-last-exam.org/) |
 
 ---
 
@@ -439,7 +439,7 @@ By the end of this guide, you'll be able to:
 | Engineering Manager | Skim all, deep dive 03, 07, 10 |
 | **Aspiring AI Researcher** | **Path 4: Modules 01-02, 10-13** |
 | **AI Safety Engineer** | **Modules 10-13, then 02-03** |
-| **Shipping an agent or self-correcting pipeline** | **Path 5: Modules 14-16, then 08 Case Studies 5/9/10/12** |
+| **Shipping an agent or self-correcting pipeline** | **Path 5: Modules 01 (§1.3b), 14 and 08 (Case Studies 5/9/10/12), then 15, 03 (§3.3.4) and 06** |
 
 ---
 
@@ -452,7 +452,7 @@ By the end of this guide, you'll be able to:
 # spurious precision and poor human alignment; see module 01 §1.4d)
 verdict = llm.invoke(
     f"Did the response resolve the user's request? "
-    f"Answer PASS or FAIL, then quote the evidence.\n\n{response}")
+    f"First quote the evidence. Then answer PASS, FAIL or UNKNOWN.\n\n{response}")
 
 # Pattern 2: Pairwise comparison — always swap positions (position bias)
 r1 = judge(f"Which is better?\nA: {a}\nB: {b}")
@@ -464,7 +464,8 @@ winner = a if (r1 == "A" and r2 == "B") else tie_or_rejudge(r1, r2)
 # Keep non-tradeable safety/policy/grounding constraints as vetoes, outside a
 # weighted score for preferences that are genuinely allowed to trade off.
 results = {c.id: judge_criterion(c, response) for c in rubric.criteria}
-score = sum(c.weight for c in rubric.criteria if results[c.id].met)
+score = (None if any(r.met is None for r in results.values())   # no verdict is not a 0
+         else sum(c.weight for c in rubric.criteria if results[c.id].met))
 
 # Pattern 4: Cascade — cheap screen first, strong judge only when uncertain
 s = cheap_judge.score(response)            # score once, reuse the result
@@ -574,7 +575,7 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - Shreya Shankar et al. — [Who Validates the Validators? (EvalGen)](https://arxiv.org/abs/2404.12272)
 
 ### System Cards & Transparency Reports
-- [Claude Opus 5.6 and Sonnet 5.6 launch post (Dec 21, 2026)](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6): the source for the December changes in Modules 11 and 15. The system card was not read for this edition
+- [Claude Opus 5.6 and Sonnet 5.6 launch post (Dec 21, 2026)](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6): the source for the December facts about these two models in Modules 03, 06, 08, 10 to 13 and 15. The API changes in Module 15 come from Anthropic's documentation. The system card was not read for this edition
 - [Claude Opus 5.5 System Card (Sept 22, 2026, 230 pp)](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) — diffed against the Opus 5 card in Module 08's Case Study 11; see also the [launch post](https://www.anthropic.com/news/claude-opus-5-5) and the [release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview) for the API changes covered in Module 15
 - [Claude Fable 5 / Mythos 5 System Card (June 2026, 319 pp)](https://www.anthropic.com/claude-fable-5-mythos-5-system-card) — the flagship case study in Module 08; capability + RSP/ASL-3 + ~120 pp alignment assessment
 - [Claude Fable 5.1 / Mythos 5.1 launch & system card (Sept 1, 2026, 212 pp)](https://www.anthropic.com/claude-fable-and-mythos-5-1) — one new model under two safeguard configurations; addendum in Module 08

@@ -84,9 +84,9 @@ Per-call costs are *derived*, not quoted — always compute them from per-millio
 | `claude-haiku-4-5` | $1.00 | $5.00 | Prior-generation screener (tier-1, high-volume checks) |
 | `claude-sonnet-4-6` | $3.00 | $15.00 | Prior-generation judge; used in the worked examples below |
 | `claude-sonnet-5-6` | $2.00 | $10.00 | High-volume judge candidate since Dec 21, 2026; default effort `medium` (Sonnet 5.5: `high`), so set it yourself; cache read $0.10/MTok; re-calibrate before switching |
-| `claude-sonnet-5-5` | $2.00 | $10.00 | High-volume judge candidate since Sept 28, 2026; thinking always on, default effort `high`; cache read $0.10/MTok; re-calibrate before switching from Sonnet 5 |
+| `claude-sonnet-5-5` | $2.00 | $10.00 | High-volume judge candidate since Sept 28, 2026; thinks by default, default effort `high`; at `high` or lower, `thinking: {"type": "between_tools"}` turns off the thinking before the answer; cache read $0.10/MTok; re-calibrate before switching from Sonnet 5 |
 | `claude-sonnet-5` | $2.00 | $10.00 | High-volume judge candidate; calibrate against human labels |
-| `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; default effort `medium`; needs 30-day data retention unless your organization is eligible for zero retention (if you are not, stay on Opus 5.5); re-calibrate before switching judges |
+| `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; default effort `medium`; needs 30-day data retention, which is the standard setting. Only if you have a zero-retention agreement, [check that it covers this model](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide); re-calibrate before switching judges |
 | `claude-opus-5-5` | $4.00 | $20.00 | Default arbiter from Sept 22 to Dec 20, 2026 (still Active); thinking always on, default effort `medium` |
 | `claude-opus-5` | $5.00 | $25.00 | Default arbiter before Opus 5.5; now listed as legacy (still Active) |
 | `claude-opus-4-8` | $5.00 | $25.00 | Prior-generation arbiter; useful as an A/B baseline and refusal fallback |
@@ -427,10 +427,10 @@ class CachedLLMJudge:
                     "schema": {
                         "type": "object",
                         "properties": {
+                            "evidence": {"type": "string"},  # before the verdict (Module 02 §2.3.1)
                             "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
-                            "evidence": {"type": "string"},
                         },
-                        "required": ["verdict", "evidence"],
+                        "required": ["evidence", "verdict"],
                         "additionalProperties": False,
                     },
                 },
@@ -1268,6 +1268,7 @@ def judge(sample_input: str, sample_output: str) -> str:
     msg = client.messages.create(
         model="claude-sonnet-4-6",
         max_tokens=1000,
+        output_config={"effort": "high"},   # set it: the default differs between models
         system=[
             {"type": "text",
              "text": LONG_RUBRIC,
@@ -1375,11 +1376,12 @@ def plan_cells(tasks: list, variants: list, reps: int, ledger: dict) -> dict:
     """Expand task × variant × rep, then subtract work the ledger holds.
 
     `ledger` maps cell_id -> status. A cell is done only if it produced a
-    transcript a grader can read. Infra errors stay on the work list.
+    transcript a grader can read. Infra errors stay on the work list. An agent
+    that used up its own turns or time is done: do not retry until one finishes.
     """
     if reps < 1:
         raise ValueError("reps must be >= 1")
-    done = {"completed", "truncated", "refused", "rerouted"}
+    done = {"completed", "limit_reached", "truncated", "refused", "rerouted"}
     planned, todo, reused = set(), [], 0
     for task in tasks:
         for variant in variants:
@@ -1406,16 +1408,17 @@ What this buys, on the 30,000-cell suite:
 | A second team wants the same baseline | Pays for it again | Reads it, if the variant config is byte-identical |
 | A provider outage fails 2,000 calls | 2,000 zeros in the pass rate | 2,000 error rows. Coverage drops to 93%. The gate refuses to report until a resume fills them |
 
-Four statuses count as done, and each is reported separately:
+Five statuses count as done, and each is reported separately:
 
 | Status | Meaning | How it is scored |
 |---|---|---|
 | `completed` | The model produced a full answer | Graded normally |
-| `truncated` | The response hit `max_tokens` | Shown and counted, not averaged in as wrong. Re-running the same config truncates again, so fix the config: that is a new variant |
+| `limit_reached` | The agent used up its own limit on turns, tokens or working time | A failure. The limit is part of the variant. If you retry until one attempt finishes, you hide real failures (Module 01 §1.3b) |
+| `truncated` | One response hit `max_tokens` | Its own rate. Decide before the run whether it is a failure. In a product eval it usually is, because the user sees half an answer. Re-running the same config truncates again, so fix the config: that is a new variant |
 | `refused` | A safety classifier or the model declined | Its own metric. A refusal zero and a capability zero are never summed (Module 15 §15.4) |
 | `rerouted` | You turned on `fallbacks`, and an earlier model answered a request that the requested model refused | Counted, never averaged into the requested model's score. It lowers coverage. A retry is likely to be rerouted again |
 
-Everything else (timeout, 429 after retries, 5xx, sandbox failed to start, grader crashed, the response came from a different model without a fallback you configured) is an **error row**, with a failure class and an attempt count. The last one matters more at scale than it sounds: read `model` from each response and compare it with the request. A score that mixes in another model's answers does not measure the model you named. This matters more since December 21, 2026: safeguards on Opus 5.6 and Sonnet 5.6 decline some requests about biology, about cryptography, and about building frontier language models. Opus 5.6 declines more of the last kind than Opus 5.5, for example about pretraining research. With [`fallbacks`](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback) on, an earlier model answers many of them.
+Everything else (an API call that timed out, 429 after retries, 5xx, sandbox failed to start, grader crashed, the response came from a different model without a fallback you configured) is an **error row**, with a failure class and an attempt count. The last one matters more at scale than it sounds: read `model` from each response and compare it with the request. A score that mixes in another model's answers does not measure the model you named. This matters more since December 21, 2026: safeguards on Opus 5.6 and Sonnet 5.6 decline some requests about biology, about cryptography, and about building frontier language models. Opus 5.6 declines more of the last kind than Opus 5.5, for example about pretraining research. With [`fallbacks`](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback) on, an earlier model answers many of them.
 
 **What goes in `variant`, and the bug this prevents.** If the sandbox image tag is `latest`, two runs a week apart share a cell id and measure different environments. The ledger then reuses a stale result with full confidence. Put digests in the variant, not tags: prompt hash, tool-list hash, image digest, scaffold commit.
 
@@ -1506,9 +1509,11 @@ What the platform does about it:
 |---|---|
 | Resource floor, resource ceiling and time limit go in `variant` | They change the score, so they change the cell id. Two runs at different limits are never merged |
 | Set the floor and the ceiling separately | Equal values leave, in the post's words, "zero headroom for transient spikes". The 1× row above is that setting |
-| A pod that died is an error row | It is not a failed task. Coverage drops, the pass rate does not |
-| A hard wall-clock ceiling per cell | A hung stream can send keepalives for hours and hold a sandbox slot. Only a total-time limit reclaims it |
+| A pod that died is an error row | It is not a failed task. Coverage drops, the pass rate does not. The exception is a pod that the agent's own command killed: that is a failure |
+| Two time limits per cell | The first is the agent's own limit. An agent that reaches it has failed. The second is a wall-clock ceiling, well above the first. It frees the sandbox slot when a stream hangs and sends keepalives for hours. A cell that reaches the ceiling is an error row |
 | Grade the end state, not the transcript | Run the tests, inspect the files. A judge reading an agent's narration grades the narration |
+
+Measure the agent's own limit without the time it waits for quota. If you do not, a busy hour lowers the score. Inspect has both limits: `working_limit` leaves out waits for retries and shared resources, and `time_limit` is clock time. By default it scores the sample in both cases and names the limit in `sample.limit`. So read that field, and turn `time` into an error row yourself.
 
 Sandbox capacity, not model quota, is usually the first limit in this lane. Concrete defaults, so you know what you are overriding:
 
@@ -1855,6 +1860,7 @@ THE CELL
 THE LEDGER
 [ ] Infra failures are error rows with a class and an attempt count
 [ ] Truncated and refused are their own statuses
+[ ] An agent that used up its own turns or time is a failure, not an error row
 [ ] The served model is recorded and compared with the requested model
 [ ] Every reported score carries coverage: scored ÷ planned
 [ ] Re-submitting a finished spec schedules zero cells
@@ -1863,7 +1869,7 @@ THE SCHEDULER
 [ ] Concurrency follows rate-limit headers and 429s, not queue depth
 [ ] Cache reads are asserted, per lane
 [ ] Patient work runs on the batch endpoint, keyed by cell id
-[ ] Sandbox cells have a hard wall-clock ceiling
+[ ] Sandbox cells have a wall-clock ceiling well above the agent's own limit
 
 THE STATISTICS
 [ ] Comparisons are paired on task id

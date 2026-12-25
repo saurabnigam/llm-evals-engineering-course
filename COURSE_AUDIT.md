@@ -160,13 +160,13 @@ There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 4
 | 04 Cold Start | 27 | 26 | 1 | 0 | Generated cases fill every cell of the grid, and repeated rows no longer inflate the sample |
 | 05 Scaling | 32 | 32 | 0 | 0 | A format check can only fail a case. It used to end the cascade with a pass |
 | 06 Feedback Loops | 22 | 22 | 0 | 0 | Quality alerts and drift checks say "unmeasured" when a time window has too little data |
-| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one passed on empty logs |
+| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one could not fail: it always ended with exit code 0 |
 | 08 Case Studies | 30 | 28 | 0 | 2 | Correlated guardrail layers used the wrong bound |
 | 09 LangChain Examples | 27 | 26 | 1 | 0 | An agent trial that was cut off is unmeasured, and a forbidden action fails it |
 | 10 Advanced Topics | 24 | 23 | 0 | 1 | A rejected approval now blocks a deployment that had an older approval |
 | 11 Frontier Model Training | 23 | 23 | 0 | 0 | The constitution section names its versions |
 | 12 Eval-Training Separation | 24 | 24 | 0 | 0 | A retired eval set can no longer be requested |
-| 13 Advancing AI Research | 29 | 28 | 0 | 1 | The experiment template reports an interval and refuses to conclude from too few prompts |
+| 13 Advancing AI Research | 29 | 28 | 0 | 1 | The alignment-faking probe reports an interval over prompts and gives no result from fewer than six prompts |
 | 14 Loop Engineering | 17 | 17 | 0 | 0 | The promotion gate no longer promotes when nothing was measured |
 | 15 Opus 5 Eval Techniques | – | – | – | – | Reviewed separately while it was rewritten for Opus 5.6 and Sonnet 5.6 |
 | 16 Frontier Architectures | 13 | 13 | 0 | 0 | Assessments carry their dates, and a null result no longer means "no effect" |
@@ -198,9 +198,9 @@ The general lesson: a correction is new code. Test it against the same failure t
 
 ### The defect that appeared most often
 
-Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for a missing verdict: the case is *unmeasured*, it lowers coverage, and low coverage stops a release. If the system under test itself refuses or runs out of time, the question of the eval decides whether that is a failure (Module 15 §15.4). Two rules were added after the second review. Harm that already happened counts as a failure even if the run was cut off later. Before you act on a PASS, count every missing case against the new version and check that it still passes.
+Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for a missing verdict: the case is *unmeasured*, it lowers coverage, and low coverage stops a release. If the system under test itself refuses (Module 15 §15.4) or runs out of time (Module 08, Case Study 12), the question of the eval decides whether that is a failure. Two rules were added after the second review. Harm that already happened counts as a failure even if the run was cut off later. Before you act on a PASS, count every missing case against the new version and check that it still passes.
 
-NaN is the most common way to break the rule in code. Every comparison with NaN is false, so `if score < minimum: stop` lets it through. The course now writes `if not score >= minimum: stop`.
+NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `==` are all false for NaN, so `if score < minimum: stop` lets it through. `min(1.0, nan)` is 1.0, so a clamp turns it into a perfect score. The course now checks for NaN first, or writes `if not score >= minimum: stop`.
 
 ### Decisions
 

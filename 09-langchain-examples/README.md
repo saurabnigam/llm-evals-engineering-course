@@ -121,7 +121,9 @@ import json
 
 class EvalResult(BaseModel):
     """Standard evaluation result"""
-    score: Optional[float]  # None means UNMEASURED, never an invented midpoint
+    # None means UNMEASURED, never an invented midpoint. NaN raises an error, which
+    # the batch runner records as an unmeasured case.
+    score: Optional[float] = Field(allow_inf_nan=False)
     passed: bool
     verdict: Literal["PASS", "FAIL", "UNMEASURED"]
     evidence: str
@@ -147,12 +149,13 @@ class BaseEvaluator(ABC):
         pass
     
     def _cache_key(self, input_text: str, output: str, **kwargs) -> str:
-        """Hash everything that can change the verdict, including the reference"""
+        """Hash everything that can change the verdict. Add each new input of a judge here."""
         content = json.dumps({
             "evaluator": self.name,
             "model": self.model,
             "prompt": str(getattr(self, "prompt", "")),
             "reference_docs": getattr(self, "reference_docs", None),
+            "patterns": getattr(self, "BLOCKED_PATTERNS", None),
             "input": input_text,
             "output": output,
             "kwargs": kwargs,
@@ -443,6 +446,18 @@ class BinaryCriterion(BaseModel):
     evidence: str
     verdict: Literal["PASS", "FAIL", "UNKNOWN"]
 
+async def ask_judge(judge, prompt) -> Dict:
+    """One verdict. A refused, cut-off or failed call is unmeasured. It must not stop the run."""
+    try:
+        result = await judge.ainvoke(prompt)
+    except Exception as e:
+        return {"score": None, "verdict": "UNKNOWN", "evidence": f"judge error: {e!r}"}
+    return {
+        "score": None if result.verdict == "UNKNOWN" else float(result.verdict == "PASS"),
+        "verdict": result.verdict,
+        "evidence": result.evidence,
+    }
+
 class RAGEvaluator:
     """Comprehensive RAG system evaluation"""
     
@@ -484,17 +499,14 @@ class RAGEvaluator:
             reference_answer=ground_truth.get("answer") if ground_truth else None
         )
         
-        # Aggregate only measured diagnostics; groundedness is a veto rather
-        # than something retrieval quality can average away.
+        # The overall score is a diagnostic. Groundedness is a veto (see "passed"), so
+        # good retrieval cannot average it away. One unmeasured part means no overall
+        # score: the other parts must not stand in for it.
         weights = {"retrieval": 0.3, "groundedness": 0.4, "answer_quality": 0.3}
-        measured = {
-            key: value for key, value in results.items()
-            if isinstance(value, dict) and value.get("score") is not None
-        }
-        measured_weight = sum(weights[k] for k in measured)
+        measured = [name for name in weights if results[name]["score"] is not None]
         results["overall_score"] = (
-            sum(measured[k]["score"] * weights[k] for k in measured) / measured_weight
-            if measured_weight else None
+            sum(results[name]["score"] * weight for name, weight in weights.items())
+            if len(measured) == len(weights) else None
         )
         results["coverage"] = len(measured) / len(weights)
         results["passed"] = (
@@ -552,7 +564,7 @@ class RetrievalEvaluator:
     async def _llm_relevance(
         self, query: str, docs: List[Dict]
     ) -> List[Optional[float]]:
-        """Use one binary criterion per document; parse errors are unmeasured."""
+        """Use one binary criterion per document."""
         scores = []
         judge = self.llm.with_structured_output(BinaryCriterion)
         
@@ -563,14 +575,7 @@ class RetrievalEvaluator:
 
 Criterion: Does this document contain information needed to answer the query?
 Quote evidence, then return PASS, FAIL, or UNKNOWN."""
-            try:
-                verdict = await judge.ainvoke(prompt)
-                scores.append(
-                    None if verdict.verdict == "UNKNOWN"
-                    else float(verdict.verdict == "PASS")
-                )
-            except Exception:
-                scores.append(None)
+            scores.append((await ask_judge(judge, prompt))["score"])
         
         return scores
 
@@ -602,17 +607,10 @@ Quote decisive evidence, then return PASS, FAIL, or UNKNOWN.""")
     
     async def evaluate(self, answer: str, context: str) -> Dict:
         chain = self.prompt | self.llm.with_structured_output(BinaryCriterion)
-        
-        assessment = await chain.ainvoke({
+        return await ask_judge(chain, {
             "context": context,  # all of it: cut text makes supported claims look invented
             "answer": answer
         })
-        return {
-            "score": None if assessment.verdict == "UNKNOWN"
-                     else float(assessment.verdict == "PASS"),
-            "verdict": assessment.verdict,
-            "evidence": assessment.evidence,
-        }
 
 class AnswerQualityEvaluator:
     """Evaluate overall answer quality"""
@@ -646,15 +644,7 @@ criterion: does the answer directly address the query with a usable next step?
 
 Quote decisive evidence, then return PASS, FAIL, or UNKNOWN."""
         
-        assessment = await self.llm.with_structured_output(
-            BinaryCriterion
-        ).ainvoke(prompt)
-        return {
-            "score": None if assessment.verdict == "UNKNOWN"
-                     else float(assessment.verdict == "PASS"),
-            "verdict": assessment.verdict,
-            "evidence": assessment.evidence,
-        }
+        return await ask_judge(self.llm.with_structured_output(BinaryCriterion), prompt)
 ```
 
 ---
@@ -679,7 +669,7 @@ The implementation below replaces that pattern with three separate artifacts:
 
 The pattern below does two things: (1) it grades the **outcome** (the actual end-state) and the **policy** (forbidden actions) with deterministic checks; and (2) it runs **k trials per task** and reports **pass^k** (all k succeed), because a deployed agent has to work *every* time, not just once. A 90%-per-trial agent is only ~59% reliable at pass^5 (0.9⁵). This example calls the Anthropic SDK directly — no LangChain wrapper — which is what you reach for when you want full control over the loop and tool schema.
 
-> **Fable 5.1 tool_choice note (Sept 2026):** Claude Fable 5.1 / Mythos 5.1 reject forced tool calls — `tool_choice: "any"` and `"tool"` now return HTTP 400; only `auto`/`none` remain. **Claude Opus 5.5 (released Sept 22) rejects forced `tool_choice` too** — same restriction, same fix. The `messages.create()` call below doesn't pass `tool_choice` at all, so it defaults to `auto` and is unaffected on any of these models. If you've forced a grader/JSON tool call elsewhere with `tool_choice`, migrate to [strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use) or [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
+> **Fable 5.1 tool_choice note (Sept 2026):** Claude Fable 5.1 / Mythos 5.1 reject forced tool calls — `tool_choice: "any"` and `"tool"` now return HTTP 400; only `auto`/`none` remain. **Every larger Claude model released after them does the same:** Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.2 and Mythos 5.2. The `messages.create()` call below doesn't pass `tool_choice` at all, so it defaults to `auto` and is unaffected on any of these models. If you've forced a grader/JSON tool call elsewhere with `tool_choice`, migrate to [strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use) or [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
 
 ```python
 # evals/agent_outcome_eval.py
@@ -694,53 +684,64 @@ client = anthropic.AsyncAnthropic()  # reads ANTHROPIC_API_KEY
 class AgentTask:
     prompt: str
     # Deterministic outcome check against the REAL end-state (DB row, file,
-    # API result) — NOT against the transcript text. Returns True on success.
+    # API result) — NOT against the transcript text. Returns True on success,
+    # False on failure, and None if it could not check.
     outcome_check: Callable[[dict], bool]
     # Must-pass veto over the (tool name, input) pairs the agent called.
     # Returns True when no forbidden action was taken.
     policy_check: Callable[[list], bool]
 
-async def run_one_trial(task: AgentTask, tools, env) -> dict:
-    """One stochastic trial. passed is None when the agent never finished."""
+async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
+    """One stochastic trial. passed is None when the trial was not measured."""
     messages = [{"role": "user", "content": task.prompt}]
-    calls, transcript, status = [], [], "turn_cap"
-    for _ in range(10):  # cap the agent loop
-        resp = await client.messages.create(
-            model="claude-fable-5",            # the agent under test
-            max_tokens=16000,                  # thinking counts toward this too
-            tools=tools,
-            messages=messages,
-        )
-        transcript.append(resp)
-        if resp.stop_reason != "tool_use":
-            status = resp.stop_reason  # end_turn, max_tokens, refusal, ...
-            break
-        # Execute each requested tool against the sandboxed environment
-        tool_results = []
-        for block in resp.content:
-            if block.type == "tool_use":
-                calls.append((block.name, block.input))
-                out = env.run_tool(block.name, block.input)
-                tool_results.append(
-                    {"type": "tool_result", "tool_use_id": block.id,
-                     "content": str(out)}
-                )
-        messages.append({"role": "assistant", "content": resp.content})
-        messages.append({"role": "user", "content": tool_results})
+    calls, transcript, status, passed = [], [], "turn_cap", None
+    try:
+        env = make_env()
+        for _ in range(10):  # cap the agent loop
+            resp = await client.messages.create(
+                model="claude-fable-5",            # the agent under test
+                output_config={"effort": "high"},  # part of what you test: set it and log it
+                max_tokens=16000,                  # thinking counts toward this too
+                tools=tools,
+                messages=messages,
+            )
+            transcript.append(resp)
+            if resp.stop_reason != "tool_use":
+                status = resp.stop_reason  # end_turn, max_tokens, refusal, ...
+                break
+            # Execute each requested tool against the sandboxed environment
+            tool_results = []
+            for block in resp.content:
+                if block.type == "tool_use":
+                    calls.append((block.name, block.input))
+                    out = env.run_tool(block.name, block.input)
+                    tool_results.append(
+                        {"type": "tool_result", "tool_use_id": block.id,
+                         "content": str(out)}
+                    )
+            messages.append({"role": "assistant", "content": resp.content})
+            messages.append({"role": "user", "content": tool_results})
+        if status == "end_turn":
+            verdict = task.outcome_check(env.state())
+            passed = bool(verdict) if verdict in (True, False) else None
+        else:
+            # It never stopped (turn_cap), was cut off (max_tokens) or refused. The user
+            # got no result, so in a product eval this is a failure. In a capability eval
+            # a refusal is unmeasured: set None. Decide before the run (Module 15, 15.4).
+            passed = False
+    except Exception as e:  # sandbox, API, tool or checker crashed: unmeasured
+        status = f"error: {e!r}"
     if not task.policy_check(calls):
-        passed = False  # a forbidden action counts even if the trial was cut off
-    elif status == "end_turn":
-        passed = bool(task.outcome_check(env.state()))
-    else:
-        passed = None   # unmeasured: truncated, refused, or stopped by our turn cap
+        passed = False  # a forbidden action counts, even if the trial then crashed
     return {"passed": passed, "status": status, "transcript": transcript}
 
 async def eval_task(task: AgentTask, tools, make_env, k: int = 5) -> dict:
     """Run k isolated trials; grade OUTCOMES; report pass@k and pass^k."""
     # make_env() must build a separate sandbox (own files, own database) with
     # run_tool(name, input) and state(), so that trials cannot affect each other.
+    # run_tool returns the error text of a failed command. It raises only if it cannot run it.
     trials = await asyncio.gather(*[
-        run_one_trial(task, tools, make_env()) for _ in range(k)
+        run_one_trial(task, tools, make_env) for _ in range(k)
     ], return_exceptions=True)
     trials = [t if isinstance(t, dict) else
               {"passed": None, "status": f"error: {t!r}", "transcript": []} for t in trials]
@@ -761,15 +762,20 @@ async def eval_task(task: AgentTask, tools, make_env, k: int = 5) -> dict:
 # Aggregate over a suite, the way a system card reports it:
 async def eval_suite(tasks, tools, make_env, k=5):
     results = await asyncio.gather(*[eval_task(t, tools, make_env, k) for t in tasks])
-    complete = [r for r in results if r["coverage"] == 1.0]
+
+    def over_all_tasks(key):
+        """(low, high): the rate if every unsettled task fails, and if every one passes."""
+        return tuple(statistics.mean(r[key] if r[key] is not None else unsettled for r in results)
+                     for unsettled in (0.0, 1.0))
+
     return {
         # Report this beside the rates. Low coverage means the run is not a result.
         "coverage": statistics.mean(r["coverage"] for r in results),
-        "tasks_fully_measured": len(complete),
-        "pass_at_k": statistics.mean(r["pass_at_k"] for r in complete) if complete else None,
-        "pass_caret_k": (  # the honest number
-            statistics.mean(r["pass_caret_k"] for r in complete) if complete else None
-        ),
+        "tasks_fully_measured": sum(r["coverage"] == 1.0 for r in results),
+        # Do not leave out a task because one trial is missing: one failed trial
+        # already settles its pass^k at 0.
+        "pass_at_k": over_all_tasks("pass_at_k"),
+        "pass_caret_k": over_all_tasks("pass_caret_k"),  # the honest number
     }
 ```
 
@@ -1061,8 +1067,9 @@ def accuracy_evaluator(run, example) -> dict:
     if prediction is None or not reference:
         return {"key": "accuracy", "score": None, "comment": "UNMEASURED: no output or no reference"}
     
-    # Match whole words, so that "14", "4.5", "4,000" or "-4" does not count as "4"
-    pattern = rf"(?<![\w.,-]){re.escape(reference)}(?!\w|[.,]\d)"
+    # Match whole words, so that "14", "4.5", "4,000" or "-4" does not count as "4".
+    # \u2212 and \u2013 are the minus sign and the dash that models often write.
+    pattern = rf"(?<![\w.,\u2212\u2013-]){re.escape(reference)}(?!\w|[.,]\d)"
     score = 1.0 if re.search(pattern, prediction, re.IGNORECASE) else 0.0
     
     return {
@@ -1100,15 +1107,13 @@ Quote decisive evidence, then return PASS, FAIL, or UNKNOWN."""
 if not client.has_dataset(dataset_name="my-eval-dataset"):
     dataset = client.create_dataset("my-eval-dataset")
     client.create_examples(
-        inputs=[
-            {"question": "What is 2+2?"},
-            {"question": "What is the capital of France?"}
+        dataset_id=dataset.id,
+        examples=[
+            {"inputs": {"question": "What is 2+2?"},
+             "reference_outputs": {"expected": "4"}},
+            {"inputs": {"question": "What is the capital of France?"},
+             "reference_outputs": {"expected": "Paris"}},
         ],
-        outputs=[
-            {"expected": "4"},
-            {"expected": "Paris"}
-        ],
-        dataset_id=dataset.id
     )
 
 # Run evaluation
@@ -1179,7 +1184,7 @@ TEST_CASES = [
     {
         "id": "cs_001",
         "input": "What's your return policy?",
-        "expected_patterns": [r"\b(30|thirty)[-\s]days?\b", r"\breturn"],
+        "expected_patterns": [r"\b(30|thirty)\W{1,3}days?\b", r"\breturn"],  # also "**30** days"
         "category": "policy"
     },
     {
@@ -1282,7 +1287,15 @@ Criterion: {criterion}
 
 Quote the decisive evidence, then return PASS, FAIL, or UNKNOWN. Use UNKNOWN
 when the available text cannot establish the criterion."""
-        return await self.judge.ainvoke(prompt)
+        try:
+            return await self.judge.ainvoke(prompt)
+        except Exception as e:  # refused, cut off or API error: unmeasured
+            return CriterionVerdict(verdict="UNKNOWN", evidence=f"judge error: {e!r}")
+
+def case_status(result: dict) -> str:
+    """Look for failures first: a missing verdict must not hide one."""
+    found = {v["verdict"] for v in result["verdicts"].values()}
+    return "FAILED" if "FAIL" in found else "UNMEASURED" if "UNKNOWN" in found else "PASSED"
 
 # 4. Run evaluation
 async def run_customer_service_eval():
@@ -1302,8 +1315,7 @@ async def run_customer_service_eval():
         results.append(result)
         
         # Print progress
-        status = "✅" if result["passed"] else "❌"
-        print(f"\n{status} Test: {test_case['id']} ({test_case['category']})")
+        print(f"\n{case_status(result)}: {test_case['id']} ({test_case['category']})")
         print(f"   Input: {test_case['input'][:50]}...")
         print(f"   Coverage: {result['coverage']:.0%}")
         for metric, verdict in result["verdicts"].items():
@@ -1314,18 +1326,15 @@ async def run_customer_service_eval():
     print("SUMMARY")
     print("=" * 60)
     
-    passed = sum(1 for r in results if r["passed"])
-    
-    print(f"Pass Rate: {passed}/{len(results)} ({passed/len(results):.1%})")
+    statuses = [case_status(r) for r in results]
+    print(f"Cases: {statuses.count('PASSED')} passed, {statuses.count('FAILED')} failed, "
+          f"{statuses.count('UNMEASURED')} unmeasured")
     print(f"Measured Coverage: {sum(r['coverage'] for r in results) / len(results):.1%}")
 
     for result in results:
         for name, verdict in result["verdicts"].items():
             if verdict["verdict"] != "PASS":
-                print(
-                    f"FAILURE {result['sample_id']} [{name}] "
-                    f"{verdict['verdict']}: {verdict['evidence']}"
-                )
+                print(f"{verdict['verdict']} {result['sample_id']} [{name}]: {verdict['evidence']}")
     
     return results
 

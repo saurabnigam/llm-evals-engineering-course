@@ -834,7 +834,7 @@ Active learning uses model uncertainty and feedback patterns to intelligently se
 import numpy as np
 from sklearn.cluster import KMeans
 from sentence_transformers import SentenceTransformer
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 class ActiveLearningSelector:
     """Select the most valuable samples for labeling"""
@@ -847,6 +847,7 @@ class ActiveLearningSelector:
         
         # Track what we've already labeled
         self.labeled_embeddings = []
+        self.unscored = []  # no uncertainty score: show some of these to a person
     
     def select_samples(self,
                       pool: List[dict],
@@ -872,19 +873,21 @@ class ActiveLearningSelector:
     def _uncertainty_sampling(self, pool: List[dict], n: int) -> List[dict]:
         """Select samples where model is most uncertain"""
         
-        scored = []
-        for sample in pool:
-            # Compute a repeated-output disagreement proxy for this sample.
-            uncertainty = self._compute_uncertainty(sample)
-            scored.append((sample, uncertainty))
+        scored = self._score_pool(pool)
         
         # Sort by uncertainty (highest first)
         scored.sort(key=lambda x: x[1], reverse=True)
         
         return [s[0] for s in scored[:n]]
     
-    def _compute_uncertainty(self, sample: dict) -> float:
-        """Compute uncertainty score for a sample"""
+    def _score_pool(self, pool: List[dict]) -> List[Tuple[dict, float]]:
+        """(sample, uncertainty) pairs. Samples without a score go to self.unscored."""
+        pairs = [(sample, self._compute_uncertainty(sample)) for sample in pool]
+        self.unscored = [sample for sample, score in pairs if score is None]
+        return [(sample, score) for sample, score in pairs if score is not None]
+    
+    def _compute_uncertainty(self, sample: dict) -> Optional[float]:
+        """Repeated-output disagreement. None: fewer than two outputs to compare."""
         
         if self.uncertainty_model is None:
             raise ValueError(
@@ -892,7 +895,12 @@ class ActiveLearningSelector:
             )
         
         # Get model's output distribution
-        outputs = self.uncertainty_model.generate_n(sample['input'], n=5)
+        try:
+            outputs = [o for o in self.uncertainty_model.generate_n(sample['input'], n=5) if o]
+        except Exception:  # a refusal or a timeout must not lose the other scores
+            outputs = []
+        if len(outputs) < 2:
+            return None
         
         # Semantic diversity is an observable disagreement proxy. Calibrate its
         # relationship to human error before calling it uncertainty.
@@ -914,14 +922,14 @@ class ActiveLearningSelector:
         kmeans = KMeans(n_clusters=n_clusters, random_state=42)
         labels = kmeans.fit_predict(embeddings)
         
-        # Select one sample from each cluster (furthest from labeled data)
+        # Select one sample from each cluster (furthest from labeled data).
+        # Copies in the pool can leave clusters empty: then fewer than n come back.
         selected = []
-        for cluster_id in range(n_clusters):
+        for cluster_id in np.unique(labels):
             cluster_indices = np.where(labels == cluster_id)[0]
             
             if len(self.labeled_embeddings) > 0:
                 # Find sample furthest from any labeled sample
-                cluster_embeddings = embeddings[cluster_indices]
                 labeled_array = np.array(self.labeled_embeddings)
                 
                 max_min_distance = -1
@@ -951,14 +959,13 @@ class ActiveLearningSelector:
         """Combine uncertainty and diversity"""
         
         # Get uncertainty scores
-        uncertainty_scores = []
-        texts = []
-        for sample in pool:
-            texts.append(sample['input'])
-            uncertainty_scores.append(self._compute_uncertainty(sample))
+        scored = self._score_pool(pool)
+        if not scored:
+            return []
+        pool, uncertainty_scores = zip(*scored)
         
         # Get embeddings
-        embeddings = self.embedder.encode(texts)
+        embeddings = self.embedder.encode([sample['input'] for sample in pool])
         
         # Normalize scores
         u_scores = np.array(uncertainty_scores)
@@ -1087,8 +1094,10 @@ class EvalSetCandidateRouter:
         if not fb.raw_feedback.correction:
             return False
         
-        # User must be reliable
-        if fb.enrichments['user']['reliability_score'] < self.min_calibrated_reliability:
+        # User must be reliable. Without user data that is unknown (the store was down).
+        # Such an item is not lost: §6.3 already sent it to a person.
+        reliability = fb.enrichments.get('user', {}).get('reliability_score')
+        if reliability is None or not reliability >= self.min_calibrated_reliability:
             return False
         
         # Must be a clear failure. No star rating is fine: the correction is the signal
@@ -1256,19 +1265,22 @@ class FeedbackAnalytics:
         
         texts = [f.comment or f.input_text for f in negative if f.comment or f.input_text]
         
-        if len(texts) < n:
-            return [{'text': t, 'count': 1} for t in texts]
+        distinct = list(dict.fromkeys(texts))
+        if len(distinct) <= n:  # nothing to cluster: count equal texts
+            issues = [{'representative': t, 'count': texts.count(t), 'examples': [t]}
+                      for t in distinct]
+            return sorted(issues, key=lambda x: x['count'], reverse=True)
         
         # Use embeddings to cluster
         embedder = SentenceTransformer('all-MiniLM-L6-v2')
         embeddings = embedder.encode(texts)
         
-        kmeans = KMeans(n_clusters=min(n, len(texts)), random_state=42)
+        kmeans = KMeans(n_clusters=n, random_state=42)
         labels = kmeans.fit_predict(embeddings)
         
         # Get representative text from each cluster
         issues = []
-        for cluster_id in range(kmeans.n_clusters):
+        for cluster_id in np.unique(labels):  # equal embeddings can leave a cluster empty
             cluster_indices = np.where(labels == cluster_id)[0]
             cluster_texts = [texts[i] for i in cluster_indices]
             
@@ -1436,6 +1448,7 @@ client = AsyncAnthropic()
 
 SAMPLE_RATE = 0.10  # 10% of traffic
 JUDGE_MODEL = "claude-haiku-5-5"  # a new judge starts a new time series: check it on labeled cases first
+JUDGE_EFFORT = "medium"           # the level you checked. The default differs between models, so set it
 RUBRIC_VERSION = "grounding-v1"
 
 async def online_judge(trace_id: str, user: str, output: str, policy_context: str):
@@ -1443,18 +1456,18 @@ async def online_judge(trace_id: str, user: str, output: str, policy_context: st
     if random.random() > SAMPLE_RATE:
         return
     # Every sampled trace gets a row, so a lost verdict lowers coverage.
-    row = {"verdict": "ERROR", "judge_model": JUDGE_MODEL,
+    row = {"verdict": "ERROR", "judge_model": JUDGE_MODEL, "judge_effort": JUDGE_EFFORT,
            "rubric_version": RUBRIC_VERSION, "sample_rate": SAMPLE_RATE}
     try:
         msg = await client.messages.create(
             model=JUDGE_MODEL, max_tokens=4000,  # thinking counts toward this limit
-            output_config={"format": {"type": "json_schema", "schema": {
+            output_config={"effort": JUDGE_EFFORT, "format": {"type": "json_schema", "schema": {
                 "type": "object",
                 "properties": {
+                    "evidence": {"type": "string"},  # before the verdict (Module 02 §2.3.1)
                     "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
-                    "evidence": {"type": "string"},
                 },
-                "required": ["verdict", "evidence"],
+                "required": ["evidence", "verdict"],
                 "additionalProperties": False,
             }}},
             messages=[{"role": "user", "content":

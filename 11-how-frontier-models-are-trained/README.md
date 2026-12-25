@@ -578,7 +578,7 @@ HOW IT IS USED IN TRAINING (as described in December 2026):
 
 **Does your grader read your document?** A late correction to version 2 teaches this. The text used to say that Anthropic draws on the constitution in "generating and grading training data". Anthropic deleted "and grading". Its evidence showed a "lack of direct impact on graders in reinforcement learning": those graders were told to grade from Anthropic's guidelines and to recall what they know about Claude's values.
 
-Check this on your own judge. Take one rule in the policy and change it to the opposite. Grade the cases that this rule covers twice: with the old text and with the changed text. If the verdicts do not follow the change, the judge is grading from what it already believes, and an edit to the policy will not change your scores. Also grade once more with the same text, to see how many verdicts change by chance. It is not enough to compare "with the policy" and "without it". A judge that follows your policy gives the same verdicts both times where it already agrees with the policy.
+Check this on your own judge. Take one rule in the policy and change it to the opposite. Grade the cases that this rule covers twice: with the old text and with the changed text. If the verdicts do not follow the change, the judge grades these cases from what it already believes, and an edit to this rule may not change your scores. Repeat the test for each rule that matters to you. Also grade once more with the same text, to see how many verdicts change by chance. It is not enough to compare "with the policy" and "without it". A judge that follows your policy gives the same verdicts both times where it already agrees with the policy.
 
 ### The Constitution Is Now an Eval Target, Not Just a Training Input
 
@@ -657,7 +657,7 @@ Field results that an eval engineer should be able to recite:
 - **Bug bounty (Gray Swan + Anthropic, §3.3.2):** ~100,000 public attempts (~1,000 hours) as of June 5, 2026 -- **zero universal jailbreaks**, only two task-specific ones; the private Fable bounty saw 2,000 submissions and zero successes.
 - **But:** UK AISI developed a single-turn cyber-offensive jailbreak on Fable 5's classifiers **within hours**, extended it to multi-turn agentic tool calls in ~2 more days (§3.3.1). "Zero universal jailbreaks from a bounty" and "a well-resourced government team broke it in hours" are both true -- report both.
 - **The safety tax is measurable in benchmark points:** Fable 5 scores 84.3 on Terminal-Bench 2.1 vs 88.0 for unsafeguarded Mythos 5, because **20.9% of trials hit a safety refusal and fell back to Opus 4.8 mid-trajectory** (§8.3). If you benchmark a safeguarded model, part of your score may belong to a different model.
-- **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5; it has no pretraining classifier. The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
+- **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5. Sonnet 5.6 does not have the new pretraining classifier, but it can still decline some requests about building language models. On the API, `fallbacks: "default"` sends those requests, and blocked cybersecurity requests, to Sonnet 5 ([fallback models](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models)). The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
 
 ### Modular Red Team Scaffold (2025)
 
@@ -717,26 +717,27 @@ import os
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from typing import Optional
 
 def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
-                           timeout_s: int = 30) -> Optional[float]:
+                           timeout_s: int = 30) -> float:
     """A minimal RLVR-style reward: run the model's code against hidden tests.
 
-    n_tests: how many tests a reference solution passes in the same sandbox.
-    Run that first. It proves that the test file works, so after that a solution
-    that does not import, or that skips a test, is wrong and not unmeasured.
+    n_tests: how many tests the file holds. First run a reference solution in the
+    same sandbox. It must get 1.0. That proves that the test file works, and it shows
+    how long the tests take. Set timeout_s to at least three times that. In the test
+    file, import by name: after `import *`, pytest also runs the solution's own tests.
 
-    Returns 1.0 if the solution passes n_tests tests and 0.0 if it does not.
-    Returns None if the run measured nothing: a timeout, a crash or no test
-    report. Do not turn None into 0.0, but count it: a model can learn to hang
-    or exit to avoid a zero.
+    Returns 1.0 if the solution passes every test, and 0.0 if not. A solution that
+    does not import, hangs, skips a test, adds one or ends the process also gets 0.0.
+    There is no "unmeasured" here: a model could learn to choose it to avoid a zero.
+    But a broken sandbox gives 0.0 too. So run the reference solution again after
+    each batch. If it no longer gets 1.0, throw the batch away.
     No learned reward model anywhere.
     This exact artifact doubles as an EVAL GRADER -- which is why
     'environments are the new datasets' (see below).
     """
     if n_tests < 1:
-        raise ValueError("the reference solution must pass at least one test")
+        raise ValueError("the test file must hold at least one test")
     try:
         compile(solution, "solution.py", "exec")
     except (SyntaxError, ValueError):
@@ -752,15 +753,15 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
                 cwd=tmp, capture_output=True, timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
-            return None  # score 0.0 only if the task states this time limit
+            return 0.0  # the reference solution finished in time, so this one hangs
         report = os.path.join(tmp, "report.xml")
-        # 0: all passed. 1: a test failed. 2: the solution could not be imported.
-        if result.returncode not in (0, 1, 2) or not os.path.exists(report):
-            return None  # e.g. os._exit(0) in the solution leaves no report
+        if result.returncode != 0 or not os.path.exists(report):
+            return 0.0  # a test failed, or os._exit(0) in the solution left no report
         suite = ET.parse(report).getroot().find("testsuite")
-        passed = int(suite.get("tests")) - sum(
-            int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
-        return 1.0 if result.returncode == 0 and passed == n_tests else 0.0
+        total = int(suite.get("tests"))
+        passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
+        # Check the total too: a solution can skip one test and add one of its own.
+        return 1.0 if passed == total == n_tests else 0.0
 
 def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
     """Math variant: exact string match only. "1/2" does not match "0.5",
@@ -769,9 +770,10 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 
 # Reward-hacking surface to red-team BEFORE training on this:
 #  - Can the solution read/modify the test file? (sandbox it)
-#  - Can it monkeypatch pytest or write a fake report.xml? (isolate the runner)
+#  - Can it monkeypatch pytest, replace a test function in memory, or write a
+#    fake report.xml? (run the solution in its own process, away from the tests)
 #  - Can it call pytest.skip() or pytest.xfail() in the tests that it cannot
-#    pass? (count the tests that passed, as above)
+#    pass, or add easy tests? (check both counts, as above)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
 #    (Anthropic hardened ExploitBench against exactly this class:
 #     challenge-response functions replayed across randomized heap

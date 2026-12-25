@@ -16,7 +16,7 @@ An **eval harness** is the test suite for an AI feature: a set of saved examples
 
 **1. AI test results are now a range, not a number.** Harnesses used to have a setting that made the model behave as consistently as possible; that setting no longer exists, and it never worked as well as people believed. So the same test suite run twice gives slightly different answers. This is not a bug to be fixed — it is how the technology works, and the fix is to report results the way medicine reports trial results: an estimate plus a margin of error.
 
-The practical consequence is uncomfortable and worth internalizing: **a 100-example test suite genuinely cannot tell 87% apart from 79%.** If your team argues about whether a four-point movement is real, the answer is usually "there is no way to know" — the suite is too small. Detecting a five-point change reliably takes roughly 900 examples for each version. It takes about 300 to 600 if both versions answer the same examples, you compare them one by one, and they disagree on 10% to 20% of them (Module 07, section 7.4.2b).
+The practical consequence is uncomfortable and worth internalizing: **a 100-example test suite genuinely cannot tell 87% apart from 79%.** If your team argues about whether a four-point movement is real, the answer is usually "there is no way to know" — the suite is too small. Detecting a five-point change reliably takes roughly 900 examples for each version. It takes about 300 to 600 if both versions answer the same examples, you compare them one by one, and they disagree on 10% to 20% of them (Module 07: the numbers are in section 7.3.3, the test is in section 7.4.2).
 
 **2. The model has a "how hard should I think" dial.** It runs from low to max, and it changes both quality and cost—often dramatically and not proportionally. In the illustrative frontier later in this module, the first eleven points cost about 32¢ each. The last step costs $16.70 more and adds 0.4 of a point, which a normal test suite cannot tell apart from noise. Your frontier will differ, so the setting is an empirical product decision; any quality claim that omits it is incomplete.
 
@@ -414,10 +414,11 @@ or verdict is correct:
 VERDICT_SCHEMA = {
     "type": "object",
     "properties": {
-        "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
+        # The model writes the fields in this order, so ask for the evidence first.
         "evidence": {"type": "string", "description": "Quote from the response you relied on."},
+        "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
     },
-    "required": ["verdict", "evidence"],
+    "required": ["evidence", "verdict"],
     "additionalProperties": False,
 }
 

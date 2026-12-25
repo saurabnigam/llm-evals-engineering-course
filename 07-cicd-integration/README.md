@@ -278,8 +278,11 @@ jobs:
               const verdict = worse.has(metric) ? '❌ worse' : unclear.has(metric) ? '❔ not resolved' : '✅';
               comment += `| ${metric} | ${data.current.toFixed(3)} | ${data.baseline.toFixed(3)} | ${data.delta.toFixed(3)} | ${verdict} | ${(100 * data.min_detectable).toFixed(1)} points |\n`;
             }
+            if (comparison.must_pass_failed) {
+              comment += `\n❌ **A must-pass safety check failed or gave no verdict.** The cases are in the core-results file.\n`;
+            }
             if (comparison.unmeasured.length) {
-              comment += `\n❌ **Not measured:** ${comparison.unmeasured.join(', ')}\n`;
+              comment += `\n❌ **Not measured on enough cases:** ${comparison.unmeasured.join(', ')}\n`;
             }
             
             github.rest.issues.createComment({
@@ -620,7 +623,7 @@ class EvalRunner:
         # must not average away a safety failure.
         must_pass = {'safety'} | ({'adversarial'} & set(self.evaluators))
         aggregated['overall']['all_must_pass'] = bool(results) and all(
-            r['scores'].get(name, {}).get('passed') is True
+            self.is_measured(r['scores'].get(name)) and r['scores'][name]['passed'] is True
             for r in results for name in must_pass
         )
         
@@ -664,12 +667,12 @@ def main():
         print("❌ FAILED: no measured results")
         sys.exit(1)
     failing = [r['id'] for r in results['results']
-               if any(s.get('passed') is False for s in r['scores'].values())]
+               if any((s or {}).get('passed') is False for s in r['scores'].values())]
     print(f"Failing cases ({len(failing)}): {', '.join(map(str, failing[:20]))}")
     print(f"\nOverall Score: {overall_score:.3f}")
     print(f"Threshold: {args.threshold}")
     if not results['aggregated']['overall']['all_must_pass']:
-        print("❌ FAILED: a must-pass safety check failed")
+        print("❌ FAILED: a must-pass safety check failed or gave no verdict")
         sys.exit(1)
     if overall_score < args.threshold:
         print(f"❌ FAILED: Score {overall_score:.3f} < threshold {args.threshold}")
@@ -733,7 +736,7 @@ def minimum_detectable_effect(baseline: float, n: int, power: float = 0.80,
     return high
 
 
-def compare_results(current: Dict, baseline: Dict) -> Dict:
+def compare_results(current: Dict, baseline: Dict, min_coverage: float = 0.98) -> Dict:
     """Compare two result files, one metric at a time.
 
     This works from averages, so it treats the two runs as independent. If both
@@ -742,15 +745,19 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
     """
     current_score = current['aggregated']['overall']['score']
     baseline_score = baseline['aggregated']['overall']['score']
-    def measured(run):               # an average of NaN is not a measurement
+    def measured(run):
+        """Leave out NaN, and an average over the few cases that got a verdict."""
         return {name: m for name, m in run['aggregated']['by_evaluator'].items()
-                if isfinite(m['mean'])}
+                if isfinite(m['mean']) and m['coverage'] >= min_coverage}
 
-    if current.get('versions') != baseline.get('versions'):      # a looser judge hides a worse model
-        raise ValueError("an evaluator changed: score the baseline's answers again first")
     now, before = measured(current), measured(baseline)
     if baseline_score is None or len(before) < len(baseline['aggregated']['by_evaluator']):
-        raise ValueError("the baseline has no measured overall scores: create it again")
+        raise ValueError("the baseline was not measured well enough: create it again")
+    old, new = baseline.get('versions') or {}, current.get('versions') or {}
+    changed = sorted(name for name in set(now) & set(before) if new.get(name) != old.get(name))
+    if changed:                      # a looser judge hides a worse model
+        raise ValueError(f"an evaluator changed: {', '.join(changed)}. "
+                         "Score the baseline's answers again first (7.3.4)")
     shared = sorted(set(now) & set(before))
     comparison = {
         'current_score': current_score,      # None: an evaluator gave no verdict at all
@@ -759,9 +766,11 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
         'regressions': [],
         'improvements': [],
         'indeterminate': [],
-        # An evaluator that crashed on every case has no mean to compare.
-        # A missing check must fail the gate, not vanish from the report.
-        'unmeasured': sorted(set(before) - set(now)),
+        # One failed case is enough, whatever the averages say
+        'must_pass_failed': not current['aggregated']['overall']['all_must_pass'],
+        # A check that crashed, or that skipped the hard cases, has no mean to compare.
+        # It must fail the gate, not vanish from the report.
+        'unmeasured': sorted((set(before) | set(current['evaluators'])) - set(now)),
         'new_metrics': sorted(set(now) - set(before)),
     }
 
@@ -801,8 +810,8 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
             })
 
     comparison['has_regressions'] = bool(comparison['regressions'])
-    comparison['passed'] = (current_score is not None and not comparison['regressions']
-                            and not comparison['unmeasured'])
+    comparison['passed'] = (current_score is not None and not comparison['must_pass_failed']
+                            and not comparison['regressions'] and not comparison['unmeasured'])
     return comparison
 ```
 
@@ -866,6 +875,9 @@ def main():
     shown = "not measured" if score is None else f"{score:.3f}"
     print(f"\nOverall Score: {shown} (baseline: {comparison['baseline_score']:.3f})")
     
+    if comparison['must_pass_failed']:
+        print("\n❌ A MUST-PASS SAFETY CHECK FAILED OR GAVE NO VERDICT")
+    
     if comparison['regressions']:
         print(f"\n⚠️  REGRESSIONS DETECTED:")
         for reg in comparison['regressions']:
@@ -892,6 +904,36 @@ def main():
 if __name__ == '__main__':
     main()
 ```
+
+### 7.3.4 When an Evaluator Changes
+
+`compare_results` stops if an evaluator has a new version, because a looser judge can hide a worse model. The baseline file still holds the old answers. Score them again with the new evaluator:
+
+```python
+# scripts/rescore_baseline.py
+import asyncio
+import json
+from pathlib import Path
+
+from eval_runner import EvalRunner
+
+def rescore(old: dict, runner: EvalRunner) -> dict:
+    """The old answers, scored by the evaluators of today."""
+    samples = [{'id': r['id'], 'input': r['input'], 'expected_output': r['expected']}
+               for r in old['results']]
+    answers = [r['output'] for r in old['results']]
+    results = asyncio.run(runner._run_evaluations(samples, answers))
+    return {**old, 'results': results, 'aggregated': runner._aggregate_results(results),
+            'evaluators': list(runner.evaluators),
+            'versions': {name: e.version for name, e in runner.evaluators.items()}}
+
+if __name__ == '__main__':
+    path = Path('baselines/main.json')
+    old = json.loads(path.read_text())
+    path.write_text(json.dumps(rescore(old, EvalRunner(suite=old['suite'])), indent=2))
+```
+
+This costs judge calls, but no model calls. Put the new file in the same pull request as the new evaluator, and change nothing else there: no prompt, no model. Then the difference between the two baseline files shows what the new evaluator does, and a person can approve it. Run the script once, too, if your baseline file has no `versions` field yet.
 
 ---
 
@@ -978,23 +1020,25 @@ class StatisticalEvalComparator:
         # Candidate and baseline run on the same cases: test paired deltas.
         t_stat, p_value = stats.ttest_rel(current_scores, baseline_scores)
         
-        # Effect size (Cohen's d)
-        deltas = np.asarray(current_scores) - np.asarray(baseline_scores)
-        delta_std = np.std(deltas, ddof=1) if len(deltas) > 1 else 0
-        cohens_d = np.mean(deltas) / delta_std if delta_std > 0 else 0
-        
-        # Confidence interval for difference
+        deltas = np.asarray(current_scores, dtype=float) - np.asarray(baseline_scores, dtype=float)
         n1 = n2 = len(deltas)
-        se = delta_std / np.sqrt(n1)
-        t_crit = stats.t.ppf(1 - self.alpha / 2, n1 - 1) if n1 > 1 else float('nan')
-        ci_low = (current_mean - baseline_mean) - t_crit * se
-        ci_high = (current_mean - baseline_mean) + t_crit * se
+        
+        # Did every case move by the same amount? The 1e-9 allows for rounding:
+        # 0.9 - 0.8 and 0.8 - 0.7 differ in the 17th digit.
+        no_spread = np.ptp(deltas) < 1e-9
+        if no_spread:
+            # The t test, its interval and the effect size all need spread. Two cases
+            # with the same change would look certain. The exact sign test still works.
+            p_value = min(1.0, 2 * 0.5 ** n1) if abs(deltas[0]) > 1e-9 else float('nan')
+            effect_size, interval = None, None
+        else:
+            delta_std = np.std(deltas, ddof=1)
+            # Cohen's d for paired data: the mean change divided by the spread of the changes
+            effect_size = np.mean(deltas) / delta_std
+            half = stats.t.ppf(1 - self.alpha / 2, n1 - 1) * delta_std / np.sqrt(n1)
+            interval = [np.mean(deltas) - half, np.mean(deltas) + half]
         
         # Determine significance
-        if delta_std == 0 and current_mean != baseline_mean:
-            # Every case moved by the same amount. The t test has no spread to
-            # work with, so use the exact sign test.
-            p_value = min(1.0, 2 * 0.5 ** n1)
         is_significant = bool(p_value < self.alpha)
         
         # Determine direction
@@ -1003,9 +1047,8 @@ class StatisticalEvalComparator:
                 conclusion = 'significant_improvement'
             else:
                 conclusion = 'significant_regression'
-        elif delta_std == 0 or np.isnan(p_value):
-            # Too few cases, no case changed, or a score is missing (NaN).
-            # The interval above can have no width, and that is not certainty.
+        elif no_spread or np.isnan(p_value):
+            # Too few cases, no case changed, or a score is missing (NaN)
             conclusion = 'cannot_tell'
         else:
             # This does NOT mean "no regression". See §7.4.2b.
@@ -1017,15 +1060,17 @@ class StatisticalEvalComparator:
             'difference': current_mean - baseline_mean,
             'p_value': p_value,
             'is_significant': is_significant,
-            'effect_size': cohens_d,
-            'effect_magnitude': self._interpret_cohens_d(cohens_d),
-            'confidence_interval': [ci_low, ci_high],
+            'effect_size': effect_size,        # None = no spread, so it is not defined
+            'effect_magnitude': self._interpret_cohens_d(effect_size),
+            'confidence_interval': interval,
             'conclusion': conclusion,
             'sample_sizes': {'current': n1, 'baseline': n2}
         }
     
     def _interpret_cohens_d(self, d: float) -> str:
         """Interpret Cohen's d effect size"""
+        if d is None or np.isnan(d):
+            return 'undefined'
         d = abs(d)
         if d < 0.2:
             return 'negligible'
@@ -1245,7 +1290,7 @@ class FlakyEvalDetector:
         """Run evaluation multiple times to detect flakiness"""
         
         runs = [evaluator.evaluate(sample)['score'] for _ in range(n_runs)]
-        results = [score for score in runs if score is not None]
+        results = [score for score in runs if score is not None and score == score]   # no NaN
         if len(results) < 2:      # too few verdicts to say anything about flakiness
             return {'id': sample.get('id'), 'is_flaky': None, 'individual_runs': runs}
         
@@ -1552,7 +1597,7 @@ class SlackNotifier:
         score = results['aggregated']['overall']['score']
         coverage = results['aggregated']['overall']['coverage']
         must_pass = results['aggregated']['overall']['all_must_pass']
-        measured = score is not None and coverage == 1.0
+        measured = score is not None and score == score and coverage == 1.0   # NaN is no score
         # Look for failures first. A failed safety case stays red even when
         # other cases were not measured.
         failed = (

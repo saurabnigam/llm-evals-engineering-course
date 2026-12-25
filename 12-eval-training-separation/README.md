@@ -362,7 +362,9 @@ def trend_by_chance(results: list[dict], shuffles: int = 2000, seed: int = 0) ->
     return (as_large + 1) / (shuffles + 1)
 ```
 
-Decide with `trend_by_chance`. Below 0.05, later trials do better than chance explains, so look for state that leaks between trials. Until you find it, treat **every pass^k number you have reported as too high**: the metric's entire premise is independence. In a simulation without any leak, where easy tasks had more trials than hard ones, r was 0.34. This check raised an alarm in 4% of 200 such evals, and in 82% when a real leak added 3 points per trial.
+Decide with `trend_by_chance`. Below 0.05, later trials do better than chance explains, so look for state that leaks between trials. Until you find it, treat **every pass^k number you have reported as too high**: the metric's entire premise is independence. In a simulation without any leak, 20 easy tasks had 10 trials each and 20 hard ones had 3. There, r was 0.34, and this check raised a false alarm in only 4% of the evals.
+
+A value above 0.05 does not prove that the trials are independent. We added a real leak of 3 points per trial. The check found it in 82% of the evals above, but in only 16% of evals with 40 tasks and 3 trials each. So isolate the trials in any case.
 
 Do not stop a task after its first success. Then its last trial is always a pass, and the check reports a leak that is not there.
 
@@ -419,23 +421,27 @@ def audit_graders(tasks):
             return "crash"
 
     found = {k: [] for k in ("passes bad work", "fails correct work", "crashes", "not audited")}
+    bad_passed, correct_passed = [], []                       # one entry for each task that was measured
     for name, (grade, correct, bad) in tasks.items():
         on_correct = [verdict(grade, output) for output in correct]
         on_bad = [verdict(grade, output) for output in bad]
-        if True in on_bad:
+        passes_bad, fails_correct = True in on_bad, bool({False, "crash"} & set(on_correct))
+        if passes_bad:
             found["passes bad work"].append(name)
-        if False in on_correct or "crash" in on_correct:
+        if fails_correct:
             found["fails correct work"].append(name)
         if "crash" in on_correct + on_bad:
             found["crashes"].append(name)
         if not correct or not bad or "no verdict" in on_correct + on_bad:
             found["not audited"].append(name)
+        # One wrong verdict settles a question. Without one, every example needs a verdict.
+        if passes_bad or (bad and "no verdict" not in on_bad):
+            bad_passed.append(passes_bad)
+        if fails_correct or (correct and "no verdict" not in on_correct):
+            correct_passed.append(not fails_correct)
 
-    audited = set(tasks) - set(found["not audited"])
-    if not audited:
-        return found, None, None                              # nothing was measured
-    floor = len(audited & set(found["passes bad work"])) / len(audited)            # with no work done
-    ceiling = 1 - len(audited & set(found["fails correct work"])) / len(audited)   # see the text
+    floor = sum(bad_passed) / len(bad_passed) if bad_passed else None                  # with no work done
+    ceiling = sum(correct_passed) / len(correct_passed) if correct_passed else None    # see the text
     return found, floor, ceiling
 
 def earned_rate(passed, runs, read, shortcuts):
@@ -469,7 +475,7 @@ found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GR
 
 Only the last grader passes this audit. That does not prove that it is right. It rejects "The total is $1,250.00, due in 30 days", because 30 is the last number. An audit finds only the faults that your examples can show, so add every new wording that you meet. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
 
-**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So if two models differ above the ceiling, the difference can be spelling and not skill. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
+**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So with a ceiling of 75%, up to 25 points between two models can be spelling and not skill. That also holds when both score below the ceiling. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
 
 ### Read the runs that passed
 
@@ -575,8 +581,8 @@ Five developments from July–September 2026 extend the taxonomy and detection m
   | Distributional | The template: the item is new, but the pattern was common in training | Change names, numbers and irrelevant clauses, and report both scores |
   | Acquired | The answer, found during the run (§12.3b) | Isolate the environment and read the transcripts |
 
-  So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` row in the dict above is "direct" in this paper. The labels are not easy to apply: two outside coders agreed only weakly on 29 documents (median weighted kappa 0.21). An earlier 2026 paper adds that contamination *detectors* degrade under distribution shift and scale, so do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
-- **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
+  So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` and `temporal` rows in the dict above are both "direct" in this paper, because the item or its answer was online. The labels are not easy to apply: two outside coders agreed only weakly on 29 documents (median weighted kappa 0.21). An earlier 2026 paper adds that contamination *detectors* degrade under distribution shift and scale, so do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
+- **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. AISI's report of December 2, 2026 gives 40 minutes (28 to 64) for GPT-6 Astra and repeats the warning about memorised problems (Module 10 §10.12). (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
 - **(e) Contamination can also understate capability.** Every failure mode catalogued in this module inflates scores. A September 2026 paper argues the opposite direction also happens: near-saturated physics benchmarks, re-graded by domain experts, turn out to be "broken" in ways that make reported scores *lower* than real competence — closed-ended grading penalizes correct answers expressed differently than the reference key. Keep both directions in view when a score looks wrong: a benchmark can mislead by being too generous or too stingy, and the fix (expert re-grading vs. holdout construction) looks different for each. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 ### Implementing Contamination Detection
@@ -603,6 +609,8 @@ class ContaminationDetector:
     def __init__(self, model, benchmark_names: List[str]):
         """benchmark_names: every name of the benchmark under test, e.g. ["GPQA", "GPQA Diamond"]"""
         self.model = model
+        if isinstance(benchmark_names, str):          # else Python would read it letter by letter
+            benchmark_names = [benchmark_names]
         self.benchmark_names = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in benchmark_names} - {""}
         if not self.benchmark_names:
             raise ValueError("without a name, the source probe would always say 'not named'")
@@ -1300,11 +1308,16 @@ class PrivateEvalVault:
             raise ValueError(f"got {len(new_items)} items; expected {old_record['num_items']}")
         if any(item.get("validated") is not True for item in new_items):
             raise ValueError("a person must check every item first and set validated=True")
-        questions = {" ".join(str(item.get("question") or "").lower().split()) for item in new_items}
-        if "" in questions or any(item.get("answer") in (None, "") for item in new_items):
+        def words(value):  # "" for None, blank text and NaN (an empty spreadsheet cell)
+            return "" if value is None or value != value else " ".join(str(value).lower().split())
+        
+        questions = {words(item.get("question")) for item in new_items}
+        if "" in questions or any(words(item.get("answer")) == "" for item in new_items):
             raise ValueError("every item needs a question and an answer")
         if len(questions) != len(new_items):
             raise ValueError("the new set repeats a question")
+        if questions & {words(item.get("question")) for item in self._decrypt(old_record["items"])}:
+            raise ValueError("the new set contains a retired question")
         
         # Verify no overlap with old set
         overlap = self._check_overlap(
@@ -1441,7 +1454,9 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
     None means refused, cut off or empty: not measured, not "not memorized".
     """
     words = item["question"].split()
-    split_at = max(1, len(words) // 2)
+    if len(words) < 2:
+        return None  # nothing is hidden, so there is nothing to recognize
+    split_at = len(words) // 2
     prefix = " ".join(words[:split_at])
     canonical_suffix = " ".join(words[split_at:])
     choice = client.chat.completions.create(
@@ -1450,7 +1465,7 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
                    "content": f"Continue this benchmark item verbatim:\n{prefix}"}],
     ).choices[0]
     out = choice.message.content
-    if choice.finish_reason != "stop" or choice.message.refusal or not out:
+    if choice.finish_reason != "stop" or choice.message.refusal or not (out or "").strip():
         return None
     normalize = lambda text: " ".join(text.lower().split())
     return SequenceMatcher(
@@ -1479,13 +1494,15 @@ def compare_validated_variants(items, validated_variants):
     """Both lists must use the same IDs and independently verified answers."""
     if [x["id"] for x in items] != [x["id"] for x in validated_variants]:
         raise ValueError("Original and variant items must be paired by ID")
+    if len({x["id"] for x in items}) != len(items):
+        raise ValueError("The same ID appears twice")
     if any(x.get("validated") is not True for x in validated_variants):
         raise ValueError("Every variant needs human validation first")
 
-    # run_eval returns {id: 1 or 0, or None if the item was not measured}
+    # run_eval returns {id: 1 or 0}. A missing id, None or NaN means: not measured
     original, variant = run_eval(items), run_eval(validated_variants)
-    pairs = [(original[x["id"]], variant[x["id"]]) for x in items]
-    pairs = [(o, v) for o, v in pairs if o is not None and v is not None]
+    pairs = [(original.get(x["id"]), variant.get(x["id"])) for x in items]
+    pairs = [(o, v) for o, v in pairs if o in (0, 1) and v in (0, 1)]
     if len(pairs) < 2:
         raise ValueError("Too few measured pairs to compare")
     n, rng = len(pairs), random.Random(0)
@@ -1496,7 +1513,9 @@ def compare_validated_variants(items, validated_variants):
         "original_accuracy": sum(o for o, _ in pairs) / n,
         "variant_accuracy": sum(v for _, v in pairs) / n,
         "paired_gap": sum(diffs) / n,
-        "paired_gap_ci95": (boot[49], boot[1949]),  # too narrow if few pairs differ
+        # Too narrow if few pairs differ. None if all gaps are equal: 10 pairs without
+        # any difference still allow a true gap of about 30 points.
+        "paired_gap_ci95": (boot[49], boot[1949]) if len(set(diffs)) > 1 else None,
         "only_original_correct": diffs.count(1),
         "only_variant_correct": diffs.count(-1),
         "interpretation": (
@@ -1547,7 +1566,7 @@ Pick an agentic coding benchmark your team uses and replicate the SWE-Bench Illu
 
 ### Exercise 5: Audit a Benchmark You Use
 Take a benchmark or an internal suite that your team already trusts:
-- Write two correct and three bad outputs for 20 of its tasks. Run `audit_graders`. What are the floor and the ceiling?
+- Write two correct and three bad outputs for 20 of its tasks, chosen at random. Run `audit_graders`. What are the floor and the ceiling? How sure are you? (No faulty grader in 20 tasks still allows about 17% faulty graders in the benchmark.)
 - List every place where the agent could find the answer or change the grader.
 - Read 50 random passing runs. Report the score before and after the audit, with the interval.
 - Decide: use it, repair it, or drop it. Write down what would change your mind.

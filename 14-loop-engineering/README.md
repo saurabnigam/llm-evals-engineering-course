@@ -423,10 +423,10 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
         measured = sum(a.passed is not None for a in reached)   # an outage is not a failed attempt
         marginal[i] = won / measured if measured else None      # None = no verdict at this attempt
 
-    # Did iteration ever make things worse? (needs a score on every attempt)
-    scored = [r for r in results if len(r.attempts) > 1
-              and r.attempts[0].score is not None and r.attempts[-1].score is not None]
-    regressed = [r for r in scored if r.attempts[-1].score < r.attempts[0].score]
+    # Did iteration ever make things worse? (needs a score on the first and the last attempt)
+    ends = [(r.attempts[0].score, r.attempts[-1].score) for r in results if len(r.attempts) > 1]
+    ends = [(first, last) for first, last in ends
+            if first is not None and last is not None and first == first and last == last]   # no NaN
 
     first_attempts = [r.attempts[0] for r in results if r.attempts]
     single_attempt_cost = (mean(a.input_tokens * 5e-6
@@ -449,7 +449,7 @@ def loop_metrics(results: list[LoopResult], k: int) -> dict:
         "accepted_at": {i: k_hist.get(i, 0) / n for i in range(1, k + 1)},
         "reached_attempt": reached_hist,
         "marginal_yield": marginal,
-        "regression_rate": len(regressed) / len(scored) if scored else None,
+        "regression_rate": sum(last < first for first, last in ends) / len(ends) if ends else None,
         "oscillation_rate": sum(r.outcome == "oscillated" for r in results) / n,
         "no_progress_rate": sum(r.outcome == "no_progress" for r in results) / n,
         "unmeasured_rate": sum(r.outcome == "unmeasured" for r in results) / n,
@@ -610,10 +610,9 @@ optimizer can trade it away for gains elsewhere.
 
 ```python
 score = 0.4 * plating + 0.3 * faithfulness + 0.3 * realism    # ❌ buys past a violation
-status = ("FAIL" if "FAIL" in vetoes
+status = ("FAIL" if "FAIL" in vetoes or sum(scored) < bar     # look for failures first
           else "UNMEASURED" if "UNKNOWN" in vetoes
-          else "PASS" if sum(scored) >= bar
-          else "FAIL")                                        # ✅ no exchange rate exists
+          else "PASS")                                        # ✅ no exchange rate exists
 ```
 
 ### Pattern 3 — Isolated per-criterion judge calls
@@ -630,13 +629,13 @@ separate from a measured refutation:
 REFUTE_SCHEMA = {
     "type": "object",
     "properties": {
+        "evidence": {"type": "string"},        # before the verdict (Module 02 §2.3.1)
         "verdict": {
             "type": "string",
             "enum": ["REFUTED", "NOT_REFUTED", "UNKNOWN"],
         },
-        "evidence": {"type": "string"},
     },
-    "required": ["verdict", "evidence"],
+    "required": ["evidence", "verdict"],
     "additionalProperties": False,
 }
 
@@ -924,7 +923,7 @@ def can_promote(candidate: dict, baseline: dict, guardrails: dict) -> tuple[bool
     if not all(isinstance(x, (int, float)) and isfinite(x) for x in needed):
         return False, "unmeasured: a score, cost, or guardrail is missing or not finite"
     delta = candidate["holdout_score"] - baseline["holdout_score"]
-    if delta < candidate["minimum_effect"]:
+    if delta < candidate["minimum_effect"] - 1e-9:      # 0.85 - 0.80 is 0.04999999999999993
         return False, "no material gain on frozen holdout"
     if candidate["holdout_delta_ci_low"] <= 0:
         return False, "quality gain is uncertain: paired interval crosses zero"
