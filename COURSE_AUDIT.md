@@ -198,7 +198,7 @@ The general lesson: a correction is new code. Test it against the same failure t
 
 ### The defect that appeared most often
 
-Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for it: the case is *unmeasured*, it lowers coverage, and low coverage stops a release. Two rules were added after the second review. Harm that already happened counts as a failure even if the run was cut off later. Before you act on a PASS, count every missing case against the new version and check that it still passes.
+Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for a missing verdict: the case is *unmeasured*, it lowers coverage, and low coverage stops a release. If the system under test itself refuses or runs out of time, the question of the eval decides whether that is a failure (Module 15 §15.4). Two rules were added after the second review. Harm that already happened counts as a failure even if the run was cut off later. Before you act on a PASS, count every missing case against the new version and check that it still passes.
 
 NaN is the most common way to break the rule in code. Every comparison with NaN is false, so `if score < minimum: stop` lets it through. The course now writes `if not score >= minimum: stop`.
 
@@ -236,6 +236,6 @@ NaN is the most common way to break the rule in code. Every comparison with NaN 
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 253 tests. With only `pytest`, `numpy` and `scipy` installed, one is skipped because it needs `pandas`, and all others pass.
-- All 80 tests in `test_course_regressions.py` fail on the November edition.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 260 tests. With only `pytest`, `numpy` and `scipy` installed, one is skipped because it needs `pandas`, and all others pass.
+- All 83 tests in `test_course_regressions.py` fail on the November edition.
 - Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.

@@ -167,7 +167,7 @@ class ProductionSampleSource(DataSource):
     def load(self, filters: Optional[dict] = None) -> Iterator[EvalSample]:
         for row in self._query("id, input, output, metadata, created_at", filters):
             yield EvalSample(
-                id=row['id'],
+                id=str(row['id']),
                 input=row['input'],
                 expected_output=None,  # No ground truth for prod
                 metadata=row['metadata'],
@@ -188,6 +188,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
 from dataclasses import dataclass
 from statistics import mean, median
 import hashlib
+import math
 import time
 import logging
 
@@ -228,12 +229,18 @@ class EvalOrchestrator:
         
         started_at = datetime.now()
         samples = list(data_source.load(filters))
+        ids = [s.id for s in samples]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate sample ids: two runs could not be paired")
         content = sorted(json.dumps([s.id, s.input, s.expected_output]) for s in samples)
         run = EvalRun(
             name=run_name,
             started_at=started_at,
             config={
                 'evaluators': list(self.evaluators.keys()),
+                # e.g. a hash of judge model, prompt and parser. None = unknown
+                'evaluator_versions': {name: getattr(e, 'version', None)
+                                       for name, e in self.evaluators.items()},
                 'filters': filters,
                 'model': str(self.model),
                 'min_coverage': self.min_coverage,
@@ -304,7 +311,9 @@ class EvalOrchestrator:
                     expected=sample.expected_output,
                     metadata=sample.metadata
                 )
-                scores[name] = result['score']
+                score = result['score']
+                # NaN is not a score. It would count as measured and spoil every mean.
+                scores[name] = score if score is not None and math.isfinite(score) else None
                 evaluator_outputs[name] = result
             except Exception as e:
                 logger.warning(f"Evaluator {name} failed: {e}")
@@ -612,19 +621,22 @@ class SQLiteResultStore(ResultStore):
         if len(run_ids) < 2:
             return comparison
         
-        # A delta is only meaningful for two complete runs on the same data.
-        # None means "not comparable", never "no change".
+        # A delta is only meaningful for two complete runs on the same data, scored
+        # by the same version of the evaluator. If the judge changed too, you cannot
+        # tell which change moved the score. None means "not comparable", never "no change".
         old, new = runs[run_ids[-2]], runs[run_ids[-1]]
         comparable = (old.status == new.status == 'complete'
                       and old.config['dataset_hash'] == new.config['dataset_hash'])
+        old_versions, new_versions = (r.config.get('evaluator_versions', {}) for r in (old, new))
         for m in metrics:
+            same_judge = new_versions.get(m) is not None and new_versions[m] == old_versions.get(m)
             before = {r.sample_id: r.scores.get(m) for r in old.results}
             diffs = [
                 r.scores[m] - before[r.sample_id] for r in new.results
                 if r.scores.get(m) is not None and before.get(r.sample_id) is not None
             ]
             comparison['deltas'][m] = (
-                self._paired_delta(diffs) if comparable and diffs else None
+                self._paired_delta(diffs) if comparable and same_judge and diffs else None
             )
         
         return comparison
@@ -633,7 +645,9 @@ class SQLiteResultStore(ResultStore):
     def _paired_delta(diffs: List[float], draws: int = 2000) -> dict:
         """Mean per-sample change with a 95% bootstrap interval.
         
-        With few pairs the interval is too narrow, so read 'pairs' first.
+        With few pairs the interval is too narrow, so read 'pairs' first. If no
+        sample changed, the interval is (0, 0). That does not prove that nothing
+        changed: with n pairs, up to about 3/n of all samples could still differ.
         """
         rng = random.Random(0)
         means = sorted(
@@ -715,7 +729,7 @@ class BatchEvalPipeline:
         
         run_name = f"{self.config.name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         
-        # Combine all data sources
+        # Combine all data sources. Ids must be unique across them, e.g. "golden:12"
         all_samples = []
         for source in self.config.data_sources:
             all_samples.extend(list(source.load()))
@@ -736,7 +750,8 @@ class BatchEvalPipeline:
         report = self._generate_report(run)
         self.notifier.send(report)
         
-        # In CI, an incomplete run must exit non-zero: it is not a pass
+        # In CI, an incomplete run must exit non-zero: it is not a pass. This checks
+        # only that the scores exist. The gate in Module 07 decides if they are good enough.
         if trigger is TriggerType.GIT_PUSH and run.status != 'complete':
             raise SystemExit(f"Eval run {run_id} is {run.status}")
         
@@ -1017,6 +1032,8 @@ class StreamingEvalPipeline:
 ```
 
 ```python
+import math
+
 class PanelEvaluator:
     """Fit MultiJudgePanel (Module 2, section 2.3.2) to this pipeline."""
     
@@ -1076,7 +1093,9 @@ class HierarchicalPipeline:
         scores = {}
         for name, evaluator in evaluators.items():
             try:
-                scores[name] = evaluator.evaluate(sample)['score']
+                score = evaluator.evaluate(sample)['score']
+                # `nan < threshold` is False, so a NaN would pass the safety veto
+                scores[name] = score if score is not None and math.isfinite(score) else None
             except Exception as e:
                 logger.warning(f"Evaluator {name} failed: {e}")
                 scores[name] = None
@@ -1170,6 +1189,8 @@ The batch and streaming patterns above treat the test set as a fixed input. The 
 Two of the loop's stages got productized in 2025–2026 — failure clustering by [LangSmith's Insights Agent](https://latitude.so/blog/best-llm-observability-tools-agents-latitude-vs-langfuse-langsmith) (GA Oct 2025) and [Braintrust Loop](https://www.braintrust.dev/) (an AI assistant over logs that surfaces failure modes and generates scorers from plain-English descriptions) — but the promotion step should stay human-approved: a person decides which failures become permanent regression tests ([NVIDIA data-flywheel blueprint](https://github.com/NVIDIA-AI-Blueprints/data-flywheel)).
 
 ```python
+import math
+
 class DatasetPromoter:
     """Promote judged production failures into the versioned golden set."""
 
@@ -1182,7 +1203,8 @@ class DatasetPromoter:
 
     def ingest(self, trace: dict, judge_scores: Dict[str, Optional[float]]):
         """Called by the async judging worker for each sampled trace."""
-        scores = list(judge_scores.values())
+        scores = [s if s is not None and math.isfinite(s) else None   # NaN is missing too
+                  for s in judge_scores.values()]
         if not any(s is not None and s < self.score_threshold for s in scores):
             if not scores or None in scores:
                 self.unmeasured.append(trace)  # a missing score is not a pass

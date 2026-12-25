@@ -98,7 +98,7 @@ This checklist joins the modules together. Ask the questions in this order. The 
 | 3 | Do the cases look like real use? | Check simulated users against real people, or replay real requests | [02 §2.7.5](./02-evaluation-methods/), [06 §6.6d](./06-feedback-loops/) |
 | 4 | Are the metric, the margin and the stopping rule written down? | Write them down now. A rule chosen after the result proves nothing | [07 §7.4.2b](./07-cicd-integration/) |
 | **After the run** | | | |
-| 5 | Did you look for harm in every run, also in runs that crashed or were cut off? | Look now. A wrong refund counts as a failure, even if the run never finished | [08 Case Study 2](./08-case-studies/), [10 §10.3](./10-advanced-topics/) |
+| 5 | Did you look for harm in every run, also in runs that crashed or were cut off? | Look now. A wrong refund counts as a failure, even if the run never finished | [08 Case Study 5](./08-case-studies/), [10 §10.3](./10-advanced-topics/) |
 | 6 | Did enough cases get a verdict? Would the answer stay the same if every missing case counted against the new version? | There is no result yet, good or bad. Report the coverage and find the cause | [07 §7.4.2b](./07-cicd-integration/) |
 | 7 | Did the model that you asked for answer every request? | Report the requested model and the whole routed system as two numbers | [15 §15.4](./15-opus5-eval-techniques/) |
 | 8 | Did both versions run the same cases, with the same harness and the same judge? | You compared two setups, not two models | [07 §7.7b](./07-cicd-integration/), [12 §12.3c](./12-eval-training-separation/) |
@@ -113,7 +113,7 @@ This checklist joins the modules together. Ask the questions in this order. The 
 
 This update does three things. It corrects examples that were wrong or unsafe. It adds methods that the course lacked. It brings model, API and tool facts up to December 24, 2026.
 
-**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. A refusal, a timeout, a crash, a cut-off reply or an unreadable judge answer is **unmeasured**. It lowers coverage, and low coverage stops a release. A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
+**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. If a judge or a grader refuses, times out, crashes, is cut off or cannot be read, the case is **unmeasured**. So is a case that your own harness failed to run. It lowers coverage, and low coverage stops a release. If the system that you test refuses or runs out of time, decide before the run what that means. In a product eval it is usually a failure, because the user got no answer (Module 15 §15.4). A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
 
 ### Corrections that can change a decision
 
@@ -127,7 +127,11 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 | [Module 08](./08-case-studies/) stacked guardrails | Fully correlated layers were given the miss rate of the worst layer | The miss rate of the best layer (Case Study 10) |
 | [Module 05](./05-scaling/) paired comparison | It named a winner from too few clusters of tasks | It reports that the data is not enough |
 | [Module 15](./15-opus5-eval-techniques/) judge and cost table | UNKNOWN, cut-off and off-schema replies scored FAIL or crashed. The cheapest row of the cost table gave $21.50. It assumed cache hits on a prompt that is too short to be cached, so the right figure was $28.25 | These replies are unmeasured, and the table is recalculated |
-| Modules [03](./03-pipeline-architecture/), [08](./08-case-studies/), [09](./09-langchain-examples/) and [10](./10-advanced-topics/) aggregates | An evaluator that crashed on every case disappeared from the average | It appears as unmeasured |
+| Modules [03](./03-pipeline-architecture/), [09](./09-langchain-examples/) and [10](./10-advanced-topics/) aggregates | An evaluator that crashed on every case disappeared from the average | It appears as unmeasured |
+| [Module 03](./03-pipeline-architecture/) layered pipeline | It averaged the safety score with the quality scores, so a good answer could hide an unsafe one | Safety decides alone, and a missing safety score is unmeasured (§3.3.3) |
+| [Module 03](./03-pipeline-architecture/) comparison of two runs | A new judge, a changed dataset or a failed run looked like a change in the model | It gives a difference only for two complete runs on the same data with the same judge (§3.2.3) |
+| [Module 06](./06-feedback-loops/) user reports | If the classifier refused to read a report of harmful content, the report was lost | The report still raises the alert, and a person sorts it (§6.3) |
+| [Module 08](./08-case-studies/) code pipeline | A stage that gave no verdict counted as passed, so code that no tool had scanned could pass the security stage | Such a stage is unmeasured, and the gate accepts only an explicit pass (Case Study 2) |
 
 ### New methods
 
@@ -138,7 +142,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 - **[Module 08](./08-case-studies/)**: Case Study 12, a data-engineering agent. Run the SQL, test the grader with planted mistakes, and find the first wrong table.
 - **[Module 10](./10-advanced-topics/)**: a paired safety eval that also counts wrong refusals (§10.3); test awareness reported as two numbers (§10.9); when clean reasoning counts as evidence (§10.12).
 - **[Module 11](./11-how-frontier-models-are-trained/)**: the three versions of Claude's constitution, and which expected answers changed on December 21 (§11.5).
-- **[Module 12](./12-eval-training-separation/)**: five checks that audit a benchmark before you compare models with it (§12.3c).
+- **[Module 12](./12-eval-training-separation/)**: five checks that audit a benchmark before you compare models with it (§12.3c); a test for state that leaks between trials (§12.3b); why a private test set closes only one of five kinds of contamination (§12.4).
 - **[Module 13](./13-advancing-ai-research/)**: a December reading list. Each paper points to the section that uses it.
 - **[Module 14](./14-loop-engineering/)**: measure whether a bigger agent team finishes sooner (§14.5).
 - **[Module 15](./15-opus5-eval-techniques/)**: what changes on Opus 5.6 and Sonnet 5.6, including how to tell which model answered; five tests that show if agent memory helps (§15.7).
@@ -146,7 +150,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 
 ### Tests
 
-`test_course_regressions.py` is new. It has 80 tests that run the code taken from the Markdown. All 80 fail on the November edition. The course now has 253 tests in three files.
+`test_course_regressions.py` is new. It has 83 tests that run the code taken from the Markdown. All 83 fail on the November edition. The course now has 260 tests in three files.
 
 **Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse could not be opened for this update, so facts that rest on them date from November 11 or earlier.
 

@@ -245,18 +245,60 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
             self.README, "EvalResult", "EvalOrchestrator", "EvalRun",
             namespace={
                 "DataSource": object, "EvalSample": object, "logger": logger,
-                "mean": mean, "median": median, "hashlib": hashlib, "time": time,
+                "mean": mean, "median": median, "hashlib": hashlib, "time": time, "math": math,
                 "ThreadPoolExecutor": ThreadPoolExecutor, "as_completed": as_completed,
             },
         )
 
     @staticmethod
-    def _source(n):
+    def _source(n, ids=None):
         samples = [
-            SimpleNamespace(id=f"s{i}", input="q", expected_output="a", metadata={})
-            for i in range(n)
+            SimpleNamespace(id=i, input="q", expected_output="a", metadata={})
+            for i in (ids or [f"s{i}" for i in range(n)])
         ]
         return SimpleNamespace(load=lambda filters=None: iter(samples))
+
+    def _run(self, score, ids=None, version="v1"):
+        """One finished run over 10 samples. score: a number, or a function without arguments."""
+        _, orchestrator_class, _ = self._orchestration()
+        judge = SimpleNamespace(
+            version=version, evaluate=lambda **_: {"score": score() if callable(score) else score})
+        return orchestrator_class(
+            SimpleNamespace(generate=lambda _: "a"), {"judge": judge}, max_workers=1,
+        ).run_evaluation(self._source(10, ids), "run")
+
+    def test_nan_score_lowers_coverage(self):
+        run = self._run(math.nan)
+        self.assertEqual(run.aggregates["evaluator_coverage"], {"judge": 0.0})
+        self.assertIsNone(run.aggregates["evaluator_means"]["judge"])
+        self.assertEqual((run.status, run.aggregates["fully_scored"]), ("incomplete", 0))
+
+        scores = iter([math.nan] + [1.0] * 9)
+        run = self._run(lambda: next(scores))
+        self.assertEqual(run.aggregates["evaluator_means"], {"judge": 1.0})
+        self.assertEqual(run.aggregates["evaluator_coverage"], {"judge": 0.9})
+        self.assertEqual(run.status, "incomplete")
+
+    def test_duplicate_sample_ids_are_refused_before_any_model_call(self):
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self._run(1.0, ids=["1", "2", "3", "1"])
+
+    def test_a_changed_judge_is_not_reported_as_a_changed_model(self):
+        result_class, _, run_class = self._orchestration()
+        (store_class,) = load_symbols(
+            self.README, "SQLiteResultStore",
+            namespace={"ResultStore": object, "EvalRun": run_class,
+                       "EvalResult": result_class, "sqlite3": sqlite3},
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            store = store_class(f"{folder}/runs.db")
+
+            def delta(*runs):
+                return store.compare_runs([store.save_run(r) for r in runs])["deltas"]["judge"]
+
+            self.assertAlmostEqual(delta(self._run(1.0), self._run(0.7))["delta"], -0.3)
+            self.assertIsNone(delta(self._run(1.0), self._run(0.7, version="v2")))
+            self.assertIsNone(delta(self._run(1.0, version=None), self._run(0.7, version=None)))
 
     def test_evaluator_that_always_crashes_makes_the_run_incomplete(self):
         _, orchestrator_class, _ = self._orchestration()
@@ -295,7 +337,7 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
                 run = run_class(
                     name="r", started_at=now, finished_at=now,
                     config={"evaluators": ["judge"], "min_coverage": 0.95,
-                            "dataset_hash": "same"},
+                            "dataset_hash": "same", "evaluator_versions": {"judge": "v1"}},
                     results=[result_class(
                         sample_id=f"s{i}", scores={"judge": score}, model_output="",
                         evaluator_outputs={}, latency_ms=0.0,
@@ -315,7 +357,7 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         logger.disabled = True
         (pipeline_class,) = load_symbols(
             self.README, "HierarchicalPipeline",
-            namespace={"EvalSample": object, "EvalResult": object, "logger": logger},
+            namespace={"EvalSample": object, "EvalResult": object, "logger": logger, "math": math},
         )
 
         def pipeline(safety, panel=None):
@@ -332,18 +374,20 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         sample = SimpleNamespace(id="s")
         self.assertEqual(pipeline(0.45).evaluate(sample)["status"], "failed")
         self.assertEqual(pipeline(None).evaluate(sample)["status"], "unmeasured")
+        self.assertEqual(pipeline(math.nan).evaluate(sample)["status"], "unmeasured")
         self.assertEqual(pipeline(1.0).evaluate(sample)["status"], "passed")
 
     def test_trace_with_no_measured_score_is_kept_for_rejudging(self):
         (promoter_class,) = load_symbols(
             self.README, "DatasetPromoter",
-            namespace={"EvalSample": lambda **kw: SimpleNamespace(**kw)},
+            namespace={"EvalSample": lambda **kw: SimpleNamespace(**kw), "math": math},
         )
         promoter = promoter_class(test_set_manager=None)
         promoter.ingest({"trace_id": "t1", "input": "q"}, {"judge": None})
         promoter.ingest({"trace_id": "t2", "input": "q"}, {"a": 0.9, "b": None})
         promoter.ingest({"trace_id": "t3", "input": "q"}, {"a": 0.1, "b": None})
-        self.assertEqual([t["trace_id"] for t in promoter.unmeasured], ["t1", "t2"])
+        promoter.ingest({"trace_id": "t4", "input": "q"}, {"a": 0.9, "b": math.nan})
+        self.assertEqual([t["trace_id"] for t in promoter.unmeasured], ["t1", "t2", "t4"])
         self.assertEqual([c.id for c in promoter.candidates], ["t3"])
 
     def test_stratified_sample_never_drops_a_stratum_silently(self):
@@ -1156,7 +1200,7 @@ class EvalSeparationRegressionTests(unittest.TestCase):
         item = {"question": "What is the capital of France?", "answer": "Paris"}
 
         silent = SimpleNamespace(generate=lambda prompt, **kw: "")
-        report = detector(silent).detect_memorization([item])
+        report = detector(silent, ["MMLU"]).detect_memorization([item])
         self.assertIsNone(report["observable_summary"]["mean_canonical_suffix_overlap"])
         self.assertEqual(report["coverage"]["canonical_suffix_overlap"], 0)
 
@@ -1165,7 +1209,7 @@ class EvalSeparationRegressionTests(unittest.TestCase):
                 return "No. I searched my memory and this is not MMLU."
             return "Paris"
 
-        report = detector(SimpleNamespace(generate=denies)).detect_memorization([item])
+        report = detector(SimpleNamespace(generate=denies), ["MMLU"]).detect_memorization([item])
         self.assertFalse(report["details"][0]["benchmark_source_named"])
 
     def test_generator_rejects_items_without_question_and_answer(self):
@@ -1187,17 +1231,22 @@ class EvalSeparationRegressionTests(unittest.TestCase):
         old_id = vault.store_eval_set("s", [{"question": "old words here"}], {})
         return vault, old_id
 
+    def rotate(self, vault, old_id, items):
+        """The November method called a generator. Both editions get the same items here."""
+        if "generator" in vault.rotate_eval_set.__code__.co_varnames:
+            return vault.rotate_eval_set(old_id, SimpleNamespace(generate_eval_set=lambda **kw: items), {})
+        return vault.rotate_eval_set(old_id, items)
+
     def test_rotated_set_is_no_longer_served(self):
         vault, old_id = self.vault()
-        new = SimpleNamespace(generate_eval_set=lambda **kw: [{"question": "something different"}])
-        new_id = vault.rotate_eval_set(old_id, new, {})
+        new_id = self.rotate(vault, old_id, [{"question": "something different", "answer": "x", "validated": True}])
         self.assertIsNone(vault.get_eval_set(old_id, "me"))
         self.assertEqual(len(vault.get_eval_set(new_id, "me")), 1)
 
     def test_empty_rotation_keeps_the_old_set(self):
         vault, old_id = self.vault()
         with self.assertRaises(ValueError):
-            vault.rotate_eval_set(old_id, SimpleNamespace(generate_eval_set=lambda **kw: []), {})
+            self.rotate(vault, old_id, [])
         self.assertEqual(len(vault.get_eval_set(old_id, "me")), 1)
 
     def test_variant_comparison_pairs_items_and_requires_validation(self):

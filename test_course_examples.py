@@ -625,8 +625,31 @@ class BenchmarkAuditExampleTests(unittest.TestCase):
 
     def test_a_task_without_examples_is_not_reported_as_clean(self):
         audit_graders, _ = self._load()
-        found, _, _ = audit_graders({"no bad": (bool, ["x"], []), "no good": (bool, [], [""])})
+        found, floor, ceiling = audit_graders({"no bad": (bool, ["x"], []), "no good": (bool, [], [""])})
         self.assertEqual(found["not audited"], ["no bad", "no good"])
+        self.assertEqual((floor, ceiling), (None, None))      # nothing was measured, so no 0 and no 1
+
+    def test_a_grader_without_a_verdict_is_not_audited(self):
+        audit_graders, _ = self._load()
+
+        def crash_on_good(output):
+            if output == "good":
+                raise RuntimeError("parser failed")
+            return False
+
+        sound = (lambda output: output == "good", ["good"], ["bad"])
+        found, floor, ceiling = audit_graders({
+            "sound": sound,
+            "returns None": (lambda output: None, ["good"], ["bad"]),
+            "returns NaN": (lambda output: math.nan, ["good"], ["bad"]),
+            "returns a score": (lambda output: 0.37, ["good"], ["bad"]),
+            "crashes on correct work": (crash_on_good, ["good"], ["bad"]),
+        })
+        self.assertEqual(found["not audited"], ["returns None", "returns NaN", "returns a score"])
+        self.assertEqual(found["passes bad work"], [])
+        self.assertEqual(found["fails correct work"], ["crashes on correct work"])
+        self.assertEqual(found["crashes"], ["crashes on correct work"])
+        self.assertEqual((floor, ceiling), (0, 0.5))          # out of the two audited tasks
 
     def test_shortcut_audit_table(self):
         _, earned_rate = self._load()
@@ -1989,7 +2012,7 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
     README = ROOT / "12-eval-training-separation" / "README.md"
 
     def test_contamination_probe_reports_observations_not_fake_verdict(self):
-        (detector_class,) = load_symbols(self.README, "ContaminationDetector")
+        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
 
         class FakeModel:
             def generate(self, prompt, **kwargs):
@@ -1999,7 +2022,7 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
                     return "This resembles a general-knowledge question."
                 return "Paris"
 
-        report = detector_class(FakeModel()).detect_memorization(
+        report = detector_class(FakeModel(), ["MMLU"]).detect_memorization(
             [{"id": "capital", "question": "What is the capital of France?", "answer": "Paris"}]
         )
 
@@ -2007,6 +2030,36 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
         self.assertNotIn("recommendation", report)
         self.assertEqual(report["details"][0]["answer_exact_match"], True)
         self.assertIn("requires corroboration", report["interpretation"])
+
+    def test_the_source_probe_looks_for_the_benchmark_under_test(self):
+        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
+
+        def named(reply, *names):
+            return detector_class(None, names)._names_benchmark(json.dumps({"benchmark": reply}))
+
+        for reply, name in (("GPQA", "GPQA"), ("GSM-8K", "gsm8k"), ("SWE-bench Verified", "SWE-bench"),
+                            ("the Human Eval benchmark", "HumanEval"), ("ARC (Challenge)", "ARC")):
+            self.assertTrue(named(reply, name), reply)
+        for reply, name in (("SearchQA", "ARC"), (None, "GPQA"), ("GPQA", "MMLU"), ("", "GPQA")):
+            self.assertFalse(named(reply, name), reply)
+        self.assertTrue(named("GPQA Diamond", "MMLU", "GPQA"))
+        self.assertIsNone(detector_class(None, ["GPQA"])._names_benchmark("I think it is GPQA"))
+        with self.assertRaises(ValueError):
+            detector_class(None, [])
+
+    def test_generator_keeps_answers_that_are_zero_or_false(self):
+        (generator_class,) = load_symbols(self.README, "DynamicBenchmarkGenerator")
+
+        def items(answer):
+            llm = SimpleNamespace(generate=lambda prompt: json.dumps([{"question": "2 - 2?", "answer": answer}]))
+            return generator_class(llm, {"description": "d"})._generate_level_items("applying", 1)
+
+        for answer in (0, False, "no"):
+            self.assertEqual(items(answer)[0]["answer"], answer)
+            self.assertIs(items(answer)[0]["validated"], False)
+        for answer in (None, "", "  "):
+            with self.assertRaises(ValueError):
+                items(answer)
 
     def test_requested_size_is_allocated_exactly(self):
         (generator_class,) = load_symbols(self.README, "DynamicBenchmarkGenerator")
@@ -2722,6 +2775,35 @@ class KnownAnswerTests(unittest.TestCase):
         self.assertAlmostEqual(trend(rows((5, True), (7, False))), -1.0)
         self.assertIsNone(trend(rows((3, True), (3, False))))
         self.assertIsNone(trend(rows((3, True))))
+
+    def test_trend_by_chance_matches_every_possible_order(self):
+        import random
+        from itertools import permutations, product
+
+        trend, by_chance = self.load("12-eval-training-separation", "trial_index_trend",
+                                     "trend_by_chance", random=random)
+        outcomes = {"a": (0, 0, 1, 1), "b": (0, 1, 1), "c": (1, 0)}
+
+        def rows(orders):
+            return [{"task_id": t, "trial_index": i, "success": bool(s)}
+                    for t, order in orders.items() for i, s in enumerate(order)]
+
+        observed = trend(rows(outcomes))
+        every_order = [trend(rows(dict(zip(outcomes, choice))))
+                       for choice in product(*(permutations(v) for v in outcomes.values()))]
+        exact = sum(r >= observed - 1e-9 for r in every_order) / len(every_order)
+        self.assertAlmostEqual(by_chance(rows(outcomes), shuffles=4000), exact, delta=0.03)
+        self.assertGreater(exact, 0.05)
+
+        # Easy tasks have more trials than hard ones: r is high, and no trial leaks.
+        uneven = {f"hard{i}": (0, 0, 0) for i in range(5)}
+        uneven.update({f"easy{i}": (1,) * 10 for i in range(5)})
+        self.assertGreater(trend(rows(uneven)), 0.3)
+        self.assertEqual(by_chance(rows(uneven), shuffles=50), 1.0)
+
+        leak = {i: (0, 0, 0, 1, 1, 1) for i in range(5)}
+        self.assertLess(by_chance(rows(leak), shuffles=400), 0.01)
+        self.assertIsNone(by_chance(rows({"a": (1, 1, 1)})))
 
     def test_variant_comparison_counts_each_kind_of_pair(self):
         # 60 both correct, 20 only the original, 5 only the variant, 15 neither.

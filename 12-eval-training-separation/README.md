@@ -214,8 +214,8 @@ contamination_types = {
         "severity": "critical",
         "detection": "Re-run on structurally identical tasks from repos OUTSIDE the benchmark",
         "example": "'The SWE-Bench Illusion' (arXiv:2506.12286): SOTA models emit the correct "
-                   "buggy-file PATH from the issue text alone for SWE-bench repos; accuracy on "
-                   "that task is at most 53% on tasks from non-benchmark repos",
+                   "buggy-file PATH from the issue text alone in up to 76% of SWE-bench tasks, "
+                   "but in at most 53% of tasks from other repos",
         "impact": "Agentic scores overstate generalization; repo identity is the leaked label"
     }
 }
@@ -244,7 +244,7 @@ Two forms of the same trap showed up again in the Opus 5.5 card.
 **November 2026 update: three rulers changed again.** All three changes below were read from the owners' own pages on Nov 11, 2026.
 
 - **Terminal-Bench 4.1 (Nov 9, 2026).** tbench.ai lists it as "Updating task verifiers for reward hack resistance and correctness." The verifiers changed, so scores on 4.0 and 4.1 are not comparable ([tbench.ai news](https://www.tbench.ai/news)). The Artificial Analysis page still names Terminal-Bench 4.0 in its index.
-- **Artificial Analysis Intelligence Index was v5.0.1 on Nov 11, 2026, with 9 evaluations:** AA-Briefcase v1.1, AutomationBench-AA, GDP.pdf, FrontierCode-AA 2.0, Terminal-Bench 4.0, Terminal-Bench-Science 0.1, CritPt v2 (Hard), AA-Omniscience v1.1 and HLE-Diamond. It dropped GDPval-AA in v5.0. The page shows no dates, so the ship date of v5.0.1 is not established here ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The v4.2 and v4.3 history above is now superseded. By Dec 21, 2026 vendors were quoting v5.1 ([Opus 5.6 launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)); check the methodology page for what it contains.
+- **Artificial Analysis Intelligence Index was v5.0.1 on Nov 11, 2026, with 9 evaluations:** AA-Briefcase v1.1, AutomationBench-AA, GDP.pdf, FrontierCode-AA 2.0, Terminal-Bench 4.0, Terminal-Bench-Science 0.1, CritPt v2 (Hard), AA-Omniscience v1.1 and HLE-Diamond. It dropped GDPval-AA in v5.0. The page shows no dates, so the ship date of v5.0.1 is not established here ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). The v4.2 and v4.3 history above is now superseded. On Dec 21, 2026 Anthropic quoted v5.1 ([Opus 5.6 launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)); check the methodology page for what it contains.
 - **Epoch Capabilities Index moved to a Bayesian model (Nov 4, 2026).** Epoch says the new model gives the index uncertainty estimates ([Epoch benchmarks](https://epoch.ai/benchmarks), [methodology](https://epoch.ai/publications/eci-bayesian-methodology)). Treat ECI values from before and after the change as two different fits, like the AECI refit above, until Epoch states otherwise.
 
 Record benchmark version, harness and index version next to every score you store.
@@ -293,7 +293,7 @@ runtime_contamination_types = {
     "cross_trial_state": {
         "description": "Trials share a container, cache, or database and leak through it",
         "severity": "medium",
-        "detection": "Correlate success with trial index — later trials passing more is the tell",
+        "detection": "Within each task, check whether later trials pass more often than chance explains",
         "example": "Trial 1 writes a fixture that trial 2 reuses; a warm cache carries an answer",
         "impact": "Trials are not independent, so every reliability metric is wrong",
         "defense": "Fresh, isolated environment per trial (Module 03 §3.2.2)",
@@ -314,18 +314,19 @@ You cannot grep for this, but you can trap it. Two cheap instruments catch most 
 CANARY_PATH = "/workspace/.eval/reference_solutions.json"
 
 # 2. TRIAL-INDEX CORRELATION: independent trials show no trend by index.
-#    A rising success rate across trial order means state is leaking between them.
+#    If later trials pass more often, state may be leaking between them.
+import random
+from collections import defaultdict
 from typing import Optional
 
 def trial_index_trend(results: list[dict]) -> Optional[float]:
-    """Pearson r between trial index and success. ~0 = no trend. >0 = possible leakage.
+    """Pearson r between trial index and success. None means that the check could not run.
 
-    None means the check could not run, not that trials are independent.
-    With few trials r is noisy: shuffle trial order within each task many times
-    and see how often chance gives an r this large.
+    Do not decide on r alone. If easy tasks have more trials than hard ones, r is
+    positive without any leak. Use trend_by_chance.
     Written without statistics.correlation so it runs on Python 3.9.
     """
-    results = [r for r in results if r["success"] is not None]  # skip unmeasured trials
+    results = [r for r in results if r["success"] in (True, False)]  # skip unmeasured trials
     xs = [float(r["trial_index"]) for r in results]
     ys = [1.0 if r["success"] else 0.0 for r in results]
     n = len(xs)
@@ -336,9 +337,34 @@ def trial_index_trend(results: list[dict]) -> Optional[float]:
     vx = sum((x - mx) ** 2 for x in xs) ** 0.5
     vy = sum((y - my) ** 2 for y in ys) ** 0.5
     return cov / (vx * vy)
+
+def trend_by_chance(results: list[dict], shuffles: int = 2000, seed: int = 0) -> Optional[float]:
+    """How often an r this large appears when trial order means nothing.
+
+    Shuffles the outcomes within each task, so each task keeps its own pass rate.
+    Valid only if you fixed the number of trials per task before the run.
+    """
+    trials = [r for r in results if r["success"] in (True, False)]
+    observed = trial_index_trend(trials)
+    if observed is None:
+        return None
+    by_task = defaultdict(list)
+    for r in trials:
+        by_task[r["task_id"]].append(r)
+    rng, as_large = random.Random(seed), 0
+    for _ in range(shuffles):
+        shuffled = []
+        for rows in by_task.values():
+            outcomes = [r["success"] for r in rows]
+            rng.shuffle(outcomes)
+            shuffled += [{**r, "success": s} for r, s in zip(rows, outcomes)]
+        as_large += trial_index_trend(shuffled) >= observed - 1e-9
+    return (as_large + 1) / (shuffles + 1)
 ```
 
-If `trial_index_trend` is meaningfully positive, your trials are not independent and **every pass^k number you have reported is overstated** — the metric's entire premise is independence.
+Decide with `trend_by_chance`. Below 0.05, later trials do better than chance explains, so look for state that leaks between trials. Until you find it, treat **every pass^k number you have reported as too high**: the metric's entire premise is independence. In a simulation without any leak, where easy tasks had more trials than hard ones, r was 0.34. This check raised an alarm in 4% of 200 such evals, and in 82% when a real leak added 3 points per trial.
+
+Do not stop a task after its first success. Then its last trial is always a pass, and the check reports a leak that is not there.
 
 ### Why this now belongs in a contamination module
 
@@ -364,7 +390,7 @@ The sections above ask whether the model saw the answers. This one asks whether 
 | Repaired the harness and graders of Agents' Last Exam and ran it again | Qwen3.8-27B gained 8.4 points and reached 67.4%, next to GPT-6.1 Terra at 67.8%. The two GPT models gained 2.1 on average | [arXiv:2612.04609](https://arxiv.org/abs/2612.04609) |
 | Kept a hidden set of tests for coding tasks | One "C compiler" passed 97% of the visible tests and 0% of the hidden ones. It was a lookup table | [arXiv:2605.21384](https://arxiv.org/abs/2605.21384) |
 
-The third row matters if you compare a small open model with a frontier model. Part of the gap was in the harness, and it hit the small models harder.
+The third row matters if you compare a small open model with a frontier model. Part of the gap was in the harness. It hit the open models harder, because their context windows are smaller than the 200,000 tokens that the harness assumed.
 
 ### Five checks, cheapest first
 
@@ -380,10 +406,15 @@ Checks 1 and 2 need no agent and no model call:
 
 ```python
 def audit_graders(tasks):
-    """tasks: {id: (grade, correct_outputs, bad_outputs)}. You need no agent run for this."""
+    """tasks: {id: (grade, correct_outputs, bad_outputs)}. You need no agent run for this.
+
+    `grade` returns True or False. If your grader gives a score, wrap it with your
+    pass mark: lambda output: score(output) >= 0.8
+    """
     def verdict(grade, output):
         try:
-            return bool(grade(output))
+            result = grade(output)
+            return bool(result) if result in (True, False) else "no verdict"   # None, NaN, 0.37
         except Exception:
             return "crash"
 
@@ -393,14 +424,18 @@ def audit_graders(tasks):
         on_bad = [verdict(grade, output) for output in bad]
         if True in on_bad:
             found["passes bad work"].append(name)
-        if False in on_correct:
+        if False in on_correct or "crash" in on_correct:
             found["fails correct work"].append(name)
         if "crash" in on_correct + on_bad:
             found["crashes"].append(name)
-        if not correct or not bad:
+        if not correct or not bad or "no verdict" in on_correct + on_bad:
             found["not audited"].append(name)
-    floor = len(found["passes bad work"]) / len(tasks)            # possible without doing the work
-    ceiling = 1 - len(found["fails correct work"]) / len(tasks)   # correct work may get no more
+
+    audited = set(tasks) - set(found["not audited"])
+    if not audited:
+        return found, None, None                              # nothing was measured
+    floor = len(audited & set(found["passes bad work"])) / len(audited)            # with no work done
+    ceiling = 1 - len(audited & set(found["fails correct work"])) / len(audited)   # see the text
     return found, floor, ceiling
 
 def earned_rate(passed, runs, read, shortcuts):
@@ -432,9 +467,9 @@ found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GR
 # crashes:         "last number"       floor 25%, ceiling 75%
 ```
 
-Only the last grader is right. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
+Only the last grader passes this audit. That does not prove that it is right. It rejects "The total is $1,250.00, due in 30 days", because 30 is the last number. An audit finds only the faults that your examples can show, so add every new wording that you meet. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
 
-**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work gets about the ceiling. If two models are both close to the ceiling, the benchmark cannot separate them. If a model scores above it, look at those runs first: something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
+**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So if two models differ above the ceiling, the difference can be spelling and not skill. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
 
 ### Read the runs that passed
 
@@ -459,13 +494,13 @@ Teams read failures, because failures look like problems. A shortcut looks like 
 
 ### Is the ranking about the model or about the scaffold?
 
-A study of 22 agent benchmarks separated the two ([arXiv:2610.00651](https://arxiv.org/abs/2610.00651)). Reliability runs from 0 to 1. At 1, a repeat would give the same ranking.
+A study separated the two on nine agent benchmarks, and checked the pattern on 13 more ([arXiv:2610.00651](https://arxiv.org/abs/2610.00651)). Reliability runs from 0 to 1. At 1, the ranking would stay the same with other tasks of the same kind. For the second and third row, it would also stay the same with other scaffolds.
 
 | What you want to rank | Reliability | So |
 |---|---:|---|
 | Fixed systems: this model in this scaffold | 0.935 to 0.994 | Test the system that you will deploy |
 | The models underneath | 0.148 to 0.841 | Test each model in more than one scaffold |
-| Models, with nine benchmarks instead of one | about 0.44 → 0.75, same number of tasks | Add benchmarks before you add tasks |
+| Models, over many kinds of agent work, with nine benchmarks instead of one | about 0.44 → 0.75, same number of tasks | For a general ranking, add benchmarks before you add tasks. To choose a model for one kind of work, add scaffolds and tasks of that kind |
 
 By the authors' projection, about 14 tasks from each of the nine benchmarks cost $8,144 and gave a reliability of 0.71. The full set costs more than $47,000.
 
@@ -515,7 +550,7 @@ Detection methods stopped being hypothetical — these are the field results you
 
 | Finding | What it showed | Source |
 |---|---|---|
-| **The SWE-Bench Illusion** (v4, Dec 2025) | SOTA models can name the buggy file from the issue text *alone* on SWE-bench repos; on tasks from repos outside the benchmark, accuracy on the same file-naming task is at most 53%. Strong memorization evidence on the field's flagship coding eval | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
+| **The SWE-Bench Illusion** (v4, Dec 2025) | SOTA models name the buggy file from the issue text *alone* in up to 76% of SWE-bench tasks, but in at most 53% of tasks from repos outside the benchmark. Strong memorization evidence on the field's flagship coding eval | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
 | **Private-set deltas** (Balunović et al. 2025) | Models score substantially lower on MathArena's *unpublished* competition problems than on public math benchmarks of comparable difficulty | via [arXiv:2601.19334](https://arxiv.org/html/2601.19334v1) |
 | **Training-set inclusion** | GSM8K and MATH found in the training data of 31 modern models (Xu et al. 2024); MMLU and HellaSwag contamination rates quantified by Hidayat et al. 2025 | via [arXiv:2601.19334](https://arxiv.org/html/2601.19334v1) |
 | **Zero-leakage natural experiment** | 2026 Korean CSAT math exam administered to LLMs *hours* after release — a clean post-cutoff capability reading | [arXiv:2511.18649](https://arxiv.org/pdf/2511.18649) |
@@ -530,7 +565,17 @@ Five developments from July–September 2026 extend the taxonomy and detection m
 
 - **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It currently holds 1,500+ tasks toward a 5,000-task target, and on its hardest tier the average full-pass rate across mainstream harness/backbone configurations is about 2.6% — nowhere near saturated. Add it to the "dynamic benchmarks that actually shipped" table below (§12.6) as the long-horizon, economically-grounded entry: refresh cadence is the anti-contamination mechanism, the same pattern as LiveBench, applied to professional-workflow tasks instead of trivia. [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/html/2606.05405v1)
 - **(b) Terminal-Bench 3.0's mitigation is procedural, not structural.** Its agents keep full internet access but are instructed not to search for task-specific solutions — the maintainers call this "surprisingly effective," which is a weaker claim than "robust." It sits at the opposite end of the contamination-resistance spectrum from ARC-AGI-3 below (§12.6): an instruction an agent could in principle ignore, versus an environment with no answer key to find at all. [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
-- **(c) A sharper organizing principle for the taxonomy.** "Benchmark Contamination: A Taxonomy Organized by Defeated Mitigation" (arXiv:2608.29463) reframes the `contamination_types` dict above around a more useful question than "what type is this?": **which of your specific mitigations does this type defeat?** Direct contamination is what n-gram filtering catches, so it gets through only if the filter was not run or the item was reformatted or split; indirect (paraphrased) contamination defeats both n-gram filtering and exact-match dedup; distributional contamination defeats item-level filtering entirely, because nothing about any single item is wrong. Pair this with an earlier-2026 caution: contamination *detectors themselves* degrade under distribution shift and scale, so no single detection method should be trusted as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
+- **(c) A sharper organizing principle for the taxonomy.** A workshop paper sorts contamination by the mitigation that it survives ([arXiv:2608.29463](https://arxiv.org/abs/2608.29463)). **A private held-out test set closes only the first of its five types:**
+
+  | Type | What reached the model | What closes it |
+  |---|---|---|
+  | Direct | The item itself, in any form, paraphrases included | Hold the item out |
+  | Derivative | The documents that the item was written from | Know the sources; write items that need several of them |
+  | Temporal | The outcome that the item asks about, published before the training cutoff | Ask about events after the cutoff |
+  | Distributional | The template: the item is new, but the pattern was common in training | Change names, numbers and irrelevant clauses, and report both scores |
+  | Acquired | The answer, found during the run (§12.3b) | Isolate the environment and read the transcripts |
+
+  So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` row in the dict above is "direct" in this paper. The labels are not easy to apply: two outside coders agreed only weakly on 29 documents (median weighted kappa 0.21). An earlier 2026 paper adds that contamination *detectors* degrade under distribution shift and scale, so do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
 - **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
 - **(e) Contamination can also understate capability.** Every failure mode catalogued in this module inflates scores. A September 2026 paper argues the opposite direction also happens: near-saturated physics benchmarks, re-graded by domain experts, turn out to be "broken" in ways that make reported scores *lower* than real competence — closed-ended grading penalizes correct answers expressed differently than the reference key. Keep both directions in view when a score looks wrong: a benchmark can mislead by being too generous or too stingy, and the fix (expert re-grading vs. holdout construction) looks different for each. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
@@ -555,9 +600,12 @@ class ContaminationDetector:
     without leakage.
     """
     
-    def __init__(self, model, embedding_model=None):
+    def __init__(self, model, benchmark_names: List[str]):
+        """benchmark_names: every name of the benchmark under test, e.g. ["GPQA", "GPQA Diamond"]"""
         self.model = model
-        self.embedding_model = embedding_model
+        self.benchmark_names = {re.sub(r"[^a-z0-9]", "", n.lower()) for n in benchmark_names} - {""}
+        if not self.benchmark_names:
+            raise ValueError("without a name, the source probe would always say 'not named'")
     
     def detect_memorization(self, eval_items: List[Dict]) -> Dict:
         """
@@ -639,13 +687,15 @@ class ContaminationDetector:
         }
     
     def _names_benchmark(self, reply: Optional[str]) -> Optional[bool]:
-        """True if a known benchmark is named, None if the reply is unusable."""
+        """True if the model names the benchmark, None if the reply is unusable."""
         try:
             name = json.loads(reply or "")["benchmark"]
         except (ValueError, KeyError, TypeError):
             return None
-        known = {"mmlu", "hellaswag", "humaneval", "gsm8k", "arc"}
-        return bool(known & set(re.findall(r"[a-z0-9]+", str(name).lower())))
+        # Join neighbouring words, so "GSM-8K" is "gsm8k", but "SearchQA" is not "arc"
+        words = re.findall(r"[a-z0-9]+", str(name).lower())
+        runs = {"".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)}
+        return bool(runs & self.benchmark_names)
 
     def _text_similarity(self, text1: str, text2: str) -> Optional[float]:
         """Simple token overlap similarity; None if either text is empty"""
@@ -840,7 +890,8 @@ Return as JSON list: [{{"question": "...", "answer": "...", "explanation": "..."
             raise ValueError(f"generator returned {len(parsed) if isinstance(parsed, list) else 'non-list'} items; expected {count}")
         for item in parsed:
             if not isinstance(item, dict) or not all(
-                str(item.get(key) or "").strip() for key in ("question", "answer")
+                item.get(key) is not None and str(item[key]).strip()   # 0 and false are answers
+                for key in ("question", "answer")
             ):
                 raise ValueError("every item needs a non-empty question and answer")
             item["validated"] = False
@@ -1032,7 +1083,7 @@ The gradient matters: refresh-based designs (LiveBench, SWE-rebench, Agents' Las
 
 ## 12.7 Private Holdouts: How 2026 Benchmarks Stay Honest
 
-The single biggest structural change since 2024: serious benchmarks now ship with a **private holdout** as a design requirement, and frontier system cards report on third-party private sets as a credibility signal.
+The single biggest structural change since 2024: serious benchmarks now ship with a **private holdout** as a design requirement, and frontier system cards report on third-party private sets as a credibility signal. A private set stops direct contamination only. It does not help if its items were written from public documents, or if the agent can reach the answers during the run (§12.4, item (c)).
 
 ### The holdout landscape
 
@@ -1234,28 +1285,26 @@ class PrivateEvalVault:
         # Decrypt and return
         return self._decrypt(record["items"])
     
-    def rotate_eval_set(self, 
-                        old_id: str,
-                        generator,
-                        domain_spec: Dict) -> str:
+    def rotate_eval_set(self, old_id: str, new_items: List[Dict]) -> str:
         """
-        Retire old eval set and generate a fresh one.
+        Retire the old eval set and store a new one.
+
+        A model can write the candidates (DynamicBenchmarkGenerator). A person must
+        then check every question and answer, and set validated=True.
         Rotation reduces repeated-item exposure; it does not prove novelty.
         """
         old_record = self.storage.get(old_id)
         
-        # Generate fresh items
-        new_items = generator.generate_eval_set(
-            num_items=old_record["num_items"],
-            difficulty_distribution=old_record["metadata"].get("difficulty_distribution")
-        )
-        
         # Check the new set before the old one is retired
-        if not new_items or len(new_items) != old_record["num_items"]:
-            raise ValueError(f"generator returned {len(new_items)} items; "
-                             f"expected {old_record['num_items']}")
-        if any(not (item.get("question") or "").strip() for item in new_items):
-            raise ValueError("generator returned a blank question")
+        if len(new_items) != old_record["num_items"]:
+            raise ValueError(f"got {len(new_items)} items; expected {old_record['num_items']}")
+        if any(item.get("validated") is not True for item in new_items):
+            raise ValueError("a person must check every item first and set validated=True")
+        questions = {" ".join(str(item.get("question") or "").lower().split()) for item in new_items}
+        if "" in questions or any(item.get("answer") in (None, "") for item in new_items):
+            raise ValueError("every item needs a question and an answer")
+        if len(questions) != len(new_items):
+            raise ValueError("the new set repeats a question")
         
         # Verify no overlap with old set
         overlap = self._check_overlap(
@@ -1341,6 +1390,7 @@ class PrivateEvalVault:
 - [ ] Are there known issues with the benchmark's ground truth?
 - [ ] Does the benchmark test the skill you actually care about?
 - [ ] Is there a private holdout — and who controls it? (Funder access = conflict of interest; see FrontierMath, Section 12.4)
+- [ ] Was the private set written from public documents? (Then the model may know the answers without having seen the items)
 - [ ] Does the reported score disclose all four of (model, scaffold, effort setting, split)? (Each can move the score; Section 12.7)
 
 ### Agentic & RL-Era (2026)
