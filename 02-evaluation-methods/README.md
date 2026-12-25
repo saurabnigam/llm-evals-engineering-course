@@ -1016,7 +1016,9 @@ def ppi_rate(calibration, judge_only, z=1.96):
     rate = human + trust * (judge_rest - judge_here)
     rate = min(1 - 0.5 / m, max(0.5 / m, rate))
     left = [h - trust * j for h, j in calibration]     # what the judge does not explain
-    centre = sum(left) / m
+    if sum(h != j for h, j in calibration) < 5:
+        left += [1, -trust]            # one invented error of each kind: a few labels prove no perfect judge
+    centre = sum(left) / len(left)
     variance = sum((x - centre) ** 2 for x in left) / (m - 1) / m + trust ** 2 * var_judge / n
     return {"rate": rate, "ci95": logit_interval(rate, sqrt(variance), z), "trust": trust,
             "human_only": human,
@@ -1045,6 +1047,8 @@ def rogan_gladen_rate(calibration, judge_only, z=1.96):
 ```
 
 Both functions refuse a calibration set with fewer than 10 human passes or 10 human fails. The reason: with zero failures in the labelled sample, the usual formula gives an interval of zero width, which looks like certainty. They also refuse a case without a verdict. One empty cell would otherwise turn the whole result into 0%.
+
+`ppi_rate` has one more guard. Suppose the judge agrees with the humans on all 200 labelled cases. It can still be wrong in up to 1.5% of all cases (95% limit). So with fewer than five disagreements, the function adds one invented error of each kind. Without this guard, the interval was too narrow for very accurate judges: in four such setups it contained the true rate in only 78% to 94% of 1,500 simulated evals. With the guard it was 99% to 100%, so the interval is then a little too wide.
 
 **Which one survives?** We simulated 4,000 evals per row: true pass rate 80%, 2,000 judged cases, 200 human labels. Each cell shows how often the 95% interval contained the truth, then the typical half-width in points. A correct method shows about 95%.
 

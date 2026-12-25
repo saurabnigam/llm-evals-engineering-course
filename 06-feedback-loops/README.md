@@ -560,14 +560,23 @@ class FeedbackProcessor:
         
         # Steps 2 and 3: Enrich and classify. Either can fail: a refusal, broken
         # JSON, a store that is down. The user's own report must still be routed.
-        enrichments = {}
+        # A failed lookup must not switch off the check for harmful content.
+        errors = []
         try:
             enrichments = await self.enricher.enrich(feedback)
+        except Exception as exc:
+            errors.append(repr(exc))
+            enrichments = {'user': {}, 'request': {}, 'model': {}}
+        try:
             classification = await self.classifier.classify(feedback, enrichments)
         except Exception as exc:
-            enrichments = {**enrichments, 'processing_error': repr(exc)}
+            errors.append(repr(exc))
             classification = {'categories': ['unclassified'], 'failure_modes': [],
-                              'suggested_actions': ['flag_for_review']}
+                              'suggested_actions': []}
+        if errors:                          # a person looks at every incomplete item
+            enrichments = {**enrichments, 'processing_errors': errors}
+            classification = {**classification, 'suggested_actions':
+                              [*classification['suggested_actions'], 'flag_for_review']}
         
         # Step 4: Determine priority
         priority = self._compute_priority(feedback, classification)
@@ -593,7 +602,8 @@ class FeedbackProcessor:
     async def process_batch(self, feedbacks: List[ExplicitFeedback]) -> dict:
         """Process a batch; one bad item must not hide the others.
         
-        Alert on `failed`: no handler has seen these items.
+        Alert on `failed`: these items did not get through every step. Read the
+        error before you run them again. A handler may already have seen them.
         """
         tasks = [self.process(f) for f in feedbacks]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -618,6 +628,10 @@ class FeedbackProcessor:
         
         if feedback.category == FeedbackCategory.HARMFUL_CONTENT:
             return FeedbackPriority.CRITICAL
+        
+        # High: The classifier failed, so nobody has checked this item for harm
+        if 'unclassified' in labels:
+            return FeedbackPriority.HIGH
         
         # High: Very negative feedback with details
         thumbs_down = feedback.feedback_type == FeedbackType.THUMBS_DOWN
@@ -733,7 +747,10 @@ First explain the feedback briefly in "analysis". Then list:
         choice = response.choices[0]
         if choice.finish_reason != "stop" or not choice.message.content:
             raise ValueError(f"no classification: {choice.finish_reason}")
-        return json.loads(choice.message.content)
+        result = json.loads(choice.message.content)
+        if not all(isinstance(result.get(field), list) for field in self.LABELS):
+            raise ValueError("no classification: a list of labels is missing")
+        return result
 
 class FeedbackRouter:
     """Route processed feedback to appropriate handlers"""
@@ -757,16 +774,19 @@ class FeedbackRouter:
         else:
             self.unhandled[feedback.priority] = self.unhandled.get(feedback.priority, 0) + 1
         
-        # Action-based routing
-        for action in feedback.suggested_actions:
-            # Classifier suggestions never mutate prompts, eval sets, or
-            # training data directly. They create human-review candidates.
-            if action in {'add_to_eval_set', 'add_to_training'}:
-                await self._flag_for_human_review(feedback)
-            elif action == 'update_prompt':
-                await self._queue_prompt_review(feedback)
-            elif action == 'flag_for_review':
-                await self._flag_for_human_review(feedback)
+        # Classifier suggestions never mutate prompts, eval sets, or training
+        # data directly. They put the item in a review queue, once per queue.
+        actions = set(feedback.suggested_actions)
+        if actions & {'add_to_eval_set', 'add_to_training', 'flag_for_review'}:
+            await self._flag_for_human_review(feedback)
+        if 'update_prompt' in actions:
+            await self._queue_prompt_review(feedback)
+    
+    async def _flag_for_human_review(self, feedback: ProcessedFeedback):
+        raise NotImplementedError("connect the queue of your reviewers")
+    
+    async def _queue_prompt_review(self, feedback: ProcessedFeedback):
+        raise NotImplementedError("connect the queue of the prompt owners")
 
 ```
 
@@ -1393,7 +1413,7 @@ Production trace
 
 #### How much of your spend goes to X? Sample by cost
 
-*Covers:* questions about share, such as "how much of our model spend goes to retries?" *Catches:* a sample full of cheap requests that says nothing about the money. *Decision enabled:* whether X is large enough to fix, to limit, or to ignore. *Evidence status:* sampling in proportion to size is a standard survey method. Anthropic used a similar design in a published measurement (Dec 2026), without the details of the draw or the interval. The code was run here.
+*Covers:* questions about share, such as "how much of our model spend goes to retries?" *Catches:* a sample full of cheap requests that says nothing about the money. *Decision enabled:* whether X is large enough to fix, to limit, or to ignore. *Evidence status:* sampling in proportion to size is a standard survey method. Anthropic used a similar design in a published measurement (Dec 2026), but did not say how it drew the sample or calculated the interval. The code was run here.
 
 You cannot read every trace. Anthropic had this problem when it asked what share of a new model's use went to one kind of work. An agent classified a random sample of transcripts and jobs, "taking more samples from the projects that used more compute". The answer was 0.3% (95% CI 0.1% to 1.1%) for one model, against 12% (11% to 14%) for an earlier one ([Piloting a speed limit](https://www.anthropic.com/news/piloting-a-speed-limit), footnote 3).
 

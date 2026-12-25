@@ -83,7 +83,7 @@ Per-call costs are *derived*, not quoted — always compute them from per-millio
 | `claude-haiku-5-5` | $0.10 (prompts up to 100,000 tokens; $0.50 above) | $0.50 ($2.50 above 100,000 prompt tokens) | Tier-1 screener since Oct 7, 2026; price depends on prompt length, so a flat per-token cost model is wrong for long prompts (see section 5.6c.7) |
 | `claude-haiku-4-5` | $1.00 | $5.00 | Prior-generation screener (tier-1, high-volume checks) |
 | `claude-sonnet-4-6` | $3.00 | $15.00 | Prior-generation judge; used in the worked examples below |
-| `claude-sonnet-5-6` | $2.00 | $10.00 | High-volume judge candidate since Dec 21, 2026; default effort `medium` (Sonnet 5.5: `high`), so set it yourself; cache read $0.10/MTok; re-calibrate before switching |
+| `claude-sonnet-5-6` | $2.00 | $10.00 | High-volume judge candidate since Dec 21, 2026; thinking always on, default effort `medium` (Sonnet 5.5: `high`), so set it yourself; cache read $0.10/MTok; re-calibrate before switching |
 | `claude-sonnet-5-5` | $2.00 | $10.00 | High-volume judge candidate since Sept 28, 2026; thinks by default, default effort `high`; at `high` or lower, `thinking: {"type": "between_tools"}` turns off the thinking before the answer; cache read $0.10/MTok; re-calibrate before switching from Sonnet 5 |
 | `claude-sonnet-5` | $2.00 | $10.00 | High-volume judge candidate; calibrate against human labels |
 | `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; default effort `medium`; needs 30-day data retention, which is the standard setting. Only if you have a zero-retention agreement, [check that it covers this model](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide); re-calibrate before switching judges |
@@ -239,8 +239,9 @@ class CostOptimizedEvaluator:
             remaining_budget -= self.models[tier]['cost']
             self.daily_spend += self.models[tier]['cost']
             
-            # Cache only real verdicts, so that a failed call is tried again
-            if result.get('score') is not None:
+            # Cache only real verdicts, so that a failed call is tried again. NaN is no verdict.
+            score = result.get('score')
+            if score is not None and score == score:
                 self.cache[cache_key] = result
             results.append(result)
         
@@ -629,10 +630,13 @@ def evaluate_sample(self, sample: dict, evaluator_config: dict) -> dict:
         # Run evaluation
         result = evaluator.evaluate(sample)
         
+        # An evaluator that returns None, no score, NaN or UNKNOWN gave no verdict
+        found = result or {}
+        verdict = found.get('score', found.get('verdict'))
+        measured = verdict not in (None, 'UNKNOWN') and verdict == verdict
         return {
             'sample_id': sample['id'],
-            # An evaluator that returns None gave no verdict
-            'status': 'unmeasured' if result is None else 'success',
+            'status': 'success' if measured else 'unmeasured',
             'result': result
         }
     
@@ -695,7 +699,7 @@ class DistributedEvalRun:
             'completed': completed,
             'failed': failed,
             'pending': len(self.tasks) - completed,
-            'progress_pct': completed / len(self.tasks) * 100
+            'progress_pct': completed / max(1, len(self.tasks)) * 100
         }
     
     def wait_for_completion(self, timeout: int = None) -> List[dict]:
@@ -1559,7 +1563,7 @@ A fast check before any paid run, from the eval-health checklist that ships in A
 2,000 tasks × 5 reps       ±1 point             ±2 points
 ```
 
-The left column holds if both versions find the same tasks hard. If each version is better on different tasks, the error is larger. To size a run that must detect an improvement, use the paired sample-size formula below. If it asks for far more tasks than you have, no amount of careful grading helps. Change the design first.
+The left column is a rough guide for two versions that find the same tasks hard. If most tasks pass about half of the time, the error is up to 1.4 times as large: ±20 points instead of ±14 for 25 tasks × 2 reps. If each version is better on different tasks, the error is larger still. To size a run that must detect an improvement, use the paired sample-size formula below. If it asks for far more tasks than you have, no amount of careful grading helps. Change the design first.
 
 ```python
 def paired_difference(scores_a: dict, scores_b: dict,
@@ -1693,7 +1697,8 @@ def best_runs_per_task(parts, new_task_cost, run_cost):
     For a comparison, one run is a run of both versions, so run_cost is twice as high.
     """
     if parts["task"] == 0:
-        raise ValueError("the pilot saw no difference between tasks: use a larger pilot")
+        raise ValueError("the pilot saw no difference between tasks: use a larger pilot, "
+                         "or spend the money on more runs of the tasks you have")
     noise = parts["run"] + parts["judge"]
     return max(1, round(sqrt(new_task_cost / run_cost * noise / parts["task"])))
 ```
@@ -1710,11 +1715,12 @@ We simulated an eval where the true parts are known: task 0.045, run 0.104, judg
 
 One run of 500 tasks is as good as any number of runs of 100 tasks. That is true because the task part is a fifth of the total here (0.045 of 0.223). With a smaller task part, repeats can win. So measure your parts first.
 
-**For a comparison, use the differences.** When two versions run the same tasks, the difficulty that both share cancels. Give `variance_components` the values A minus B, for the same task, run number and judge call. The task part then shows only how unevenly the two versions differ from task to task. It is usually much smaller, so repeats pay off. The table uses the same parts as above. A new task costs as much as 10 agent runs, and one run of a comparison is two agent runs, one for each version:
+**For a comparison, use the differences.** When two versions run the same tasks, the difficulty that both share cancels. Give `variance_components` the values A minus B, for the same task, run number and judge call. The task part then shows only how unevenly the two versions differ from task to task. If you changed one prompt, it is usually much smaller, so repeats pay off. For two different models it can be as large as for one system. The table uses the same parts as above. A new task costs as much as 10 agent runs, and one run of a comparison is two agent runs, one for each version:
 
 | What you measure | Task part | Best runs per task | 500 tasks, 1 run | 100 tasks, 5 runs |
 |---|---:|---:|---:|---:|
 | One system | 0.045 | 6 | ±4.1 | ±5.6 |
+| A − B, correlation 0.50 | 0.045 | 6 | ±5.6 | ±6.7 |
 | A − B, correlation 0.70 | 0.027 | 8 | ±5.4 | ±6.1 |
 | A − B, correlation 0.85 | 0.014 | 11 | ±5.3 | ±5.7 |
 | A − B, correlation 0.95 | 0.005 | 20 | ±5.3 | ±5.4 |
@@ -1722,6 +1728,8 @@ One run of 500 tasks is as good as any number of runs of 100 tasks. That is true
 The correlation is between the true scores of A and B on the same tasks. If both versions vary equally, there is a short rule: **runs for a comparison = runs for one system ÷ √(2 × (1 − correlation))**. If you changed one prompt, the two versions are probably very alike. Then five runs of 100 tasks tell you almost as much as one run of 500 tasks, and you have 400 fewer tasks to write and check.
 
 **New tasks are not free, so price them.** `best_runs_per_task` uses a formula from [a NeurIPS 2026 workshop paper](https://arxiv.org/abs/2612.17256): the square root of (cost of a new task ÷ cost of a run) × (noise within a task ÷ variance between tasks). Suppose writing and checking a new task costs as much as 10 runs. With the parts above, the answer is 6 runs per task. That reaches ±4.1 points with about 170 tasks, for half the cost of 500 tasks with one run each. If new tasks are free, one run per task is cheapest. The paper uses the formula for comparisons. There, a pilot of 25 tasks with 10 runs each was enough to choose the number of runs, on one coding benchmark. With 3 runs per task, use 50 tasks or more. In our simulation of one system, 95% of such pilots then advised between 4 and 14 runs, and the wrong choice cost at most 8% more in 95% of them.
+
+**A pilot of 50 tasks × 3 runs is too small for a comparison.** The task part of a difference is small, so this pilot often cannot see it. We simulated two versions with a correlation of 0.85, where 11 runs per task is the right answer. A third of the pilots found no task part at all, so `best_runs_per_task` stopped with an error. Of the others, 95% advised between 5 and 34 runs. If you know nothing better, plan about 15 runs per task for a comparison. With the costs above, that is at most 9% more expensive than the best choice at correlations from 0.70 to 0.95, and 20% more expensive at 0.50.
 
 **Three results to plan with:**
 
@@ -1924,7 +1932,7 @@ Using your own measured token counts and a labelled set of at least 200 cases:
 ### Exercise 6: Find Your Noise
 Take 50 tasks from a suite you own. Run each task three times and judge each run twice:
 - Compute the three parts with `variance_components`. Which one is largest?
-- Do the same with a second version of your agent, and compute the parts of the differences. How much smaller is the task part?
+- Do the same with a second version of your agent, and compute the parts of the differences. How much smaller is the task part? If it is zero, this pilot is too small to see it. That is common for two similar versions.
 - Estimate what a new task costs you, including the time to write and check it. What does `best_runs_per_task` say?
 - Compare that design with the one you use now, at the same total cost. Report both intervals from `projected_se`.
 
