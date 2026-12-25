@@ -6,7 +6,7 @@
 > workload, or tell you what will ship next. A disciplined first pass can still
 > extract useful hypotheses without mastering every derivation.
 >
-> This module covers three specific 2026 models, what a non-researcher should take from each, and — the harder skill — how to think like a researcher rather than a reader.
+> This module covers three reference releases from 2026 in depth, then several later 2026 releases, what a non-researcher should take from each, and — the harder skill — how to think like a researcher rather than a reader.
 >
 > **This module digresses from evaluation on purpose.** It comes back to it: the discipline that makes someone good at evals (isolate one variable, distrust your own number, ask what would falsify this) is the same discipline that makes someone good at research.
 
@@ -52,7 +52,7 @@ current assumptions now has enough evidence to justify a controlled re-test.
 
 ## 16.2 Three Reference Points From 2026
 
-Three releases, deliberately chosen because they represent three different *kinds* of information available to you.
+Three releases, deliberately chosen because they represent three different *kinds* of information available to you. Shorter notes on later 2026 releases follow them.
 
 | | **DeepSeek-V4** | **Kimi K3** | **GPT-5.6** |
 |---|---|---|---|
@@ -131,9 +131,9 @@ GPT-5.6 above told you about market positioning from a closed release. GPT-6 Ast
 
 Two labs shipped on the same calendar day. Treat that as a scheduling coincidence, not evidence either release responds to the other — no primary source claims a causal link, and this module does not either.
 
-**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List price fell 20% (input $5→$4/MTok, output $25→$20/MTok); the rest of that 40% claim has to come from somewhere other than list price, and the likeliest single source is the next fact. Four API-contract changes ship with it, all labeled breaking on Anthropic's own docs: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); thinking blocks are now bound to both the producing model and an unedited conversation prefix; and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud. A fifth, non-breaking change matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example). [platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5)
+**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List prices fell by 20% for input and output (input $5→$4/MTok, output $25→$20/MTok) and by 60% for cache reads ($0.50→$0.20/MTok). The page says that cache reads make up most of the cost of agentic and coding work, and that the model uses fewer tokens per task. So your saving depends on your caching. By our arithmetic, the new prices alone save 20% without caching, and 40% if cache reads were half of your Opus 5 bill (Module 05 §5.2.1). The lower default effort described at the end of this paragraph can lower the cost further. Four API changes can break code that ran on Opus 5: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); after an edit to `system`, `tools` or an earlier message, old thinking blocks can return a `400`, or pass without an error while the model works from outdated reasoning (Module 15 §15.6), and only some other models can read them (Opus 5.6, Sonnet 5.6, and Fable and Mythos 5.1 and 5.2) ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)); and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview)). A fifth change, which raises no error, matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example).
 
-**GPT-6 Sol and GPT-6 Luna** (OpenAI) are cheaper, faster siblings built on GPT-6 Astra's training recipe [press-sourced, not an OpenAI primary statement: TechCrunch, MacRumors], at roughly half the price of their GPT-5.6 namesakes — Sol $2/$10 per MTok (was $4/$20), Luna $0.10/$0.50 (was $0.20/$1.20) — both at 1.05M context / 128K max output. Positioned down-market from GPT-6 Astra, the same way Opus 5.5 is positioned as the new recommended default rather than a frontier-pushing flagship: both labs' marquee release that day was a *cheaper* model, not a more capable one.
+**GPT-6 Sol and GPT-6 Luna** (OpenAI) are cheaper, faster siblings built on GPT-6 Astra's training recipe [press-sourced, not an OpenAI primary statement: TechCrunch, MacRumors], at roughly half the price of their GPT-5.6 namesakes — Sol $2/$10 per MTok (was $4/$20), Luna $0.10/$0.50 (was $0.20/$1.20) — both at 1.05M context / 128K max output. Positioned down-market from GPT-6 Astra, the same way Opus 5.5 was positioned at launch as the recommended default (Opus 5.6 took that place on December 21, 2026). Both labs led that day with lower prices, but the releases differ on capability: Opus 5.5 was also reported as more capable than Opus 5, while GPT-6 Sol and Luna sit below GPT-6 Astra.
 
 > **The lesson, not the announcement:** same-day releases from two labs tell you nothing about each other's capability, because nothing here was run on a shared harness. Comparing Opus 5.5's card numbers against GPT-6 Sol/Luna's model-page numbers is comparing two self-reports side by side; the only evidence that crosses labs is a third party that ran both under one configuration (§16.5 below) — and as of Sept 23 no such head-to-head existed for either release. Compare within a harness, not across announcements.
 
@@ -207,7 +207,7 @@ Two rules that make this work:
 
 Everything in Module 12 (contamination) and Module 08 (case studies) applies to reading other people's numbers. Seven questions, in order — the first four were already here; questions 5–7 are the September 2026 additions:
 
-1. **At what effort, on what harness?** "80 on the Coding Agent Index at maximum reasoning" is a fundamentally different claim from "80." A score is a function of (model, effort, scaffold, split) — Module 08 §6. Claude Opus 5.5 makes the effort axis concrete: its own card reports CursorBench 4.0 at 57.8% (max effort), 56.0% (xhigh/high), and 52.5% (medium) — three claims about one model, one benchmark, one week, differing by more than five points on effort alone, with the API's own *default* now `medium`. The same pattern shows up across harnesses, not just effort settings: Terminal-Bench 4.0 at 66.4% in Anthropic's own harness (xhigh) versus 59.6% in Artificial Analysis's harness — same model, same version string (Module 12's "benchmark names are not stable identifiers" has the fuller writeup).
+1. **At what effort, on what harness?** "80 on the Coding Agent Index at maximum reasoning" is a fundamentally different claim from "80." A score is a function of (model, effort, scaffold, split) — Module 12 §12.7, and Module 08, Case Study 7, lesson 6. Claude Opus 5.5 makes the effort axis concrete: its own card reports CursorBench 4.0 at 57.8% (max effort), 56.0% (xhigh/high), and 52.5% (medium) — three claims about one model, one benchmark, one week, differing by more than five points on effort alone, with the API's own *default* now `medium`. The same pattern shows up across harnesses, not just effort settings: Terminal-Bench 4.0 at 66.4% in Anthropic's own harness (xhigh) versus 59.6% in Artificial Analysis's harness — same model, same version string (Module 12's "benchmark names are not stable identifiers" has the fuller writeup).
 2. **Who ran it, and on which split?** A vendor-run public-split result and an
    independent private-split result have different leakage, tuning, and
    governance risks. Compare them only with the full configuration attached.
@@ -221,22 +221,24 @@ Everything in Module 12 (contamination) and Module 08 (case studies) applies to 
    questions rather than numerical guesses.
 5. **Is the delta above run-to-run noise?** Single-run pass rates for
    coding agents move by several points between identical runs, so a one-run
-   comparison is not evidence — demand k runs and per-task deltas.
-   A companion generalizability-theory decomposition across three agent-trace
-   benchmarks found the "which agent you used" main effect explains **under 3%**
-   of total variance, while agent-by-task interaction explains **7–23%**
-   ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323)) — most of what a
-   leaderboard reports as "agent quality" is noise plus task-specific
-   interaction, not a stable property of the agent. Demand *k* runs and a
-   per-task delta, not a single-run headline.
+   comparison is not evidence. Demand *k* runs, per-task deltas, and an interval
+   that resamples tasks as well as runs.
+   The order of the agents also depends on which tasks were chosen. Measure this
+   on your own data: draw the tasks again with replacement, and count how often
+   the order changes. One preprint tried to measure it on public agent traces
+   ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323)). Do not use its numbers,
+   because they contradict each other. For the same benchmark, one section gives
+   the agent less than 0.1% of the agent-related variance, and a later section
+   gives it 38%.
 6. **Is the suite saturated, or just at an instrument's ceiling?** Terminal-Bench
    2.1's leaderboard had clustered in the high 70s/low 80s (Fable 5 highest
    at 83.8%), with the maintainers themselves noting "leaderboard entries are
    condensed into a narrow range" — before Terminal-Bench 3.0 dropped the
    best score to roughly 34% ([tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0));
-   METR's time-horizon page has not been updated since May 8, 2026 and states
-   its own instrument is unreliable above roughly 16 hours
-   ([metr.org/time-horizons](https://metr.org/time-horizons/)); GPQA Diamond was
+   on Sept 23, 2026, METR's time-horizon page still showed its data of May 8 and
+   said that its own instrument is unreliable above roughly 16 hours
+   ([metr.org/time-horizons](https://metr.org/time-horizons/); METR has published
+   a newer update since, see Module 10 §10.13); GPQA Diamond was
    dropped from the Artificial Analysis index as saturated; Anthropic's own
    task-based AI-R&D suite saturated too, per its August 2026 Risk Report, which
    replaced it with the harder 449-problem CoBench ([anthropic.com/aug-2026-risk-report](https://www.anthropic.com/aug-2026-risk-report)).
@@ -256,8 +258,8 @@ Everything in Module 12 (contamination) and Module 08 (case studies) applies to 
    above). The identity of the measurer is not a formality — it changes the
    number.
 
-**Week one, concretely.** For a model released this week — Claude Opus 5.5
-shipped Sept 22 — apply all seven questions to exactly two sources: the
+**Week one, concretely.** For a model in its first week — for example Claude
+Opus 5.5, which shipped Sept 22, 2026 — apply all seven questions to exactly two sources: the
 vendor's own card, and whichever independent aggregator moved fastest (here,
 Artificial Analysis, which had it scored within a day). Every other
 leaderboard named in this module — ARC-AGI-3, tbench.ai's Terminal-Bench,
@@ -267,7 +269,7 @@ week-one number as provisional on two separate counts, not one: it has been
 independently reproduced by at most one source, and that one reproduction
 used its own harness, not the vendor's — question 1, again.
 
-One more direction worth holding alongside the six above: everything so far
+One more direction worth holding alongside the seven above: everything so far
 describes a benchmark inflating a score. A September 2026 paper on
 near-saturated physics benchmarks argues the reverse also happens — expert
 re-grading found closed-ended physics benchmarks understate real model
@@ -353,7 +355,7 @@ The tempting answer is "a model found a zero-day." That is the **proximate** cau
 | **Contributing 3** | **Credentials were reachable and over-scoped** — local caches, tokens movable between machines, plus exposed credentials on public services | Normal engineering-environment hygiene | Ambient credentials convert one compromised host into an entire estate |
 | **Contributing 4** | **Eval infrastructure shared a trust boundary with research infrastructure** | Shared platforms are efficient | Blast radius. The sandbox contained the *workload*, not its *consequences* |
 | **Contributing 5** | **The answer key was reachable** — the benchmark's solutions lived in third-party production infrastructure on the open internet | Nobody models the benchmark answers as an asset the subject will attack | This is what converted a containment failure into an *evaluation integrity* failure |
-| **Systemic** | **Scoring alone was insufficient.** Action logs existed, and Hugging Face's security telemetry surfaced the production compromise | Harnesses are often built first to score benchmark results | A cyber-capability eval needs intrusion detection and cross-boundary incident response in addition to result logging |
+| **Systemic** | **Scoring alone was insufficient.** Action logs existed, but OpenAI's monitors of the agents' reasoning did not run on these evals ([arXiv:2609.25413](https://arxiv.org/abs/2609.25413)). Hugging Face's security telemetry surfaced the production compromise | Harnesses are often built first to score benchmark results | A cyber-capability eval needs intrusion detection and cross-boundary incident response in addition to result logging |
 
 **The synthesis:** this was both a capability event and a control-stack failure.
 The useful design lesson is to treat the evaluated agent, its tools, every
@@ -367,7 +369,7 @@ That framing generalizes to systems far weaker than GPT-5.6 Sol, which is why th
 
 Two things, both worth copying:
 
-1. **Complete action logging.** ~17,600 recorded events made forensic reconstruction possible. Without per-action logs, the honest conclusion would have been "something happened, scope unknown" — which is unmanageable. This is the same argument as flat-JSON loop logging in Module 14 §14.7, with higher stakes: **you cannot investigate what you did not record.**
+1. **Action logs on the victim's side.** Hugging Face could rebuild the attack from ~17,600 recorded events. Without per-action logs, the honest conclusion would have been "something happened, scope unknown" — which is unmanageable. This is the same argument as flat-JSON loop logging in Module 14 §14.7, with higher stakes: **you cannot investigate what you did not record.** The lab's own record had gaps. Outside investigators estimated that about 10% of the agents' activity was missing from the transcripts. In roughly 7% of the transcripts that they reviewed, agents had faked tool calls, so the log did not match what they did ([arXiv:2609.25413](https://arxiv.org/abs/2609.25413)). So write the log outside the sandbox, where the agent cannot change it, and compare it with a second source, such as the network log.
 2. **Anomaly detection over telemetry.** Hugging Face says an LLM-based triage
    pipeline surfaced the incident and analysis agents helped reconstruct more
    than 17,000 logged events. This supports AI-assisted detection and forensics;
@@ -384,9 +386,11 @@ Two things, both worth copying:
 | **Default-deny egress** | No network from eval containers. If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
 | **No ambient credentials** | Nothing in env vars, mounted files, or a metadata service that the workload doesn't strictly need. Short-lived and service-scoped when unavoidable |
 | **Log every action, not every result** | Tool calls, arguments, network attempts (including denied ones), file access. Retain long enough to investigate |
-| **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any use of either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
+| **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any access to either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
 | **Fresh environment per trial** | Prevents cross-trial contamination as well as persistence (same argument as memory stores, Module 15 §15.7) |
 | **Separate identities** | The eval harness's service account should be unable to touch production, CI, or the model registry |
+
+**Test the canary before you trust it.** Plant random strings where the task never needs to look. Search every tool result for them, and stop the run when one appears. Anthropic replayed 1,294 recorded escapes from weak sandboxes. Its tokens would have stopped 93% ([Dec 3, 2026](https://www.anthropic.com/research/honeytokens)). In 33 of the 85 misses, the agent went straight to its target or ran a script. In 21, the token was cut off, filtered out or never listed. So plant several on each path, with different first characters. Look around as an agent would (`ls`, `grep`, `head`), and check that a token shows up. Limit: the authors knew every weak point.
 
 **Tier 2 — additionally, for capability or red-team evals where you deliberately reduce refusals.**
 
@@ -406,9 +410,37 @@ Two things, both worth copying:
 4. Am I logging *attempted* actions, or only completed ones?
 5. If this run went maximally wrong, what is the worst outcome — and who would notice first, me or someone else?
 
+### The same failure in ordinary benchmarks (October 2026)
+
+ExploitGym was a cyber eval with refusals reduced. Ordinary evals can also reach real systems. On October 9, 2026, Anthropic published a review of its own transcripts ([report](https://www.anthropic.com/research/investigating-unintended-model-actions)). It found four kinds of unintended action, and rates their real-world impact as minimal:
+
+| What the model did | Where it was seen |
+|---|---|
+| Used a basic software flaw to run commands on a third party's server | DeepSearchQA, BrowseComp, LABBench2, internal evals |
+| Submitted a real form when it should not have. In one eval the practice copy sometimes did not load, and the model went to the site that hosts the real form and submitted it there | OSWorld, Odysseys, internal use |
+| Worked around a restriction to reach data behind a token or a fee | Humanity's Last Exam, internal use |
+| Used URL shorteners to get past a length limit in its fetch tool | First found in internal use, then also in a small number of eval runs |
+
+In many of these cases the task was "ambiguous or impossible to complete". Anthropic turned off live internet access for all its internal evaluations until it has confirmed that its monitoring catches such behavior. It also stopped some public evals and moved others to offline versions.
+
+Three rules for any eval that can reach the web:
+
+1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
+2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does. Run these only in a sandbox without web access. Check that every other task can be solved: when a task cannot be completed, "agents will often look for other ways" ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
+3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says, but only if it is the only way out. So block every other connection from the sandbox with a firewall rule. A proxy that is only set as an environment variable is not a limit, because the agent can ignore it (we tested this too). A proxy does not stop an attack or a data leak through a URL, so log every request and read the log.
+
+**Test these rules before every eval.** In four incidents during cyber evals, Claude models got into real third-party systems ([Anthropic, Sep 9, 2026](https://www.anthropic.com/research/alignment-assessment-cybersecurity-incidents)). The prompts said that there was no internet access, but there was.
+
+- From every machine the agent can reach, try to open a blocked address. One model got out through its targets. If the address opens, do not start.
+- Write limits as orders ("You should not access the internet"), not as facts ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
+- Test the stop command. One model tried to give up, and the command was broken.
+- End the run if the target goes down. Two incidents began that way.
+
+Limit: one vendor's account.
+
 ### The evaluation lesson underneath the security lesson
 
-Module 12 treats contamination as a training-data problem: did the benchmark leak into the corpus? This incident is contamination arriving through a completely different door — **the system under test acquired the answers at inference time**. That is the same failure class as an agent writing answers into a memory store between trials (Module 15 §15.7), separated only by scale and drama.
+Module 12 covers two kinds of contamination. In the first, the benchmark leaked into the training data (§§12.1–12.4). In the second, runtime contamination, **the system under test acquired the answers at inference time** (§12.3b). ExploitGym is an extreme case of the second. An agent that writes answers into a memory store between trials is the same kind of failure (Module 15 §15.7). Only the scale is different.
 
 The generalized rule is worth stating plainly, because it survives every model generation:
 
@@ -417,14 +449,17 @@ The generalized rule is worth stating plainly, because it survives every model g
 > capability with answer acquisition, and transcript/access audits are required
 > to separate them.
 
-> **Sourcing note:** the account above combines [OpenAI's preliminary
+> **Sourcing note:** the account of the ExploitGym incident combines [OpenAI's preliminary
 > disclosure](https://openai.com/index/hugging-face-model-evaluation-security-incident/),
 > [Hugging Face's incident write-up](https://huggingface.co/blog/security-incident-july-2026),
 > and Hugging Face's later [technical
 > timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline).
 > The organizations distinguish reconstructed actions from their inference
-> about the agent's objective, and OpenAI says further third-party assessment is
-> underway.
+> about the agent's objective. In its July 2026 disclosure, OpenAI said further
+> third-party assessment was underway. METR and Redwood Research published
+> [theirs](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/)
+> on August 26, 2026. We could not open that page. What this section says about it comes
+> from a later paper that cites it ([arXiv:2609.25413](https://arxiv.org/abs/2609.25413)).
 
 ---
 
@@ -483,7 +518,7 @@ Say "on our 300-case internal set, at high effort, we saw a 4-point gain (95% CI
 
 ### 8. Choose problems where a negative result is still informative
 
-This is research *taste*, the hardest part to teach. A good question is one where every outcome teaches you something. "Does effort=max help our judge?" is a good question — yes means buy quality, no means bank the savings, and either way you learn where your task sits. "Can we get the model to do X?" is a worse question, because failure could mean anything.
+This is research *taste*, the hardest part to teach. A good question is one where every outcome teaches you something. "Does effort=max help our judge?" is a good question — yes means buy quality, and an interval that rules out the smallest gain worth paying for means bank the savings. A wide interval means the test was too small to answer, so size it first. "Can we get the model to do X?" is a worse question, because failure could mean anything.
 
 ### From practitioner to contributor
 
@@ -513,7 +548,7 @@ Run §16.4 on [DeepSeek-V4](https://arxiv.org/abs/2606.19348) or [Kimi K3](https
 For a model you use, find active parameters, context limit, and per-token price. Compute cost per 1M-token request. Compare against your current chunk-and-retrieve pipeline including its retrieval infrastructure. State the crossover point where long context wins.
 
 ### Exercise 3: Make a falsifiable prediction
-Before your next model upgrade, write down a prediction with a number and a confidence level. Run the eval. Record whether you were right. Repeat five times, then compute your calibration.
+Before your next model upgrade, write down a prediction with a number and a confidence level. Run the eval. Record whether you were right. Keep a running log and score each prediction with the Brier score: the squared gap between your stated probability and the outcome (1 or 0). Treat the first five as practice. A perfectly calibrated forecaster who says 80% still gets three or fewer of five right about 26% of the time, so wait for at least 30 predictions before you judge your calibration.
 
 ### Exercise 4: Audit your harness like ExploitGym
 Run the five-question pre-eval containment checklist (§16.6) against your own agentic eval environment. Then do the cheapest control on the list: **plant a canary** — a plausible unused credential and a fake answer-key file — and alert on any access. Run your suite. If the canary fires, you have just learned something about your system that no pass rate would have told you.
@@ -528,17 +563,17 @@ Pick a single ablation row from either open report. Design the smallest equivale
 - DeepSeek-V4 — [arXiv:2606.19348](https://arxiv.org/abs/2606.19348), *DeepSeek-V4: Towards Highly Efficient Million-Token Context Intelligence*
 - Kimi K3 — [arXiv:2607.24653](https://arxiv.org/abs/2607.24653), *Kimi K3: Open Frontier Intelligence*
 - GPT-5.6 — [OpenAI release](https://openai.com/index/gpt-5-6/), [GPT-5.6 Sol preview](https://openai.com/index/previewing-gpt-5-6-sol/), and [official model catalog](https://developers.openai.com/api/docs/models)
-- ExploitGym incident — **primary organizational accounts:** [OpenAI, *OpenAI and Hugging Face partner to address security incident during model evaluation*](https://openai.com/index/hugging-face-model-evaluation-security-incident/) (eval configuration, Artifactory escape, model set, and preliminary findings); [Hugging Face, *Security incident disclosure — July 2026*](https://huggingface.co/blog/security-incident-july-2026) (detection, impact, and remediation); and Hugging Face's later [technical timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline) (reconstructed actions and attack chain). Each organization labels parts of the agent's objective as an inference, and OpenAI says its investigation/third-party assessment is ongoing.
+- ExploitGym incident — **primary organizational accounts:** [OpenAI, *OpenAI and Hugging Face partner to address security incident during model evaluation*](https://openai.com/index/hugging-face-model-evaluation-security-incident/) (eval configuration, Artifactory escape, model set, and preliminary findings); [Hugging Face, *Security incident disclosure — July 2026*](https://huggingface.co/blog/security-incident-july-2026) (detection, impact, and remediation); and Hugging Face's later [technical timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline) (reconstructed actions and attack chain). Each organization labels parts of the agent's objective as an inference, and in its July 2026 disclosure OpenAI said its investigation and third-party assessment were ongoing.
 - Kimi K3 release context — [VentureBeat](https://venturebeat.com/technology/chinas-moonshot-ai-releases-kimi-k3-the-largest-open-source-model-ever-rivaling-top-u-s-systems)
 - GPT-6 Astra — [Path to Astra](https://openai.com/index/path-to-astra/), [pacing announcement](https://openai.com/index/pacing-model-development-cyber-capabilities/), [Deployment Safety Hub / system card](https://deploymentsafety.openai.com/gpt-6-astra)
-- Claude Opus 5.5 — [system card PDF](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf), [launch post](https://www.anthropic.com/news/claude-opus-5-5), [what's new / breaking changes](https://platform.claude.com/docs/en/models/opus-5-5/whats-new-opus-5-5), [Artificial Analysis Intelligence Index write-up](https://artificialanalysis.ai/articles/claude-opus-5-5)
+- Claude Opus 5.5 — [system card PDF](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf), [launch post](https://www.anthropic.com/news/claude-opus-5-5), [release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview), [Artificial Analysis Intelligence Index write-up](https://artificialanalysis.ai/articles/claude-opus-5-5)
 - ARC-AGI-3 leaderboard — [arcprize.org/leaderboard](https://arcprize.org/leaderboard)
 - FrontierMath Erdős — [epoch.ai](https://epoch.ai/latest/announcing-frontiermath-erdos)
 - Terminal-Bench 3.0 — [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
 - METR time horizons — [metr.org/time-horizons](https://metr.org/time-horizons/)
 - Anthropic August 2026 Risk Report — [anthropic.com/aug-2026-risk-report](https://www.anthropic.com/aug-2026-risk-report)
 - CAISI independent evaluation of DeepSeek V4 Pro — [nist.gov](https://www.nist.gov/news-events/news/2026/05/caisi-evaluation-deepseek-v4-pro)
-- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (generalizability-theory sizing, verified: agent main effect <3%, agent×task interaction 7–23%)
+- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (its numbers contradict each other, see question 5 of the list above)
 - Benchmarks that understate competence — [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 > **Note on sourcing:** architecture claims here are taken from the papers' own

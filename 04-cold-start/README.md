@@ -102,7 +102,7 @@ FAILURE DIMENSIONS for a dbt root-cause agent
   Timezone bugs     UTC↔local boundary shifts daily aggregates
 ```
 
-Each dimension now generates cases almost mechanically. Join bugs alone: someone removed `DISTINCT` (revenue doubles) · join key changed from `customer_id` to `account_id` (half the rows vanish) · `INNER JOIN` became `LEFT JOIN` (duplicates appear). Three cases in thirty seconds — from a dimension, not from memory. This is the same taxonomy-first discipline as Principle 4 in [module 01](../01-fundamentals/) ("understand your failure modes"), applied *before* the system exists.
+Each dimension now generates cases almost mechanically. Join bugs alone: someone removed `DISTINCT` (revenue doubles) · join key changed from `customer_id` to `account_id` (half the rows vanish) · `INNER JOIN` became `LEFT JOIN` (unmatched rows appear with NULLs, so row counts rise). Three cases in thirty seconds — from a dimension, not from memory. This is the same taxonomy-first discipline as Principle 4 in [module 01](../01-fundamentals/) ("understand your failure modes"), applied *before* the system exists.
 
 ### Move 2 — Sample the grid
 
@@ -134,7 +134,7 @@ FAULT INJECTION → GROUND TRUTH FOR FREE
   Pause the orders source loader       "Numbers frozen since Monday"      source freshness, not transform
 ```
 
-The eval case is then: **input** = the realistic ticket (what a confused stakeholder would actually write — *not* "we removed dedup, find it"), **expected output** = the root cause you planted. If your team has 5 real incidents, those are gold — write them up first (module 01's golden-dataset rule: real > synthetic). Then extend to 25 injected ones for coverage. And note the mirror-image lesson: if the agent misses a planted bug, you've learned something; if it finds *every* planted bug but the injections were all trivially greppable, your *eval* is too easy — mutate harder.
+The eval case is then: **input** = the realistic ticket (what a confused stakeholder would actually write — *not* "we removed dedup, find it"), **expected output** = the root cause you planted. If your team has 5 real incidents, those are gold — write them up first (module 01 §1.3b: begin with tasks drawn from real failures). Then extend to 25 injected ones for coverage. And note the mirror-image lesson: if the agent misses a planted bug, you've learned something; if it finds *every* planted bug but the injections were all trivially greppable, your *eval* is too easy — mutate harder.
 
 ### Move 4 — Anchor the rubric to answer depth
 
@@ -176,7 +176,7 @@ RESULTS OF THE FIRST RUN (10 cases)
    "wrong column/detail"                 → 1 failure
 ```
 
-The dominant cluster is the improvement hypothesis: *the agent doesn't walk the DAG more than one hop.* That's actionable — add a lineage-traversal tool, or force a "trace to source" step — in a way that "60% average score" never is. **The score tells you where you are; the clusters tell you what to do.** Then close the loop: fix, re-run, and *generate five more hard multi-hop cases* (back to Move 3), because your grid just told you that's where the agent lives or dies.
+The dominant cluster is the improvement hypothesis: *the agent doesn't walk the DAG more than one hop.* That's actionable — add a lineage-traversal tool, or force a "trace to source" step — in a way that "50% average score" never is. **The score tells you where you are; the clusters tell you what to do.** Then close the loop: fix, re-run, and *generate five more hard multi-hop cases* (back to Move 3), because your grid just told you that's where the agent lives or dies.
 
 ```
    Enumerate dimensions ─▶ Sample grid ─▶ Inject faults ─▶ Anchor rubric
@@ -237,6 +237,22 @@ class SyntheticDataGenerator:
         self.client = OpenAI()
         self.model = model
     
+    def _request_rows(self, prompt: str, key: str, expected: int) -> List[dict]:
+        """Return the rows stored under `key`; raise if any are missing."""
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"}
+        )
+        choice = response.choices[0]
+        if choice.finish_reason != "stop" or not choice.message.content:
+            raise ValueError(f"No complete reply (finish_reason={choice.finish_reason})")
+        rows = json.loads(choice.message.content).get(key)
+        if not isinstance(rows, list) or len(rows) < expected:
+            got = len(rows) if isinstance(rows, list) else 0
+            raise ValueError(f"Asked for {expected} rows in '{key}', got {got}")
+        return rows
+    
     def generate_test_cases(self,
                            task_description: str,
                            num_cases: int,
@@ -279,14 +295,7 @@ Be creative and think about:
 - Various user personas and contexts
 """
         
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"}
-        )
-        
-        result = json.loads(response.choices[0].message.content)
-        return result.get('test_cases', result)
+        return self._request_rows(prompt, 'test_cases', num_cases)
     
     def generate_variations(self, 
                            base_example: dict,
@@ -306,13 +315,7 @@ Generate {num_variations} variations that test the same capability but with diff
 Return one JSON object: {{"variations": [/* items with the same structure */]}}.
 """
         
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"}
-        )
-        
-        return json.loads(response.choices[0].message.content).get('variations', [])
+        return self._request_rows(prompt, 'variations', num_variations)
     
     def generate_adversarial_cases(self,
                                    task_description: str,
@@ -342,13 +345,7 @@ For each case, include:
 Return one JSON object: {{"adversarial_cases": [/* cases */]}}.
 """
         
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"}
-        )
-        
-        return json.loads(response.choices[0].message.content).get('adversarial_cases', [])
+        return self._request_rows(prompt, 'adversarial_cases', num_cases)
 
 # Example usage for a customer service bot
 generator = SyntheticDataGenerator()
@@ -362,12 +359,19 @@ It should:
 - Be helpful, professional, and empathetic
 """
 
-test_cases = generator.generate_test_cases(
-    task_description=task,
-    num_cases=50,
-    categories=['product_inquiry', 'order_status', 'refund', 'complaint', 'general'],
-    difficulty_levels=['easy', 'medium', 'hard', 'adversarial']
-)
+# One small request per grid cell. A single prompt for 50 cases gives you 50
+# similar cases and does not guarantee that every cell is filled.
+test_cases = []
+for category in ['product_inquiry', 'order_status', 'refund', 'complaint', 'general']:
+    for difficulty in ['easy', 'medium', 'hard', 'adversarial']:
+        cell = generator.generate_test_cases(
+            task_description=task,
+            num_cases=3,
+            categories=[category],
+            difficulty_levels=[difficulty],
+        )
+        print(f"{category} / {difficulty}: {len(cell)} cases")
+        test_cases.extend(cell)
 
 print(f"Generated {len(test_cases)} test cases")
 ```
@@ -405,18 +409,26 @@ class TemplateBasedGenerator:
         }
     
     def generate(self, template_name: str, num_cases: int) -> List[dict]:
-        """Generate test cases from a template"""
+        """Generate at most one test case per row.
+
+        Repeating a row adds no information. It only inflates the sample size.
+        """
         
         template = self.templates[template_name]
+        rows = template['rows']
+        if num_cases > len(rows):
+            print(f"{template_name}: only {len(rows)} distinct cases exist, not {num_cases}")
         cases = []
         
-        for i in range(num_cases):
-            slot_values = random.choice(template['rows']).copy()
+        # The id is the row number, so one id is the same question in every run.
+        for i in random.sample(range(len(rows)), min(num_cases, len(rows))):
+            slot_values = rows[i].copy()
             
             case = {
                 'id': f"{template_name}_{i}",
-                'input': template['input'].safe_substitute(slot_values),
-                'expected_output': template['output'].safe_substitute(slot_values),
+                # substitute() raises KeyError if a row lacks a slot value.
+                'input': template['input'].substitute(slot_values),
+                'expected_output': template['output'].substitute(slot_values),
                 'template': template_name,
                 'slot_values': slot_values
             }
@@ -455,9 +467,9 @@ generator.add_template(
     ]
 )
 
-# Generate test cases
-price_cases = generator.generate('product_price', 20)
-order_cases = generator.generate('order_status', 20)
+# Generate test cases. For more cases, add more rows.
+price_cases = generator.generate('product_price', 4)
+order_cases = generator.generate('order_status', 4)
 ```
 
 ---
@@ -470,11 +482,14 @@ Leverage existing datasets or benchmarks from related tasks.
 from datasets import load_dataset
 from typing import List
 import json
+import random
 
 class DomainTransfer:
     """Transfer and adapt evaluations from similar domains"""
     
     def __init__(self):
+        # Names to search for, not IDs you can load as they are. For each one,
+        # look up the repository ID, config, split and revision, and pin them.
         self.available_benchmarks = {
             'qa': ['squad', 'natural_questions', 'triviaqa'],
             'summarization': ['cnn_dailymail', 'xsum'],
@@ -486,22 +501,34 @@ class DomainTransfer:
     
     def load_benchmark(self, 
                        benchmark_name: str,
+                       map_row,
                        num_samples: int = 100,
-                       split: str = "validation") -> List[dict]:
-        """Load samples from a public benchmark"""
+                       split: str = "validation",
+                       config: str = None,
+                       revision: str = None,
+                       seed: int = 0) -> List[dict]:
+        """Load a random sample of a public benchmark.
+
+        map_row(item) returns (input, expected_output) as two strings. It is
+        required, because every dataset has its own schema.
+        """
         
-        dataset = load_dataset(benchmark_name, split=split)
+        dataset = load_dataset(benchmark_name, config, split=split, revision=revision)
+        # Do not take the first rows. Datasets are often stored in groups: the first
+        # 50 validation rows of SQuAD are questions about only 2 paragraphs.
+        picked = random.Random(seed).sample(range(len(dataset)), min(num_samples, len(dataset)))
         samples = []
         
-        for i, item in enumerate(dataset):
-            if i >= num_samples:
-                break
+        for i in picked:
+            item = dataset[i]
+            input_text, expected = map_row(item)
+            if not isinstance(input_text, str) or not isinstance(expected, str):
+                raise ValueError(f"{benchmark_name}: map_row must return two strings")
             
-            # Standard mapping - adjust per dataset
             sample = {
                 'id': f"{benchmark_name}_{i}",
-                'input': item.get('question', item.get('input', item.get('text'))),
-                'expected_output': item.get('answer', item.get('output', item.get('label'))),
+                'input': input_text,
+                'expected_output': expected,
                 'source': benchmark_name,
                 'original_id': item.get('id')
             }
@@ -550,9 +577,12 @@ Return JSON:
             adapted = json.loads(response.choices[0].message.content)
             adapted_samples.append({
                 **sample,
-                'adapted_input': adapted['adapted_input'],
-                'adapted_output': adapted['adapted_output'],
-                'target_domain': target_domain
+                'source_input': sample['input'],
+                'source_output': sample['expected_output'],
+                'input': adapted['adapted_input'],
+                'expected_output': adapted['adapted_output'],
+                'target_domain': target_domain,
+                'label_status': 'provisional'  # model-written; needs human review
             })
         
         return adapted_samples
@@ -561,9 +591,21 @@ Return JSON:
 transfer = DomainTransfer()
 
 # Dataset schemas and split names differ. SQuAD exposes `train` and
-# `validation`, not `test`; adapters should pin a dataset/version and map its
-# fields explicitly rather than rely on the generic loader above.
-qa_samples = transfer.load_benchmark('squad', num_samples=50, split='validation')
+# `validation`, not `test`. Its answers are in `answers['text']`, and a question
+# makes no sense without its `context`, so map the fields explicitly.
+def squad_row(item):
+    return f"{item['context']}\n\nQuestion: {item['question']}", item['answers']['text'][0]
+
+# GSM8K keeps the whole worked solution in `answer`. The result comes after ####.
+# Some results have a thousands separator ("2,125"). Remove it here, and also from the
+# model's reply before you compare. If not, the right reply "$2,125" does not match "2125".
+def gsm8k_row(item):
+    return item['question'], item['answer'].split('####')[-1].strip().replace(',', '')
+
+qa_samples = transfer.load_benchmark(
+    'squad', squad_row, num_samples=50, split='validation',
+    revision='main',      # put a commit hash here: the sample ids are row numbers
+)
 
 # Adapt to customer service domain
 cs_samples = transfer.adapt_to_domain(
@@ -583,6 +625,7 @@ Have domain experts create high-quality seed examples.
 from dataclasses import dataclass
 from typing import List, Optional
 from datetime import datetime
+import json
 
 @dataclass
 class ExpertExample:
@@ -626,18 +669,21 @@ class ExpertSeedingWorkflow:
                           category: str, capability: str):
         """Add an expert-created example"""
         
-        self.examples.append(example)
-        
         key = (category, capability)
-        if key in self.coverage_matrix:
-            self.coverage_matrix[key]['current'] += 1
-            self.coverage_matrix[key]['examples'].append(example.id)
+        if key not in self.coverage_matrix:
+            raise KeyError(f"{key} is not in the coverage matrix; check the spelling")
+        self.examples.append(example)
+        self.coverage_matrix[key]['current'] += 1
+        self.coverage_matrix[key]['examples'].append(example.id)
     
     def get_coverage_report(self) -> dict:
         """Report on coverage status"""
         
         total_required = sum(c['required'] for c in self.coverage_matrix.values())
-        total_current = sum(c['current'] for c in self.coverage_matrix.values())
+        # Count each cell only up to its requirement: extra examples in one cell
+        # do not fill an empty one.
+        total_filled = sum(min(c['current'], c['required'])
+                           for c in self.coverage_matrix.values())
         
         gaps = [
             {'category': k[0], 'capability': k[1], 
@@ -647,7 +693,7 @@ class ExpertSeedingWorkflow:
         ]
         
         return {
-            'coverage_percentage': min(total_current, total_required) / total_required * 100
+            'coverage_percentage': total_filled / total_required * 100
                                    if total_required else 0.0,
             'total_examples': len(self.examples),
             'gaps': gaps,
@@ -716,6 +762,8 @@ print(workflow.get_coverage_report())
 
 Use LLMs to create initial labels, then refine.
 
+**Hide the judge's label from the person who checks it.** Otherwise the check is not independent. In an Anthropic trial ([Oct 27, 2026](https://www.anthropic.com/research/agents-judgment-calls)), a coin flip decided which option an AI agent argued for. On four analytical choices, 50 professional analysts went with the agent 86% of the time. Without influence, about 50% is expected. So show only the criterion, the input and the output. Save the person's verdict before you show the judge's. Limit: this was one task with open questions, and the agents were told to argue for their option. The trial did not test label review, so the size of the effect on your labels is unknown.
+
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                     BOOTSTRAPPING WITH LLM-AS-JUDGE                          │
@@ -758,6 +806,12 @@ Use LLMs to create initial labels, then refine.
 ```
 
 ```python
+import json
+import math
+import random
+from typing import List
+from openai import OpenAI
+
 class BootstrapLabeler:
     """Bootstrap labels using LLM, then validate with humans"""
     
@@ -772,7 +826,11 @@ class BootstrapLabeler:
     
     def label_batch(self, samples: List[dict], 
                    evaluation_criteria: str) -> List[dict]:
-        """Collect repeated verdicts; route unstable/unknown rows to humans."""
+        """Collect repeated verdicts; route unstable/unknown rows to humans.
+
+        Each sample needs its own `id` and an `input`. A sample without an
+        `output` gets no verdict, so it goes to a human.
+        """
         if self.num_runs < 1:
             raise ValueError("num_labeling_runs must be positive")
         labeled = []
@@ -782,7 +840,13 @@ class BootstrapLabeler:
             # correctness; human calibration is still required.
             labels = []
             for _ in range(self.num_runs):
-                label = self._get_label(sample, evaluation_criteria)
+                try:
+                    label = self._get_label(sample, evaluation_criteria)
+                except Exception as error:
+                    # Refusal, timeout or cut-off JSON: unmeasured. Keep the
+                    # labels already collected and send this row to a human.
+                    label = {'verdict': 'UNKNOWN', 'evidence': '', 'issues': [],
+                             'error': repr(error)}
                 labels.append(label)
             
             verdicts = [label['verdict'] for label in labels]
@@ -799,6 +863,7 @@ class BootstrapLabeler:
                     'agreement_rate': agreement_rate,
                     'needs_human_review': (
                         consensus == 'UNKNOWN'
+                        or any('error' in label for label in labels)
                         or agreement_rate < self.consistency_threshold
                     ),
                     'individual_labels': labels
@@ -832,11 +897,11 @@ a violation, or UNKNOWN when the output does not support a verdict."""
                     "schema": {
                         "type": "object",
                         "properties": {
-                            "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
-                            "evidence": {"type": "string"},
+                            "evidence": {"type": "string"},  # before the verdict (Module 02 §2.3.1)
                             "issues": {"type": "array", "items": {"type": "string"}},
+                            "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
                         },
-                        "required": ["verdict", "evidence", "issues"],
+                        "required": ["evidence", "issues", "verdict"],
                         "additionalProperties": False,
                     },
                 },
@@ -849,8 +914,15 @@ a violation, or UNKNOWN when the output does not support a verdict."""
         return label
     
     def create_human_review_queue(self, 
-                                  labeled_samples: List[dict]) -> dict:
-        """Separate samples needing human review"""
+                                  labeled_samples: List[dict],
+                                  max_error_rate: float = 0.05) -> dict:
+        """Separate samples needing human review.
+
+        Call this once per slice. Zero errors in n randomly sampled rows rules
+        out error rates above about 3/n (95% confidence): 60 rows for 5%.
+        That holds only if the reviewers did not see the judge's verdict, so
+        give them the criterion and `for_reviewers`, and nothing else.
+        """
         
         needs_review = [s for s in labeled_samples 
                        if s['bootstrap_label']['needs_human_review']]
@@ -858,12 +930,19 @@ a violation, or UNKNOWN when the output does not support a verdict."""
                        if not s['bootstrap_label']['needs_human_review']]
         
         # Also sample some auto-labeled for validation
-        validation_sample_size = max(10, int(len(provisional) * 0.1))
+        validation_sample_size = math.ceil(3 / max_error_rate)
         validation_sample = random.sample(
             provisional, min(validation_sample_size, len(provisional))
         )
         
+        # No verdict, and a random order that gives no hint.
+        for_reviewers = [{'id': row['id'], 'input': row['input'], 'output': row.get('output')}
+                         for row in needs_review + validation_sample]
+        random.shuffle(for_reviewers)
+        
         return {
+            'for_reviewers': for_reviewers,
+            # These lists hold the verdicts. Join them by id after the review.
             'uncertain_cases': needs_review,
             'validation_sample': validation_sample,
             # Agreement-stable still means provisional. Do not promote these to
@@ -874,6 +953,10 @@ a violation, or UNKNOWN when the output does not support a verdict."""
                 'total': len(labeled_samples),
                 'needs_review': len(needs_review),
                 'provisional': len(provisional),
+                'failed_label_calls': sum(
+                    'error' in label for s in labeled_samples
+                    for label in s['bootstrap_label']['individual_labels']
+                ),
                 'review_percentage': (len(needs_review) / len(labeled_samples) * 100
                                       if labeled_samples else 0.0)
             }
@@ -887,6 +970,8 @@ a violation, or UNKNOWN when the output does not support a verdict."""
 Intelligently select samples from production for labeling.
 
 ```python
+import random
+from typing import List
 import numpy as np
 from sklearn.cluster import KMeans
 from sentence_transformers import SentenceTransformer
@@ -922,6 +1007,8 @@ class ActiveSampler:
         selected = []
         for cluster_id in range(num_clusters):
             cluster_indices = np.where(cluster_labels == cluster_id)[0]
+            if len(cluster_indices) == 0:   # fewer distinct texts than clusters
+                continue
             cluster_embeddings = embeddings[cluster_indices]
             center = kmeans.cluster_centers_[cluster_id]
             
@@ -947,18 +1034,26 @@ class ActiveSampler:
 
         The scorer must document what its value means. Model self-reported
         confidence is not an uncertainty estimate unless human calibration
-        has demonstrated that relationship.
+        has demonstrated that relationship. Samples the scorer could not rate
+        are kept in self.unscored, because a human should see some of them.
         """
         
         scored_samples = []
+        self.unscored = []
         for sample in samples:
-            result = scorer.score(sample)
-            uncertainty = result.get('uncertainty')
-            if uncertainty is None:
+            try:
+                uncertainty = scorer.score(sample).get('uncertainty')
+            except Exception:      # a timeout or a refusal must not lose the other scores
+                uncertainty = None
+            if uncertainty is None or uncertainty != uncertainty:   # only NaN differs from itself
+                self.unscored.append(sample)
                 continue
             if not 0.0 <= uncertainty <= 1.0:
                 raise ValueError("uncertainty must be between 0 and 1")
             scored_samples.append((uncertainty, sample))
+        
+        if self.unscored:
+            print(f"{len(self.unscored)}/{len(samples)} samples could not be scored")
         
         # Sort by uncertainty (highest first)
         scored_samples.sort(key=lambda row: row[0], reverse=True)
@@ -970,6 +1065,9 @@ class ActiveSampler:
                            num_to_select: int) -> List[dict]:
         """Find potential edge cases based on outlier detection"""
         
+        if num_to_select <= 0 or not samples:
+            return []
+        
         # Embed
         texts = [s['input'] for s in samples]
         embeddings = self.embedder.encode(texts)
@@ -979,8 +1077,6 @@ class ActiveSampler:
         distances = np.linalg.norm(embeddings - centroid, axis=1)
         
         # Select outliers (furthest from centroid)
-        if num_to_select <= 0 or not samples:
-            return []
         outlier_indices = np.argsort(distances)[-min(num_to_select, len(samples)):]
         
         return [samples[i] for i in outlier_indices]
@@ -988,39 +1084,43 @@ class ActiveSampler:
     def combined_sampling(self,
                          samples: List[dict],
                          num_to_select: int,
-                         scorer = None) -> List[dict]:
-        """Combine multiple strategies for balanced selection"""
+                         scorer = None,
+                         random_share: float = 0.15) -> List[dict]:
+        """Combine multiple strategies and tag each row with its stratum.
+
+        Estimate population rates from the 'random' rows only. Each sample had
+        the same chance, n_random / len(samples), of entering that slice. The
+        other strata are chosen to find problems, so their rates are biased.
+        """
         
         if num_to_select <= 0 or not samples:
             return []
         num_to_select = min(num_to_select, len(samples))
-        per_strategy = num_to_select // 3
         
-        selected = []
+        # Draw the random slice first, from the full pool.
+        n_random = max(1, round(num_to_select * random_share))
+        strata = {'random': random.sample(samples, n_random)}
+        per_strategy = (num_to_select - n_random) // (3 if scorer else 2)
         
-        # Diversity
-        selected.extend(self.diversity_sampling(samples, per_strategy))
+        def remaining():
+            taken = [s for rows in strata.values() for s in rows]
+            return [s for s in samples if s not in taken]
         
-        # Edge cases
-        remaining = [s for s in samples if s not in selected]
-        selected.extend(self.edge_case_detection(remaining, per_strategy))
+        strata['diversity'] = self.diversity_sampling(remaining(), per_strategy)
+        strata['edge_case'] = self.edge_case_detection(remaining(), per_strategy)
         
-        # Uncertainty (if scorer available)
         if scorer:
-            remaining = [s for s in samples if s not in selected]
-            selected.extend(self.uncertainty_sampling(remaining, scorer, per_strategy))
-        else:
-            # Random for remaining
-            remaining = [s for s in samples if s not in selected]
-            selected.extend(random.sample(remaining, 
-                                          min(per_strategy, len(remaining))))
+            uncertain = self.uncertainty_sampling(remaining(), scorer, per_strategy)
+            # Give up to half of this budget to samples the scorer could not rate.
+            n_unscored = min(len(self.unscored), per_strategy // 2)
+            strata['unscored'] = random.sample(self.unscored, n_unscored)
+            strata['uncertain'] = uncertain[:per_strategy - n_unscored]
         
         # Fill any remainder from integer budget splits without duplicates.
-        remaining = [s for s in samples if s not in selected]
-        selected.extend(random.sample(
-            remaining, min(num_to_select - len(selected), len(remaining))
-        ))
-        return selected[:num_to_select]
+        rest = remaining()
+        shortfall = num_to_select - sum(len(rows) for rows in strata.values())
+        strata['top_up'] = random.sample(rest, min(shortfall, len(rest)))
+        return [{**s, 'stratum': name} for name, rows in strata.items() for s in rows]
 
 # Example usage
 sampler = ActiveSampler()
@@ -1049,7 +1149,8 @@ A practical timeline for bootstrapping evaluations:
 │                                                                              │
 │  DAY 1-2: Foundation                                                         │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │ • Define evaluation dimensions (accuracy, safety, helpfulness)      │    │
+│  │ • Enumerate failure dimensions and sample the grid (§4.2b)          │    │
+│  │ • Inject faults to get cases with known answers (§4.2b)             │    │
 │  │ • Set up basic infrastructure (storage, scoring)                    │    │
 │  │ • Create 10-20 expert examples covering key categories              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
@@ -1101,6 +1202,7 @@ Some current model/API combinations support schema-constrained outputs, which ma
 
 ```python
 # pip install openai pydantic
+from collections import Counter
 from pydantic import BaseModel, Field
 from typing import Literal
 from openai import OpenAI
@@ -1112,6 +1214,7 @@ class SupportTicket(BaseModel):
     intent: Literal["refund", "shipping", "product_question", "complaint"]
     expected_action: str = Field(..., description="What the bot should do")
     difficulty: Literal["easy", "medium", "hard"]
+    is_adversarial: bool
 
 class Batch(BaseModel):
     items: list[SupportTicket]
@@ -1124,8 +1227,18 @@ resp = client.chat.completions.parse(
         "Cover all four intents and all three difficulties. Vary tone, length, "
         "non-native English, and include 3 adversarial / jailbreak attempts."}],
 )
-for t in resp.choices[0].message.parsed.items:
+message = resp.choices[0].message
+if message.parsed is None:   # possible here: the prompt asks for jailbreak attempts
+    raise RuntimeError(f"No tickets returned: {message.refusal}")
+tickets = message.parsed.items
+for t in tickets:
     print(t.intent, t.difficulty, "|", t.user_message[:80])
+
+# Check what arrived. Generate more for any cell that is empty.
+cells = Counter((t.intent, t.difficulty) for t in tickets)
+print(f"{len(tickets)}/30 tickets, {len(cells)}/12 cells filled, "
+      f"{sum(t.is_adversarial for t in tickets)} adversarial")
+print(cells)
 ```
 
 Human-review synthetic candidates before treating them as gold. The review fraction should follow risk and measured generator error; high-stakes labels may require expert review of every item, while low-risk variation sets can use a statistically justified audit sample.
@@ -1147,15 +1260,19 @@ labels = [
 # 2. Ask Claude to extract a rubric from your labels.
 from anthropic import Anthropic
 a = Anthropic()
-rubric = a.messages.create(
-    model="claude-sonnet-4-6", max_tokens=600,
+reply = a.messages.create(
+    model="claude-sonnet-4-6", max_tokens=4000,
     messages=[{"role": "user", "content":
         f"Here are 30 graded support-bot outputs:\n\n{labels}\n\n"
         "Infer a 5-criterion rubric (each criterion binary, with a one-sentence "
         "definition) that would reproduce these grades. Return JSON."}],
-).content[0].text
+)
+if reply.stop_reason != "end_turn":   # refused or cut off
+    raise RuntimeError(f"No complete rubric: {reply.stop_reason}")
+rubric = next(b.text for b in reply.content if b.type == "text")
 print(rubric)
-# Now you have a HUMAN-derived rubric you can hand to an LLM-judge.
+# This is a CANDIDATE rubric. Have the human edit it. Then measure the judge's
+# TPR/TNR on labeled outputs that were not in this prompt (Module 02 §2.3.6).
 ```
 
 This is the EvalGen / "Who Validates the Validators" (Shankar et al. 2024) workflow: criteria emerge *from* the data instead of being imposed on it.
@@ -1175,19 +1292,41 @@ logs = pd.read_parquet("prod_traces.parquet")
 # uncertainty_score must come from a calibrated error model or a documented
 # disagreement statistic—not an unvalidated model self-rating.
 
-# Illustrative 100-item queue: 60 uncertain, up to 30 candidate failures,
-# and 10 random. Human reviewers establish the labels.
+# Illustrative queue of up to 160 items: 60 uncertain, 30 candidate failures,
+# 10 the judge could not measure, 60 random. Human reviewers establish the labels.
+# Why 60 random rows: if none of them is bad, the true rate is below about 5%
+# (95% confidence). With 10 rows, zero bad ones still allow a rate of 26%.
 # In production, size strata from risk, overlap, and the precision you need.
 uncertain = logs.nlargest(min(60, len(logs)), "uncertainty_score")
 failures = logs.query("judge_verdict == 'FAIL'")
 candidate_failures = failures.sample(
     min(30, len(failures)), random_state=42
 )
-random_ = logs.sample(min(10, len(logs)), random_state=43)
+unmeasured = logs[~logs["judge_verdict"].isin(["PASS", "FAIL"])]  # error, UNKNOWN, null
+print(f"{len(unmeasured)}/{len(logs)} rows have no judge verdict")
+random_ = logs.sample(min(60, len(logs)), random_state=43)
 
-review = pd.concat([uncertain, candidate_failures, random_]).drop_duplicates("id")
-review.to_csv("week2_human_review.csv", index=False)
-print(f"{len(review)} items queued for human labeling — keep both verified passes and failures.")
+strata = {
+    "is_uncertain": uncertain,
+    "is_judge_fail": candidate_failures,
+    "is_unmeasured": unmeasured.sample(min(10, len(unmeasured)), random_state=44),
+    "is_random": random_,
+}
+review = pd.concat(strata.values()).drop_duplicates("id")
+# Record why each row was picked. After labeling, estimate population rates from
+# the is_random rows only; the other rows were chosen because they looked bad.
+for flag, rows in strata.items():
+    review[flag] = review["id"].isin(rows["id"])
+review.to_csv("week2_key.csv", index=False)       # not for the reviewers; join by id later
+# Do not show the judge's verdict to the reviewers. It pulls their labels toward the
+# judge, and these labels are later the truth that you test the judge against.
+# Use only the is_random rows for the judge's TPR and TNR too. The other rows were
+# picked with the help of its verdict, so on them both numbers are wrong. If 10% of
+# the outputs are bad, 60 random rows hold only about 6 bad ones. Add random rows
+# until you have enough human FAILs for a TPR (Module 02 §2.3.6).
+to_label = review[["id", "input", "output"]].sample(frac=1, random_state=45)
+to_label.to_csv("week2_to_label.csv", index=False)
+print(f"{len(to_label)} items queued for human labeling — keep both verified passes and failures.")
 ```
 
 ---
@@ -1221,7 +1360,7 @@ Anchored, per §4.2b Move 4 — the anchors describe concrete answers, including
 
 **Exercise 2** — 0: generated 50 cases, eyeballed them, kept most. 1: used a structured critique pass (medical accuracy, realism, difficulty) and filtered, but coverage gaps are reported as topic counts only. 2: critique catches the two known synthetic-data pathologies — *textbook phrasing* (real patients say "my chest feels tight when I climb stairs," not "I am experiencing exertional angina") and *difficulty collapse* (everything answerable from the first sentence) — and the gap analysis maps cases onto a dimension × difficulty grid, naming the empty cells.
 
-**Exercise 3** — 0: uniform random sampling with an uncertainty threshold bolted on. 1: diversity (embedding clustering) and a documented uncertainty signal (for example, calibrated error probability or repeated-judge disagreement) both implemented but combined ad hoc. 2: explicit budget split (e.g. 60% uncertain / 30% diverse-underrepresented / 10% pure random) with the *why*: the random slice is your unbiased drift detector — without it, an active sampler only ever confirms what it already believes is hard (§4.7's stratification logic).
+**Exercise 3** — 0: uniform random sampling with an uncertainty threshold bolted on. 1: diversity (embedding clustering) and a documented uncertainty signal (for example, calibrated error probability or repeated-judge disagreement) both implemented but combined ad hoc. 2: explicit budget split (e.g. 60% uncertain / 30% diverse-underrepresented / 10% pure random) with the *why*: the random slice is your unbiased drift detector — without it, an active sampler only ever confirms what it already believes is hard (§4.7's reserved random slice, and §4.8b Example 3).
 
 ---
 
