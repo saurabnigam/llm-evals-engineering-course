@@ -702,7 +702,8 @@ def layer_correlation(labels: list[bool], layer_a: list[bool], layer_b: list[boo
     """Do these two gates miss the same items?
 
     labels: True = truly defective. layer_a, layer_b: True = the gate flagged the item.
-    That is `not passed` for the verdicts of §14.2.
+    For the verdicts of §14.2, first take out the items where `passed` is None. Then use
+    `not passed`. (`not None` is True, so a missing verdict would count as a flag.)
     """
     if not len(labels) == len(layer_a) == len(layer_b):
         raise ValueError("every item needs a label and a verdict from both layers")
@@ -930,23 +931,23 @@ def can_promote(candidate: dict, baseline: dict, guardrails: dict, policy: dict)
     """
     from math import isfinite
     from numbers import Real            # also knows NumPy's number types
+    known = lambda x: isinstance(x, Real) and isfinite(x)
+    for name, (bound, limit, direction) in guardrails.items():   # first: a gap must not hide a breach
+        if direction not in ("min", "max"):
+            raise ValueError(f"{name}: direction must be 'min' or 'max'")
+        if known(bound) and known(limit) and (bound < limit if direction == "min" else bound > limit):
+            return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
     needed = [candidate["holdout_score"], baseline["holdout_score"],
               policy["minimum_effect"], candidate["holdout_delta_ci_low"],
               candidate["cost_per_accepted"], baseline["cost_per_accepted"],
               *(x for bound, limit, _ in guardrails.values() for x in (bound, limit))]
-    if not all(isinstance(x, Real) and isfinite(x) for x in needed):
+    if not all(map(known, needed)):
         return False, "unmeasured: a score, cost, or guardrail is missing or not finite"
     delta = candidate["holdout_score"] - baseline["holdout_score"]
     if delta < policy["minimum_effect"] - 1e-9:      # 0.85 - 0.80 is 0.04999999999999993
         return False, "no material gain on frozen holdout"
     if candidate["holdout_delta_ci_low"] <= 0:
         return False, "quality gain is uncertain: paired interval crosses zero"
-    for name, (bound, limit, direction) in guardrails.items():
-        if direction not in ("min", "max"):
-            raise ValueError(f"{name}: direction must be 'min' or 'max'")
-        breached = bound < limit if direction == "min" else bound > limit
-        if breached:
-            return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
     # Written as `not a <= b`, because every comparison with NaN is false.
     if not (candidate["cost_per_accepted"]
             <= baseline["cost_per_accepted"] * policy["max_cost_multiplier"]):
@@ -965,7 +966,7 @@ The policy is a product decision. `minimum_effect` is the smallest gain that is 
 
 `holdout_cases` is the number of holdout cases with a verdict for both versions, and `holdout_coverage` is their share. **Compute both scores and the interval on these shared cases only.** Otherwise a version that gives no verdict on the hard cases gets a higher average, and looks better than it is.
 
-`holdout_delta_ci_low` is the lower end of a **paired** interval: bootstrap the score differences of the cases, not two separate scores. **Add one extra case with a change of −1 before you do.** Without it, a holdout that happens to contain no failed case gives an interval of almost no width, and the gate reads that as certainty. We simulated a version that gains 2 points on most cases and loses 65 points on 3% of them, so its true gain is 0. The plain bootstrap promoted it in 53% of the runs with 20 cases, and in 21% with 50 cases. With the extra case it was below 1%. The safeguard has a price: with 100 pass/fail cases, a real gain of 9 points was promoted in 57% of the runs instead of 72%. With 200 cases it was 93% instead of 96%. `release_gate` in Module 07 §7.4.2b has the same safeguard.
+`holdout_delta_ci_low` is the lower end of a **paired** interval: bootstrap the score differences of the cases, not two separate scores. **Before you do, add one extra case with the worst possible change: −1 if scores run from 0 to 1, −100 if they run from 0 to 100.** Without it, a holdout that happens to contain no failed case gives an interval of almost no width, and the gate reads that as certainty. We simulated a version that gains 2 points on most cases and loses 65 points on 3% of them, so its true gain is 0. The plain bootstrap promoted it in 53% of the runs with 20 cases, and in 21% with 50 cases. With the extra case it was below 1%. The safeguard has a price. Take pass/fail cases, of which 12% get better and 3% get worse. This real gain of 9 points was promoted in 51% of the runs instead of 64% with 100 cases, and in 88% instead of 92% with 200. `release_gate` in Module 07 §7.4.2b has the same safeguard.
 
 A candidate must clear all four questions: *was enough measured, is the gain large enough, is it supported by the sample, and did it preserve guardrails?*
 

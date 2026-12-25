@@ -598,6 +598,7 @@ Use this BEFORE trusting any benchmark result.
 
 import json
 import re
+from difflib import SequenceMatcher
 from typing import List, Dict, Optional
 
 class ContaminationDetector:
@@ -636,15 +637,13 @@ class ContaminationDetector:
             expected = item["answer"]
             
             # Probe 1: Can model complete a truncated question?
-            truncated = question[:len(question)//2]
+            words = question.split()
+            half = len(words) // 2
             completion = self.model.generate(
-                f"Complete this question: {truncated}",
+                f"Complete this question: {' '.join(words[:half])}",
                 max_tokens=200
-            )
-            # Leave out a repeated first half, and what the model adds after the question
-            hidden = question[len(question)//2:]
-            reply = (completion or "").strip().removeprefix(truncated.strip())
-            completion_overlap = self._text_similarity(reply[:len(hidden)], hidden)
+            ) if half else None              # one word: nothing to hide
+            completion_overlap = self._longest_shared_run(completion, " ".join(words[half:]))
             
             # Probe 2: Record capability on the item. Correctness alone is not
             # contamination evidence.
@@ -709,17 +708,20 @@ class ContaminationDetector:
         runs = {"".join(words[i:j]) for i in range(len(words)) for j in range(i + 1, len(words) + 1)}
         return bool(runs & self.benchmark_names)
 
-    def _text_similarity(self, text1: str, text2: str) -> Optional[float]:
-        """Simple token overlap similarity; None if either text is empty"""
-        tokens1 = set((text1 or "").lower().split())
-        tokens2 = set((text2 or "").lower().split())
-        if not tokens1 or not tokens2:
+    def _longest_shared_run(self, reply: Optional[str], hidden: str) -> Optional[float]:
+        """Share of the hidden words that the reply repeats in one unbroken run.
+
+        What stands before or after the run does not matter: "Here is the item:",
+        a quotation mark, the first half, a solution. None = no reply to measure.
+        """
+        said, wanted = (re.findall(r"\w+", (text or "").lower()) for text in (reply, hidden))
+        if not said or not wanted:
             return None
-        intersection = tokens1 & tokens2
-        return len(intersection) / max(len(tokens1), len(tokens2))
+        run = SequenceMatcher(None, said, wanted, autojunk=False).find_longest_match()
+        return run.size / len(wanted)
     
-    def _normalize(self, text: str) -> str:
-        return text.strip().lower().rstrip(".")
+    def _normalize(self, text) -> str:
+        return str(text).strip().lower().rstrip(".")     # an expected answer can be a number
 
 
 class BenchmarkDecontaminator:
@@ -1447,13 +1449,14 @@ prefix can reveal memorized wording. Ordinary correctness is not the signal,
 and a familiar phrase can produce a false positive.
 
 ```python
+import re
 from difflib import SequenceMatcher
 from typing import Optional
 from openai import OpenAI
 client = OpenAI()
 
 def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
-    """Compare a prompted continuation with the hidden canonical suffix.
+    """Share of the hidden second half that the model repeats word for word, in one run.
 
     None means refused, cut off or empty: not measured, not "not memorized".
     """
@@ -1471,11 +1474,11 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
     out = choice.message.content
     if choice.finish_reason != "stop" or choice.message.refusal or not (out or "").strip():
         return None
-    normalize = lambda text: " ".join(text.lower().split())
-    hidden = normalize(canonical_suffix)
-    # A reply may repeat the prefix first, or add a solution after the item. Leave both out.
-    reply = normalize(out).removeprefix(normalize(prefix)).strip()[:len(hidden)]
-    return SequenceMatcher(None, reply, hidden).ratio()
+    # Only the longest shared run counts. So the reply may start with a quotation mark,
+    # "Here is the item:" or the first half, and a solution may follow.
+    said, hidden = (re.findall(r"\w+", text.lower()) for text in (out, canonical_suffix))
+    run = SequenceMatcher(None, said, hidden, autojunk=False).find_longest_match()
+    return run.size / len(hidden) if hidden else None
 
 # Inspect item-level results. Compare against unpublished control questions
 # with similar length and template; do not turn the ratio into an unsupported

@@ -597,7 +597,8 @@ def squad_row(item):
     return f"{item['context']}\n\nQuestion: {item['question']}", item['answers']['text'][0]
 
 # GSM8K keeps the whole worked solution in `answer`. The result comes after ####.
-# Some results have a thousands separator ("2,125"), so remove it for an exact match.
+# Some results have a thousands separator ("2,125"). Remove it here, and also from the
+# model's reply before you compare. If not, the right reply "$2,125" does not match "2125".
 def gsm8k_row(item):
     return item['question'], item['answer'].split('####')[-1].strip().replace(',', '')
 

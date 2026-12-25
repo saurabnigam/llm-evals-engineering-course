@@ -107,14 +107,14 @@ Four of the items below can return an error in code that ran on Claude Opus 5: t
 ```python
 # Before (Fable 5, Opus 5, etc.) — 400 on Fable 5.1 and the larger models after it:
 resp = client.messages.create(
-    model="claude-fable-5-1", tools=[GRADER_TOOL],
+    model="claude-fable-5-1", max_tokens=8000, tools=[GRADER_TOOL],
     tool_choice={"type": "tool", "name": "record_verdict"},   # ← 400
     messages=[{"role": "user", "content": judge_prompt}],
 )
 
 # After — structured outputs, no forced tool call needed:
 resp = client.messages.create(
-    model="claude-fable-5-1",
+    model="claude-fable-5-1", max_tokens=8000,
     output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA}},
     messages=[{"role": "user", "content": judge_prompt}],
 )
@@ -261,6 +261,8 @@ client = anthropic.Anthropic()
 
 def run_suite(cases, effort: str, model: str = "claude-opus-5-6") -> dict:
     """cases: dicts with id, prompt, and check(text) -> True, False, a score from 0 to 1, or None."""
+    if len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("duplicate case ids")      # one result would overwrite the other
     scores, unmeasured, cost = {}, {}, 0.0
     t0 = time.monotonic()
 
@@ -359,7 +361,7 @@ A missing answer counts as a loss here, because the question is what to ship. If
 
 The function walks down one level at a time and stops at the first level that does not pass. This order matters. To end on a level that is too weak, it must first wrongly pass the first weak level. For independent pass/fail cases, that happens at most about 5% of the time. (The risk is up to 7% for graded scores, and higher if the cases are related, Module 07 §7.4.2b.) So four comparisons need no extra correction here. If you test the levels in any order and pick the cheapest one that passed, that protection is gone.
 
-**The first run in the list must be the best level, and that is not always `max`.** Look at the pass rates first. If a lower level scored higher, start the list there, for example with `cheapest_good_enough(frontier[1:], margin)`. We simulated true rates of 82.4% at `max`, 84% at `xhigh` and 80% at `high`, with 3,000 cases and a margin of 3 points. Compared with `max`, the function accepted `high` in 41% of the sweeps, although `high` is 4 points worse than `xhigh`. With `xhigh` first, it did so in fewer than 1%.
+**The first run in the list must be the best level, and that is not always `max`.** Look at the pass rates first. If a lower level scored higher, start the list there, for example with `cheapest_good_enough(frontier[1:], margin)`. We simulated true rates of 82.4% at `max`, 84% at `xhigh` and 80% at `high`, with 3,000 cases and a margin of 3 points. With `max` first, the function accepted `high` in about 40% of the sweeps when 5% of the cases had different results at `max` and `high`, and in about 20% when 15% had. But `high` is 4 points worse than `xhigh`. With `xhigh` first, it accepted `high` in fewer than 1%.
 
 ### The silent re-baseline: swapping the model swaps the effort default too
 

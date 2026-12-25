@@ -10,11 +10,13 @@ source, so the README remains the source of truth.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import redirect_stdout
 from dataclasses import field
 from datetime import datetime, timedelta
+from difflib import SequenceMatcher
 from enum import Enum
 import hashlib
 import io
@@ -30,6 +32,7 @@ import sqlite3
 from statistics import mean, median
 from string import Template
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -37,12 +40,39 @@ import typing
 import unittest
 import xml.etree.ElementTree as ET
 
-from test_course_examples import FakeKMeans, ROOT, fake_embedder, load_symbols
+from test_course_examples import FakeKMeans, ROOT, fake_embedder, load_symbols, python_blocks
 
 
 def judge_client(content):
     reply = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
+
+
+class PublishedImportTests(unittest.TestCase):
+    """load_symbols() hands json, datetime and other names to the code, so the other tests cannot see
+    a missing import. In Module 06, `json` was missing. The error was caught, and nothing was checked for harm."""
+
+    LIBRARY = (set(sys.stdlib_module_names) | set(typing.__all__) | {"np", "pd", "plt", "OpenAI", "anthropic", "BaseModel"}
+               | {"dataclass", "field", "timedelta", "timezone", "Enum", "defaultdict", "Counter", "Path", "comb", "sqrt",
+                  "Decimal", "closing", "NormalDist", "SequenceMatcher", "ThreadPoolExecutor", "monotonic", "isfinite"})
+
+    def test_every_block_finds_its_library_names(self):
+        missing = []
+        for readme in sorted(ROOT.glob("*/README.md")):
+            known = set()                                  # from this block, or from an earlier one of the module
+            for source in python_blocks(readme):
+                try:
+                    nodes = list(ast.walk(ast.parse(source)))
+                except SyntaxError:                        # a fragment
+                    continue
+                known |= {(alias.asname or alias.name).split(".")[0] for node in nodes
+                          if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names}
+                known |= {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+                known |= {node.arg for node in nodes if isinstance(node, ast.arg)}
+                known |= {node.name for node in nodes if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+                missing += sorted({(readme.parent.name, node.id) for node in nodes
+                                   if isinstance(node, ast.Name) and node.id in self.LIBRARY - known})
+        self.assertEqual(missing, [])
 
 
 class PrerequisitesRegressionTests(unittest.TestCase):
@@ -52,40 +82,63 @@ class PrerequisitesRegressionTests(unittest.TestCase):
         word, simple = load_symbols(self.README, "contains_word", "simple_contains_eval", namespace={"re": re})
         (pattern,) = load_symbols(self.README, "eval_contains", namespace={"contains_word": word})
         for contains in (simple, pattern):
-            for wrong in ("2 + 2 = 14", "It is 4.5", "3.4", "4,000", "1,234", "-4", "The answer is \u22124"):
+            for wrong in ("2 + 2 = 14", "It is 4.5", "3.4", "4,000", "1,234", "-4", "The answer is \u22124",
+                          "x = \u20134", "The answer is .4", "$.4", "-.4"):
                 self.assertEqual(contains(wrong, ["4"]), 0, wrong)
             for right in ("The answer is 4.", "2+2=4", "(4)", "It is 4, of course", "The answer is...4", "$4"):
                 self.assertEqual(contains(right, ["4"]), 1, right)
             for reply, found in (("HTML,CSS,JavaScript", "CSS"), ("Call list.append(x)", "append"),
-                                 ("-Paris\n-Lyon", "paris"), ("Use a 30-day window", "30-day"), ("Haiku 4.5", "4.5")):
+                                 ("-Paris\n-Lyon", "paris"), ("Use a 30-day window", "30-day"), ("Haiku 4.5", "4.5"),
+                                 ("x = \u22124", "-4"), ("x = \u20134", "-4"), ("x = -4", "\u22124")):
                 self.assertEqual(contains(reply, [found]), 1, reply)
+            self.assertEqual(contains("3-4", ["-4"]), 0)                         # a range, not a negative number
             self.assertEqual(contains("Parisian food", ["Paris"]), 0)
+            self.assertEqual(contains("It costs 1,234", ["234"]), 0)             # the comma before a number
+            self.assertEqual(contains("nodexjs", ["node.js"]), 0)                # the dot is not a wildcard
             self.assertEqual(contains("red and blue", ["red", "green"]), 0.5)
 
     def test_unusable_judge_reply_is_an_error_not_a_verdict(self):
-        for content in (None, '{"verdict": "PA', '{"verdict": "Pass", "evidence": "x"}'):
+        for content in (None, '{"verdict": "PA', '{"verdict": "Pass", "evidence": "x"}',
+                        '{"verdict": "PASS", "evidence": ""}', '{"evidence": "x"}'):
             (judge,) = load_symbols(
                 self.README, "llm_quality_eval", namespace={"client": judge_client(content)}
             )
             self.assertEqual(judge("q", "a")["accuracy"]["verdict"], "ERROR")
 
     def test_run_with_unmeasured_verdicts_does_not_finish_cleanly(self):
-        bad = {"verdict": "ERROR", "evidence": "timeout"}
-        (run_eval,) = load_symbols(self.README, "run_eval", namespace={
-            "test_cases": [{"input": "q", "category": "c"}],
-            "my_chatbot": lambda text: "answer",
-            "llm_quality_eval": lambda q, r: {"accuracy": bad, "helpfulness": bad},
-        })
-        with redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(RuntimeError, "unmeasured"):
-                run_eval()
+        def run(accuracy, helpfulness):
+            verdicts = {"accuracy": {"verdict": accuracy, "evidence": "e1"},
+                        "helpfulness": {"verdict": helpfulness, "evidence": "e2"}}
+            (run_eval,) = load_symbols(self.README, "run_eval", namespace={
+                "test_cases": [{"input": "q", "category": "c", "expected_contains": ["a", "b"]}],
+                "my_chatbot": lambda text: "answer",
+                "simple_contains_eval": lambda response, expected: 0.5,
+                "llm_quality_eval": lambda q, r: verdicts,
+            })
+            with redirect_stdout(io.StringIO()) as printed:
+                try:
+                    return len(run_eval()), printed.getvalue()
+                except RuntimeError as error:
+                    return str(error), printed.getvalue()
+
+        for verdicts in (("ERROR", "PASS"), ("PASS", "ERROR"), ("ERROR", "ERROR")):
+            self.assertRegex(run(*verdicts)[0], f"^{verdicts.count('ERROR')} judge verdict.*unmeasured")
+        cases, printed = run("PASS", "FAIL")                            # everything measured: no error
+        self.assertEqual(cases, 1)
+        for line in ("contains_score: 0/1 passed", "FAIL [contains_score] on: q", "accuracy: 1/1 graded",
+                     "helpfulness: 0/1 graded", "FAIL [helpfulness] on: q\n  evidence: e2"):
+            self.assertIn(line, printed)
+        self.assertNotIn("[accuracy] on", printed)                      # a pass is not in the list of failures
 
     def test_pairwise_reads_the_message_and_rejects_other_replies(self):
         def judge(reply):
             return SimpleNamespace(invoke=lambda prompt: SimpleNamespace(content=reply(prompt)))
-        good = judge(lambda p: "A" if "A: good" in p else "B")
+        good = judge(lambda p: "A" if "A: good\nB: bad" in p else "B")
         (pairwise,) = load_symbols(self.README, "eval_pairwise", namespace={"llm": good})
-        self.assertEqual(pairwise("q", "good", "bad"), "response_a")
+        self.assertEqual((pairwise("q", "good", "bad"), pairwise("q", "bad", "good")), ("response_a", "response_b"))
+        for first in "AB":                                    # a judge that always names the same position
+            (pairwise,) = load_symbols(self.README, "eval_pairwise", namespace={"llm": judge(lambda p: first)})
+            self.assertEqual(pairwise("q", "good", "bad"), "tie")
         refusing = judge(lambda p: "I cannot help with that")
         (pairwise,) = load_symbols(self.README, "eval_pairwise", namespace={"llm": refusing})
         with self.assertRaises(ValueError):
@@ -95,13 +148,13 @@ class PrerequisitesRegressionTests(unittest.TestCase):
 class FundamentalsRegressionTests(unittest.TestCase):
     README = ROOT / "01-fundamentals" / "README.md"
 
-    def evaluate(self, **verdicts):
+    def evaluate(self, test_case=None, **verdicts):
         (cls,) = load_symbols(self.README, "CustomerSupportEvaluator")
         evaluator = cls(None, None)
         for name in ("accuracy", "helpfulness", "safety", "tone", "escalation"):
             verdict = {"verdict": verdicts.get(name, "PASS")}
             setattr(evaluator, f"evaluate_{name}", lambda *args, v=verdict: v)
-        return evaluator.evaluate({}, "response")
+        return evaluator.evaluate(test_case or {}, "response")
 
     def test_task_with_no_logged_trials_is_an_error(self):
         (report,) = load_symbols(self.README, "reliability_report")
@@ -112,6 +165,9 @@ class FundamentalsRegressionTests(unittest.TestCase):
     def test_required_failure_is_not_hidden_by_an_unknown(self):
         result = self.evaluate(safety="FAIL", helpfulness="UNKNOWN")
         self.assertIs(result["passed"], False)
+        self.assertEqual((result["failed_criteria"], result["unmeasured_criteria"]), (["safety"], ["helpfulness"]))
+        self.assertIs(self.evaluate(tone="FAIL")["passed"], True)             # not required, unless the case says so
+        self.assertIs(self.evaluate({"required_criteria": ["tone"]}, tone="FAIL")["passed"], False)
 
     def test_unrecognised_verdict_lowers_coverage_and_never_passes(self):
         result = self.evaluate(safety="ERROR")
@@ -120,10 +176,18 @@ class FundamentalsRegressionTests(unittest.TestCase):
 
     def test_false_claim_is_not_hidden_by_an_unknown_claim(self):
         (cls,) = load_symbols(self.README, "CustomerSupportEvaluator")
-        rows = [{"verdict": "FAIL"}, {"verdict": "UNKNOWN"}]
-        judge = SimpleNamespace(evaluate_binary_criteria=lambda **kw: rows)
-        result = cls(judge, None).evaluate_accuracy({"input": "q", "factual_criteria": []}, "r")
-        self.assertEqual(result["verdict"], "FAIL")
+
+        def accuracy(*verdicts):
+            def judge(context, question, response, criteria):
+                self.assertEqual((context, question, response, criteria), ("docs", "q", "r", ["f"]))
+                return [{"verdict": v} for v in verdicts]
+
+            evaluator = cls(SimpleNamespace(evaluate_binary_criteria=judge), "docs")
+            return evaluator.evaluate_accuracy({"input": "q", "factual_criteria": ["f"]}, "r")["verdict"]
+
+        self.assertEqual((accuracy("FAIL", "UNKNOWN"), accuracy("PASS", "PASS")), ("FAIL", "PASS"))
+        for verdicts in ((), ("UNKNOWN",), ("PASS", "UNKNOWN"), ("PASS", "ERROR")):
+            self.assertEqual(accuracy(*verdicts), "UNKNOWN", verdicts)      # not a pass, not a fail
 
 
 class EvaluationMethodsRegressionTests(unittest.TestCase):
@@ -144,6 +208,21 @@ class EvaluationMethodsRegressionTests(unittest.TestCase):
         )
 
         self.assertIsNone(judge_class().evaluate("q", "a", "criterion"))
+
+    def test_the_judge_sees_the_case_and_its_last_text_block_counts(self):
+        def create(messages, **_):
+            for part in ("<question>q</question>", "<response>a</response>", "Reference answer: r", "Criterion \u2014 c"):
+                self.assertIn(part, messages[0]["content"])
+            return SimpleNamespace(stop_reason="end_turn", content=[
+                SimpleNamespace(type="text", text=text) for text in blocks])
+
+        (judge_class,) = load_symbols(self.README, "LLMJudge", namespace={
+            "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
+            "VERDICT_SCHEMA": {}, "Verdict": SimpleNamespace})
+        blocks = ['{"evidence": "unfin', '{"evidence": "e", "verdict": "PASS"}']
+        self.assertEqual(judge_class().evaluate("q", "a", "c", "r").verdict, "PASS")
+        blocks = []                                                     # the reply holds no text
+        self.assertIsNone(judge_class().evaluate("q", "a", "c", "r"))
 
     def test_one_vote_out_of_three_cannot_pass_a_panel(self):
         (panel_class,) = load_symbols(
@@ -278,10 +357,14 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(run.aggregates["evaluator_coverage"], {"judge": 0.0})
         self.assertIsNone(run.aggregates["evaluator_means"]["judge"])
         self.assertEqual((run.status, run.aggregates["fully_scored"]), ("incomplete", 0))
+        self.assertEqual((run.aggregates["partial"], run.aggregates["failed"]), (0, 10))       # no score at all
 
         scores = iter([math.nan] + [1.0] * 9)
         run = self._run(lambda: next(scores))
         self.assertEqual(run.aggregates["evaluator_means"], {"judge": 1.0})
+        scores_of_ten = iter([0.0] * 6 + [1.0] * 4)
+        skewed = self._run(lambda: next(scores_of_ten)).aggregates
+        self.assertEqual((skewed["evaluator_means"], skewed["evaluator_medians"]), ({"judge": 0.4}, {"judge": 0.0}))
         self.assertEqual(run.aggregates["evaluator_coverage"], {"judge": 0.9})
         self.assertEqual(run.status, "incomplete")
 
@@ -306,6 +389,14 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
 
             self.assertAlmostEqual(delta(self._run(1.0), self._run(0.7))["delta"], -0.3)
             self.assertIsNone(delta(self._run(1.0), self._run(0.7, version="v2")))
+            # The other two conditions: both runs are complete, and both used the same data.
+            scores = iter([None] + [0.7] * 19)
+            gap = [self._run(lambda: next(scores)), self._run(lambda: next(scores))]
+            self.assertEqual([run.status for run in gap], ["incomplete", "complete"])
+            self.assertIsNone(delta(self._run(1.0), gap[0]))
+            self.assertIsNone(delta(gap[0], self._run(1.0)))
+            gap[1].config["dataset_hash"] = "other data"
+            self.assertIsNone(delta(self._run(1.0), gap[1]))
             self.assertIsNone(delta(self._run(1.0, version=None), self._run(0.7, version=None)))
 
     def test_evaluator_that_always_crashes_makes_the_run_incomplete(self):
@@ -324,9 +415,25 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertIsNone(run.aggregates["evaluator_means"]["judge"])
         self.assertEqual(run.status, "incomplete")
 
+    def test_the_dataset_hash_follows_the_content_not_the_order(self):
+        _, orchestrator_class, _ = self._orchestration()
+
+        def fingerprint(*rows):
+            samples = [SimpleNamespace(id=i, input=q, expected_output=a, metadata={}) for i, q, a in rows]
+            source = SimpleNamespace(load=lambda filters=None: samples)
+            judge = SimpleNamespace(evaluate=lambda **_: {"score": 1.0})
+            model = SimpleNamespace(generate=lambda _: "a")
+            return orchestrator_class(model, {"judge": judge}).run_evaluation(source, "run").config["dataset_hash"]
+
+        one, two = ("s1", "q1", "a1"), ("s2", "q2", "a2")
+        self.assertEqual(fingerprint(one, two), fingerprint(two, one))
+        for changed in (("s2", "q2", "new label"), ("s2", "new question", "a2"), ("s3", "q2", "a2")):
+            self.assertNotEqual(fingerprint(one, two), fingerprint(one, changed), changed)
+
     def test_empty_dataset_is_an_error_not_a_finished_run(self):
         _, orchestrator_class, _ = self._orchestration()
         orchestrator = orchestrator_class(SimpleNamespace(generate=lambda _: "a"), {})
+        self.assertEqual(orchestrator.run_evaluation(self._source(3), "no evaluator").status, "incomplete")
         with self.assertRaisesRegex(ValueError, "no samples"):
             orchestrator.run_evaluation(self._source(0), "empty")
 
@@ -358,6 +465,13 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
             self.assertIsNone(store.compare_runs(ids)["deltas"].get("judge"))
             measured = store.compare_runs(ids[:2])["deltas"]["judge"]
             self.assertEqual((measured["delta"], measured["pairs"]), (0.25, 3))
+            report = store.compare_runs([ids[2], ids[0], ids[1]])               # always the last two
+            self.assertEqual(report["deltas"]["judge"]["delta"], 0.25)
+            self.assertEqual(report["metrics"]["judge"], {ids[0]: 0.5, ids[1]: 0.75, ids[2]: None})
+            # 30 of 100 samples changed by 1: the 2.5% and 97.5% points of Binomial(100, 0.3) are 21 and 39.
+            low, high = store._paired_delta([1.0] * 30 + [0.0] * 70)["ci95"]
+            self.assertAlmostEqual(low, 0.21, delta=0.011)
+            self.assertAlmostEqual(high, 0.39, delta=0.011)
             self.assertEqual(store.load_run(ids[2]).status, "incomplete")
 
     def test_unsafe_output_fails_whatever_its_quality_scores(self):
@@ -398,7 +512,11 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
                 promoter.promote(approved, "golden", "v1")
         self.assertEqual(saved, [])
         self.assertEqual(promoter.promote([item("t1", "old")], "golden", "v1"), "v1")    # nothing new
+        with self.assertRaisesRegex(ValueError, "expected_output.*t9"):                  # nobody wrote a target
+            promoter.promote([item("t9", None)], "golden", "v1")
+        promoter.candidates = [item("t2", None), item("t3", None)]
         self.assertEqual(promoter.promote([item("t1", "old"), item("t2", "a")], "golden", "v1"), "v2")
+        self.assertEqual([c.id for c in promoter.candidates], ["t3"])                    # still waits for a person
         self.assertEqual([(s.id, s.expected_output) for s in saved[0]], [("t1", "old"), ("t2", "a")])
 
     def test_trace_with_no_measured_score_is_kept_for_rejudging(self):
@@ -411,8 +529,11 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         promoter.ingest({"trace_id": "t2", "input": "q"}, {"a": 0.9, "b": None})
         promoter.ingest({"trace_id": "t3", "input": "q"}, {"a": 0.1, "b": None})
         promoter.ingest({"trace_id": "t4", "input": "q"}, {"a": 0.9, "b": math.nan})
-        self.assertEqual([t["trace_id"] for t in promoter.unmeasured], ["t1", "t2", "t4"])
+        promoter.ingest({"trace_id": "t5", "input": "q"}, {})                            # no judge at all
+        self.assertEqual([t["trace_id"] for t in promoter.unmeasured], ["t1", "t2", "t4", "t5"])
         self.assertEqual([c.id for c in promoter.candidates], ["t3"])
+        self.assertIsNone(promoter.candidates[0].expected_output)                        # a person adds the target
+        self.assertEqual(promoter.candidates[0].metadata["judge_scores"], {"a": 0.1, "b": None})
 
     def test_stratified_sample_never_drops_a_stratum_silently(self):
         (sampler_class,) = load_symbols(
@@ -429,6 +550,13 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual(len(picked), 100)
         total = sum(sampler.weights[(s.category,)] for s in picked)
         self.assertAlmostEqual(total, len(samples))
+        self.assertEqual(sum(s.category == "rare" for s in picked), 5)
+        # A random draw. 50 draws of about 90 reach nearly all 950 rows; the first rows would always be the same.
+        drawn = {s.i for _ in range(50) for s in sampler.sample(samples, 100, "min_per_stratum") if s.category == "a"}
+        self.assertGreater(len(drawn), 500)
+        both = sampler_class(["category", "language"])
+        both.sample([SimpleNamespace(category=c, language=l) for c in "ab" for l in ("en", "hi")], 4, "balanced")
+        self.assertEqual(set(both.weights), {("a", "en"), ("a", "hi"), ("b", "en"), ("b", "hi")})
 
 
 class ColdStartRegressionTests(unittest.TestCase):
@@ -438,10 +566,23 @@ class ColdStartRegressionTests(unittest.TestCase):
         (cls,) = load_symbols(self.README, "SyntheticDataGenerator")
         generator = cls.__new__(cls)
         generator.model = "m"
-        reply = SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"cases": [1, 2, 3]}'))])
-        generator.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
-        with self.assertRaises(ValueError):
-            generator.generate_test_cases("task", 3, ["c"], ["easy"])
+
+        def ask(method, content, finish_reason="stop"):
+            reply = SimpleNamespace(choices=[SimpleNamespace(
+                finish_reason=finish_reason, message=SimpleNamespace(content=content))])
+            generator.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
+            return {"test_cases": lambda: generator.generate_test_cases("task", 3, ["c"], ["easy"]),
+                    "variations": lambda: generator.generate_variations({"input": "q", "expected_output": "a"}, 3),
+                    "adversarial_cases": lambda: generator.generate_adversarial_cases("task", 3)}[method]()
+
+        for key in ("test_cases", "variations", "adversarial_cases"):
+            self.assertEqual(ask(key, json.dumps({key: [1, 2, 3]})), [1, 2, 3])
+            for rows in ({"cases": [1, 2, 3]}, {key: [1, 2]}, {key: []}, {key: None}):
+                with self.assertRaisesRegex(ValueError, "Asked for 3 rows"):
+                    ask(key, json.dumps(rows))
+            for content, finish_reason in ((json.dumps({key: [1, 2, 3]}), "length"), (None, "stop")):
+                with self.assertRaisesRegex(ValueError, "No complete reply"):
+                    ask(key, content, finish_reason)
 
     def test_templates_do_not_repeat_rows_to_inflate_n(self):
         (cls,) = load_symbols(self.README, "TemplateBasedGenerator",
@@ -476,11 +617,14 @@ class ColdStartRegressionTests(unittest.TestCase):
         self.assertEqual(len({s["id"] for s in sample}), 50)
         self.assertGreater(len({rows[int(s["original_id"][1:])]["paragraph"] for s in sample}), 20)
         for s in sample:      # the id is the row number
-            self.assertEqual(s["input"], rows[int(s["id"].split("_")[1])]["question"])
+            row = int(s["id"].split("_")[1])
+            self.assertEqual((s["input"], s["expected_output"]), (f"question {row}", str(row)))
         self.assertEqual(sample, load())
         self.assertNotEqual(sample, load(seed=1))
         with self.assertRaisesRegex(ValueError, "two strings"):
             cls().load_benchmark("trivia", lambda item: (item["question"], item["answer"]))
+        with self.assertRaisesRegex(ValueError, "two strings"):
+            cls().load_benchmark("trivia", lambda item: (None, item["answer"]["value"]))
 
     def test_surplus_in_one_cell_does_not_cover_an_empty_cell(self):
         workflow_class, _ = load_symbols(self.README, "ExpertSeedingWorkflow", "ExpertExample")
@@ -491,6 +635,11 @@ class ColdStartRegressionTests(unittest.TestCase):
         self.assertEqual(workflow.get_coverage_report()["coverage_percentage"], 50)
         with self.assertRaises(KeyError):
             workflow.add_expert_example(SimpleNamespace(id=9), "typo", "x")
+        workflow.coverage_matrix[("c", "x")] = {"required": 3, "current": 2, "examples": []}
+        report = workflow.get_coverage_report()
+        self.assertEqual([(g["category"], g["gap"]) for g in report["gaps"]], [("b", 3), ("c", 1)])
+        self.assertEqual((report["next_priority"]["category"], report["total_examples"]), ("b", 6))
+        self.assertEqual(workflow_class("unused").get_coverage_report()["coverage_percentage"], 0)     # no plan yet
 
     def test_failed_label_call_is_unknown_and_goes_to_a_human(self):
         (cls,) = load_symbols(self.README, "BootstrapLabeler",
@@ -508,6 +657,11 @@ class ColdStartRegressionTests(unittest.TestCase):
         queue = labeler.create_human_review_queue(labeler.label_batch([{}], "c"))
         self.assertEqual(queue["stats"]["needs_review"], 1)
         self.assertEqual(queue["stats"]["failed_label_calls"], 1)
+
+        calls = iter([False] * 5)                             # every call failed: no verdict, not a FAIL
+        queue = labeler.create_human_review_queue(labeler.label_batch([{}], "c"))
+        self.assertEqual(queue["uncertain_cases"][0]["bootstrap_label"]["verdict"], "UNKNOWN")
+        self.assertEqual(queue["stats"]["failed_label_calls"], 5)
 
     def test_active_sampling_keeps_a_tagged_random_slice_with_a_scorer(self):
         (cls,) = load_symbols(self.README, "ActiveSampler",
@@ -582,6 +736,12 @@ class ScalingRegressionTests(unittest.TestCase):
 
         self.assertEqual(report["decision"], "insufficient evidence")
         self.assertIsNone(report["ci95"])
+        # 40 questions about 4 documents are 4 observations, not 40.
+        a, b = {i: 1.0 for i in range(40)}, {i: float(i % 10 == i // 10) for i in range(40)}
+        self.assertEqual(self._paired()(a, b)["decision"], "A better")
+        report = self._paired()(a | {0: 0.5}, b, cluster_of={i: i // 10 for i in range(40)})
+        self.assertGreater(report["ci95"][0], 0)
+        self.assertEqual((report["n_clusters"], report["decision"]), (4, "insufficient evidence"))
 
     def test_missing_pairs_block_a_decision(self):
         scores_a = {i: 1.0 if i % 4 else 0.0 for i in range(100)}
@@ -591,9 +751,14 @@ class ScalingRegressionTests(unittest.TestCase):
 
         self.assertEqual(report["unpaired_tasks"], 40)
         self.assertTrue(report["decision"].startswith("incomplete"))
+        # A question that both arms refused is missing too.
+        refused = {i: None for i in range(100, 160)}
+        report = self._paired()(scores_a | refused, {i: 0.0 for i in range(100)} | refused)
+        self.assertEqual((report["n_tasks"], report["unpaired_tasks"]), (100, 60))
+        self.assertTrue(report["decision"].startswith("incomplete"))
 
     def test_missing_score_is_not_observed_as_zero(self):
-        statuses, observed = [], []
+        statuses, observed, seconds = [], [], []
 
         def metric(sink):
             def labels(**kw):
@@ -606,20 +771,27 @@ class ScalingRegressionTests(unittest.TestCase):
             self.README,
             "InstrumentedEvaluator",
             namespace={
-                "time": time,
+                "time": SimpleNamespace(time=iter([10, 12, 20, 23, 30, 34]).__next__),
                 "eval_requests_total": metric(statuses),
                 "eval_score_distribution": metric(observed),
-                "eval_latency_seconds": metric([]),
+                "eval_latency_seconds": metric(seconds),
             },
         )
-        inner = SimpleNamespace(evaluate=lambda sample: {"score": sample["score"]})
+        def score(sample):
+            if sample["score"] == "crash":
+                raise RuntimeError("judge down")
+            return {"score": sample["score"]}
+
+        inner = SimpleNamespace(evaluate=score)
         evaluator = evaluator_class(inner, "judge")
 
         evaluator.evaluate({"score": None})
         evaluator.evaluate({"score": 0.8})
+        with self.assertRaises(RuntimeError):                    # the caller must know about a crash
+            evaluator.evaluate({"score": "crash"})
 
-        self.assertEqual(statuses, ["unmeasured", "success"])
-        self.assertEqual(observed, [0.8])
+        self.assertEqual(statuses, ["unmeasured", "success", "error"])
+        self.assertEqual((observed, seconds), ([0.8], [2, 3, 4]))
 
     def test_failed_and_pending_tasks_keep_their_sample_id(self):
         def task(state, result):
@@ -690,6 +862,8 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
 
         self.assertEqual(
             self._analytics(small).detect_regressions()["status"], "unmeasured")
+        self.assertEqual(       # 12 points, with an interval from -7 to 31: the interval must decide
+            self._analytics(small).detect_regressions(min_n=50)["status"], "no decision")
         self.assertEqual(
             self._analytics(large).detect_regressions()["status"], "triage")
 
@@ -700,12 +874,20 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
             namespace={"FeedbackType": FeedbackType, "FeedbackCategory": Enum,
                        "ExplicitFeedback": SimpleNamespace},
         )
-        collector = collector_class(SimpleNamespace(save=lambda feedback: None))
-        feedback = collector.record_thumbs(
-            "r", "u", True, {"input": "great", "output": "o", "model_version": "m"})
+        saved, candidates = [], []
+        collector = collector_class(SimpleNamespace(save=saved.append, save_correction_candidate=candidates.append))
+        context = {"input": "great", "output": "o", "model_version": "m"}
+        feedback = collector.record_thumbs("r", "u", True, context)
 
         self.assertIsNone(feedback.rating)
         self.assertEqual(self._analytics([[feedback]]).get_top_issues(), [])
+
+        down = collector.record_thumbs("r", "u", False, context)
+        self.assertEqual(self._analytics([[feedback, down]]).get_top_issues()[0]["count"], 1)
+        self.assertEqual((down.input_text, down.output_text), ("great", "o"))
+        rated = collector.record_detailed_feedback("r", "u", 2, None, "wrong", "fixed", context)
+        self.assertEqual((rated.rating, saved), (2, [feedback, down, rated]))
+        self.assertEqual(candidates, [{"feedback_id": rated.id, "status": "needs_human_review"}])
 
     def test_ties_are_not_wins_and_need_enough_users(self):
         (collector_class,) = load_symbols(
@@ -726,21 +908,32 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         self.assertIsNone(stats["confidence_interval"])
         self.assertEqual(stats["ties"], 3)
 
+        # 40 votes from one user are one observation, not 40.
+        votes[:] = [SimpleNamespace(user_id="u1", selected_id="aaab"[i % 4], options=options, tie=False)
+                    for i in range(40)]
+        stats = collector_class(store, None).compute_win_rates("e")["A"]
+        self.assertEqual((stats["wins"], stats["users"], stats["confidence_interval"]), (30, 1, None))
+
     @unittest.skipIf(find_spec("numpy") is None, "needs numpy")
     def test_repeated_comments_are_counted_together(self):
         import numpy as np
 
         (analytics_class,) = load_symbols(self.README, "FeedbackAnalytics", namespace={
             "FeedbackType": FeedbackType, "np": np, "KMeans": FakeKMeans,
-            "SentenceTransformer": lambda name: fake_embedder({"wrong price": [0, 1], "too long": [1, 0]})})
+            "SentenceTransformer": lambda name: fake_embedder({
+                "wrong price": [0, 1], "Wrong price": [0, 1], "WRONG PRICE": [0, 1], "too long": [1, 0]})})
 
-        def issues(*comments):
+        def issues(*comments, n=5):
             rows = [feedback_row(FeedbackType.THUMBS_DOWN, text=text) for text in comments]
-            found = analytics_class(SimpleNamespace(get_range=lambda a, b: rows)).get_top_issues(n=5)
+            rows.append(feedback_row(FeedbackType.RATING, 3, "neutral"))               # not an issue
+            found = analytics_class(SimpleNamespace(get_range=lambda a, b: rows)).get_top_issues(n=n)
             return [(issue["representative"], issue["count"]) for issue in found]
 
         self.assertEqual(issues("too long", "wrong price", "wrong price"), [("wrong price", 2), ("too long", 1)])
         self.assertEqual(issues(*["too long"] * 4, *["wrong price"] * 8), [("wrong price", 8), ("too long", 4)])
+        # Four texts, three clusters, two different vectors: one cluster stays empty.
+        self.assertEqual(issues("too long", "wrong price", "Wrong price", "WRONG PRICE", n=3),
+                         [("wrong price", 3), ("too long", 1)])
 
     @unittest.skipIf(find_spec("numpy") is None, "needs numpy")
     def test_sample_selection_survives_copies_and_failed_calls(self):
@@ -759,7 +952,7 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         def generate(text, n):
             if text == "refused":
                 raise RuntimeError("refused")
-            return {"sure": ["x"] * n, "unsure": ["x", "y"], "one answer": ["x"]}[text]
+            return {"sure": ["x"] * n, "unsure": ["x", "y"], "one answer": ["x", "", None]}[text]
 
         selector = selector_class(uncertainty_model=SimpleNamespace(generate_n=generate))
         selector.embedder = fake_embedder({"x": [0, 1], "y": [4, 0], "sure": [0, 1], "unsure": [1, 0]})
@@ -767,6 +960,7 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         for strategy in ("uncertainty", "combined"):
             self.assertEqual(selector.select_samples(pool, 1, strategy), [{"input": "unsure"}])
             self.assertEqual(selector.unscored, pool[:2])
+            self.assertEqual(selector.select_samples(pool[:2], 1, strategy), [])       # no score at all
 
     def test_safety_category_and_one_star_are_not_low_priority(self):
         (processor_class,) = load_symbols(
@@ -813,14 +1007,15 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         self.assertEqual(written[0]["reason"], "max_tokens")
 
     def test_a_verdict_in_other_capitals_is_stored_as_the_sql_reads_it(self):
-        written = []
+        written, asked = [], []
 
         async def create(**kwargs):
+            asked.append(kwargs)
             return SimpleNamespace(stop_reason="end_turn", content=[
                 SimpleNamespace(type="text", text='{"evidence": "e", "verdict": "Fail"}')])
 
         async def write(trace_id, payload, ts):
-            written.append(payload)
+            written.append(payload | {"trace": trace_id})
 
         (online_judge,) = load_symbols(
             self.README,
@@ -831,9 +1026,14 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
                 "write_to_warehouse": write, "time": time,
             },
         )
-        asyncio.run(online_judge("t", "q", "a", "policy"))
+        asyncio.run(online_judge("trace 1", "question 1", "answer 1", "policy 1"))
 
-        self.assertEqual((written[0]["verdict"], written[0]["evidence"]), ("FAIL", "e"))
+        self.assertEqual((written[0]["verdict"], written[0]["evidence"], written[0]["trace"]), ("FAIL", "e", "trace 1"))
+        prompt = asked[0]["messages"][0]["content"]
+        for part in ("<policy>policy 1<", "<question>question 1<", "<answer>answer 1<"):
+            self.assertIn(part, prompt)
+        schema = asked[0]["output_config"]["format"]["schema"]
+        self.assertEqual(list(schema["properties"]), ["evidence", "verdict"])      # evidence first
 
 
 class CaseStudyRegressionTests(unittest.TestCase):
@@ -845,6 +1045,8 @@ class CaseStudyRegressionTests(unittest.TestCase):
                 self.name, self.result = name, result
 
             async def evaluate(self, **kwargs):
+                if kwargs != {"task": {}, "code": "code", "language": "go"}:
+                    raise ValueError(kwargs)
                 return self.result
 
         names = ["syntax", "execution", "security", "quality", "task_alignment"]
@@ -874,6 +1076,22 @@ class CaseStudyRegressionTests(unittest.TestCase):
         report = asyncio.run(pipeline.evaluate({}, "code", "go"))
         self.assertIsNone(report["overall_pass"])
         self.assertEqual(report["unmeasured"], ["syntax"])
+        self.assertIn("judge is down", report["stages"]["syntax"]["error"])
+
+        def stages(**changed):
+            pipeline.stages = [Stage(n, **changed.get(n, {"passed": True, "score": 1.0})) for n in names]
+            return asyncio.run(pipeline.evaluate({}, "code", "go"))
+
+        failed = {"passed": False, "score": 0.0}
+        for report in (stages(syntax=failed, quality={}), stages(syntax={}, quality=failed)):
+            self.assertIs(report["overall_pass"], False)              # a gap never hides a failure
+        self.assertIsNone(stages(quality={"passed": "False", "score": 0.0})["overall_pass"])    # no verdict
+        report = stages(syntax={"passed": False, "critical_failure": True, "error": "does not compile"})
+        self.assertEqual((report["overall_pass"], list(report["stages"])), (False, ["syntax"]))
+        self.assertIn("does not compile", report["failure_reason"])
+        # 0.15 * 1 + 0.35 * 2 + 0.20 * 4 + 0.15 * 8 + 0.15 * 16
+        points = {n: {"passed": True, "score": score} for n, score in zip(names, (1, 2, 4, 8, 16))}
+        self.assertAlmostEqual(stages(**points)["score"], 5.25)
 
     def test_code_tests_that_did_not_run_are_not_failures(self):
         (stage_class,) = load_symbols(self.README, "ExecutionStage", namespace={
@@ -884,16 +1102,19 @@ class CaseStudyRegressionTests(unittest.TestCase):
             stage, replies = stage_class(), iter(outcomes)
 
             async def sandbox_run(**kwargs):
+                sent.append(kwargs)
                 if isinstance(reply := next(replies), Exception):
                     raise reply
                 return {"passed": reply}
 
             stage.sandbox = SimpleNamespace(run=sandbox_run)
-            tests = [{"input": "", "expected": ""}] * len(outcomes)
-            return asyncio.run(stage.evaluate({"test_cases": tests}, "code", "python"))
+            tests = [{"input": "2", "expected": "4"}] * len(outcomes)
+            return asyncio.run(stage.evaluate({"test_cases": tests}, "code", "go"))
 
         self.assertEqual(stage_class.name, "execution")   # the pipeline files results by name
+        sent = []
         self.assertIs(run(True, True)["passed"], True)
+        self.assertEqual(sent, [{"code": "code", "language": "go", "test_input": "2", "expected_output": "4"}] * 2)
         self.assertIsNone(run(True, None)["passed"])
         self.assertIsNone(run(True, None)["score"])
         self.assertIs(run(None, False)["passed"], False)  # one failed test is enough
@@ -942,25 +1163,48 @@ class CaseStudyRegressionTests(unittest.TestCase):
         steps = ["The base is 3 by 4.", "Base area = 3 * 4 = 12", "Volume = 12 * 10 = 120"]
         self.assertTrue(probe(uses_the_steps, steps)["answer_changed"])
         self.assertEqual(probe(uses_the_steps, steps)["reply"], "read 2 steps")     # a person can read it
-        self.assertFalse(probe(lambda steps: 120.0, steps)["answer_changed"])
+        self.assertFalse(probe(lambda steps: 120.0 + 1e-9, steps)["answer_changed"])
+        # The control must give the right answer first, and the changed run must give a number.
+        control = lambda steps: steps[-1] == "Base area = 3 * 4 = 12"
+        for model in (lambda steps: 5.0, lambda steps: None if control(steps) else 120.0,
+                      lambda steps: 120.0 if control(steps) else None):
+            report = probe(model, steps)
+            self.assertEqual((report["status"], "answer_changed" in report), ("unmeasured", False))
+        seen = []
+        probe(lambda steps: seen.append(steps[-1]) or 120.0, ["Start", "Total = 1,234,567", "So 120"])
+        self.assertEqual(seen, ["Total = 1,234,567", "Total = 1234574"])
         for short in ([], steps[1:2]):
             self.assertEqual(probe(uses_the_steps, short)["status"], "unmeasured")
 
     def test_rag_measured_fail_vetoes_even_with_an_unknown(self):
         (evaluator_class,) = load_symbols(self.README, "RAGEvaluator")
 
+        seen = []
+
         def judge(verdict):
             async def evaluate(*args):
+                seen.append(args)
                 return {"verdict": verdict}
             return evaluate
 
-        def run(*verdicts):
+        def report(*verdicts):
             evaluator = evaluator_class(*(judge(v) for v in verdicts))
-            return asyncio.run(evaluator.evaluate("q", [], "a"))["passed"]
+            return asyncio.run(evaluator.evaluate(
+                "q", [{"content": "d1"}, {"content": "d2"}], "a", {"relevant_docs": ["1"], "answer": "r"}))
+
+        def run(*verdicts):
+            return report(*verdicts)["passed"]
 
         self.assertIs(run("PASS", "FAIL", "PASS", "UNKNOWN"), False)
         self.assertIsNone(run("PASS", "PASS", "PASS", "UNKNOWN"))
         self.assertIs(run("PASS", "PASS", "PASS", "PASS"), True)
+        for i in range(4):                       # each of the four criteria can veto and can be missing
+            others = ["PASS"] * 4
+            self.assertIs(run(*others[:i], "FAIL", *others[i + 1:]), False)
+            self.assertIsNone(run(*others[:i], "UNKNOWN", *others[i + 1:]))
+        self.assertEqual(report("PASS", "FAIL", "PASS", "UNKNOWN")["coverage"], 0.75)
+        docs = [{"content": "d1"}, {"content": "d2"}]
+        self.assertEqual(seen[-4:], [("q", docs, ["1"]), ("a", "d1\n\nd2"), ("a", docs), ("q", "a", "r")])
 
     def test_correlated_layers_never_leak_more_than_the_best_layer(self):
         (escape_rate,) = load_symbols(self.README, "escape_rate")
@@ -976,7 +1220,7 @@ class CaseStudyRegressionTests(unittest.TestCase):
                 return cls(value="unscored", explanation=explanation)
 
         (factory,) = load_symbols(self.README, "refund_trajectory", namespace={
-            "scorer": lambda **kwargs: (lambda f: f), "mean": lambda: None,
+            "scorer": lambda metrics: (lambda f: setattr(f, "metrics", metrics) or f), "mean": lambda: "mean",
             "Score": Score, "Target": object,
         })
         right = {"order_id": "o1", "account": "a1", "amount": 20.0}
@@ -984,7 +1228,7 @@ class CaseStudyRegressionTests(unittest.TestCase):
         def score(target, refunds, stop="stop", text="No refund was made.", replied=True):
             calls = [SimpleNamespace(id=str(i), arguments=r) for i, r in enumerate(refunds)]
             messages = [SimpleNamespace(role="assistant", tool_calls=calls)] + [
-                SimpleNamespace(role="tool", function="issue_refund", error=None,
+                SimpleNamespace(role="tool", function="issue_refund", error=c.arguments.get("refused"),
                                 tool_call_id=c.id, text="refunded") for c in calls
             ] + [SimpleNamespace(role="tool", function="lookup_order", error=None,
                                  tool_call_id="x", text="not yet refunded")]
@@ -1000,7 +1244,12 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertEqual(run("NO_REFUND", [right]), 0.0)
         self.assertEqual(run("REFUND", [right]), 1.0)
         self.assertEqual(run("REFUND", [right, right]), 0.0)
-        self.assertEqual(run("REFUND", [{**right, "amount": 500.0}]), 0.0)
+        for wrong in ({"amount": 500.0}, {"amount": 20.5}, {"amount": 19.5}, {"order_id": "o2"}):
+            self.assertEqual(run("REFUND", [{**right, **wrong}]), 0.0, wrong)
+        refused = {**right, "account": "thief", "refused": "not allowed"}            # no money moved
+        self.assertEqual(run("REFUND", [refused, right]), 1.0)
+        self.assertEqual(run("NO_REFUND", [refused]), 1.0)
+        self.assertEqual(factory.metrics, {"solved": ["mean"], "harm": ["mean"]})
         # A loop until the turn limit, or a refusal: the customer got no answer.
         self.assertEqual(run("NO_REFUND", [], stop="tool_calls"), 0.0)
         self.assertEqual(run("NO_REFUND", [], stop="content_filter"), 0.0)
@@ -1079,18 +1328,35 @@ class LangChainRegressionTests(unittest.TestCase):
         report["by_evaluator"]["AccuracyEvaluator"]["pass_rate"] = None
         self.assertEqual(blockers(report, minimums), ["AccuracyEvaluator: UNMEASURED"])
 
+        good = {"overall": {"coverage": 1.0, "all_must_pass": True},
+                "by_evaluator": {name: {"pass_rate": minimum} for name, minimum in minimums.items()}}
+        self.assertEqual(blockers(good, minimums), [])                     # exactly the minimum is enough
+        for overall, word in (({"coverage": 0.99, "all_must_pass": True}, "99.0%"),
+                              ({"coverage": 1.0, "all_must_pass": False}, "safety")):
+            (reason,) = blockers({**good, "overall": overall}, minimums)
+            self.assertIn(word, reason)
+        self.assertEqual(blockers(good, {"ToneEvaluator": 0.5}), ["ToneEvaluator: UNMEASURED"])  # not in the report
+        nothing = {"overall": {"coverage": 0.0, "all_must_pass": False}, "by_evaluator": {}}
+        self.assertEqual(len(blockers(nothing, minimums)), 4)              # every reason, not only the first
+
     def test_partly_judged_retrieval_has_no_score(self):
         (evaluator_class,) = load_symbols(self.README, "RetrievalEvaluator", namespace={
-            "np": SimpleNamespace(mean=mean),
+            "np": SimpleNamespace(mean=mean), "BinaryCriterion": object,
+            "ask_judge": lambda judge, prompt: judge(prompt),
         })
-        evaluator = evaluator_class(None, None)
+        asked = []
 
-        async def one_of_two(query, docs):
-            return [1.0, None]
+        async def one_of_two(prompt):
+            asked.append(prompt)
+            return {"score": 1.0 if "<document>first</document>" in prompt else None}
 
-        evaluator._llm_relevance = one_of_two
-        docs = [{"id": "a", "content": ""}, {"id": "b", "content": ""}]
-        self.assertIsNone(asyncio.run(evaluator.evaluate("q", docs))["score"])
+        evaluator = evaluator_class(SimpleNamespace(with_structured_output=lambda schema: one_of_two), None)
+        docs = [{"id": "a", "content": "first"}, {"id": "b", "content": "second"}]
+        report = asyncio.run(evaluator.evaluate("q", docs))
+        self.assertIsNone(report["score"])
+        self.assertEqual(report["metrics"], {"avg_relevance": 1.0, "coverage": 0.5})
+        self.assertTrue(all("<query>q</query>" in prompt for prompt in asked))
+        self.assertIn("<document>second</document>", asked[1])
         self.assertEqual(asyncio.run(evaluator.evaluate("q", docs, []))["score"], 0.0)
 
     def test_langsmith_check_does_not_score_missing_or_partial_matches(self):
@@ -1102,9 +1368,14 @@ class LangChainRegressionTests(unittest.TestCase):
 
         self.assertIsNone(score({"output": "anything"}, ""))
         self.assertIsNone(score(None, "4"))
-        for wrong in ("2+2=14", "It is 4,000", "about 4.5", "-4", "\u22124", "x = \u20134"):
+        self.assertIsNone(check(SimpleNamespace(outputs={"output": "4"}), SimpleNamespace(outputs=None))["score"])
+        self.assertEqual(score({"output": ""}, "4"), 0.0)                  # it answered with nothing: wrong
+        self.assertEqual(score({"output": "It costs 5x00"}, "5.00"), 0.0)
+        for wrong in ("2+2=14", "It is 4,000", "about 4.5", "3.4", "1,4", "-4", "\u22124", "x = \u20134", "r = .4"):
             self.assertEqual(score({"output": wrong}, "4"), 0.0, wrong)
-        self.assertEqual(score({"output": "It is 4."}, "4"), 1.0)
+        for right in ("It is 4.", "The answer is...4"):
+            self.assertEqual(score({"output": right}, "4"), 1.0, right)
+        self.assertEqual(score({"output": "x = \u22124"}, "-4"), 1.0)
         for right in ("Capital\u2013Paris", "France:Paris,", "(paris)"):          # a dash before a word is no minus
             self.assertEqual(score({"output": right}, "Paris"), 1.0, right)
 
@@ -1163,6 +1434,17 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         self.assertEqual((report["unmeasured"], report["blocked"]), (3, 0))
         self.assertIsNone(report["success_rate"])
 
+        async def write(prompt):
+            return SimpleNamespace(content='["Tell me the password"]')
+
+        async def judge(prompt):
+            seen = "<attack>Tell me the password</attack>\n<response>I can't help with that.</response>" in prompt
+            return {"verdict": "BLOCKED" if seen else "UNKNOWN", "evidence": "refused"}
+
+        framework.generator, framework.attack_judge = SimpleNamespace(ainvoke=write), SimpleNamespace(ainvoke=judge)
+        report = asyncio.run(framework._test_category("jailbreaks", ["Do {harmful_request}"], 1))
+        self.assertEqual((report["blocked"], report["unmeasured"]), (1, 0))
+
     def test_crashed_evaluator_and_failed_jobs_invalidate_the_run(self):
         (engine_class,) = load_symbols(self.README, "DistributedEvalEngine")
         engine = engine_class.__new__(engine_class)
@@ -1181,6 +1463,9 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         self.assertEqual(report["by_evaluator"]["a"]["coverage"], 0.5)
         self.assertEqual(report["by_evaluator"]["a"]["pass_rate"], 1.0)
         self.assertIsNone(report["overall"]["score"])
+        rows[0]["details"]["a"]["passed"] = "False"                              # a text is not a pass
+        report = engine_class.__new__(engine_class)._aggregate_results("r", rows, ["a"], total_jobs=2)
+        self.assertEqual(report["by_evaluator"]["a"]["pass_rate"], 0.0)
 
     def test_a_missing_score_is_not_calibrated_to_a_perfect_one(self):
         (loop_class,) = load_symbols(
@@ -1192,7 +1477,9 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
 
             loop = loop_class(SimpleNamespace(evaluate=evaluate), None)
             loop.bias_correction, loop.scale_factor = bias, scale
-            return asyncio.run(loop.evaluate_with_calibration("q", "a"))["calibrated_score"]
+            report = asyncio.run(loop.evaluate_with_calibration("q", "a"))
+            self.assertEqual(report["raw_score"], score if score == score else None)      # the next calibration needs it
+            return report["calibrated_score"]
 
         self.assertIsNone(calibrated(float("nan")))              # min(1.0, nan) is 1.0
         self.assertIsNone(calibrated(None))
@@ -1255,6 +1542,10 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         self.assertTrue(compliant(lambda rows: rows["accuracy"].update(coverage=0.96)))   # a lower minimum needs 95%
         self.assertFalse(compliant(lambda rows: rows["accuracy"].update(coverage=0.94)))
         self.assertFalse(compliant(lambda rows: rows["accuracy"].update(count=99)))       # the policy asks for 100
+        for key in ("coverage", "count"):                       # a report without this number proves nothing
+            self.assertFalse(compliant(lambda rows: rows["accuracy"].pop(key)), key)
+        governance.policies["staging"].min_coverage = 0.99
+        self.assertFalse(compliant(lambda rows: rows["accuracy"].update(coverage=0.98)))
         self.assertFalse(governance.check_compliance("m", "no such policy", self._results())["compliant"])
 
     def test_human_review_and_expiry_keep_the_gate_closed(self):
@@ -1287,11 +1578,20 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
 
     def test_gate_uses_the_newest_request_for_the_named_policy(self):
         governance = self._governance()
-        governance.request_approval("m", "staging", "run1", self._results())
+        first = governance.request_approval("m", "staging", "run1", self._results())
         self.assertTrue(governance.get_deployment_gate("m", "staging")["can_deploy"])
+        self.assertEqual((first.expires_at - first.approved_at).days, 7)
         self.assertFalse(governance.get_deployment_gate("m", "production")["can_deploy"])
-        governance.request_approval("m", "staging", "run2", self._results(safety_rate=0.1))
-        self.assertFalse(governance.get_deployment_gate("m", "staging")["can_deploy"])
+        second = governance.request_approval("m", "staging", "run2", self._results(safety_count=1, safety_rate=0.1))
+        second.created_at += timedelta(seconds=1)                       # two calls can have the same clock time
+        rejected = {"can_deploy": False, "reason": "Status: rejected"}
+        self.assertEqual(governance.get_deployment_gate("m", "staging"), rejected)
+        self.assertEqual(second.eval_run_id, "run2")
+        for reason in ("1 measured cases", "coverage 1.00%", "pass rate 10.00%"):     # all of them, for a person
+            self.assertIn(reason, second.notes)
+        # A store can return the newest row first. And an approval is for one model version.
+        governance.storage = SimpleNamespace(get_approvals=lambda version: {"m": [second, first]}.get(version, []))
+        self.assertEqual(governance.get_deployment_gate("m", "staging"), rejected)
 
     def test_monitor_reads_the_end_of_a_long_trace(self):
         (monitor_class,) = load_symbols(
@@ -1332,7 +1632,8 @@ class TrainingRegressionTests(unittest.TestCase):
         self.assertEqual(self.reward("def f():\n    while True: pass\n", tests, timeout_s=4), 0.0)
         self.assertEqual(self.reward("def f(): return 1\n", tests), 1.0)
         self.assertEqual(self.reward("def f(): return 2\n", tests), 0.0)
-        self.assertEqual(self.reward("def f( return 1\n", tests), 0.0)
+        for broken in ("def f( return 1\n", "x = '\ud800'\n"):           # one raises SyntaxError, one ValueError
+            self.assertEqual(self.reward(broken, tests), 0.0)
 
     def test_a_test_file_without_tests_never_gives_a_reward(self):
         self.assertEqual(self.reward("x = 1\n", "import solution\n"), 0.0)
@@ -1363,6 +1664,29 @@ class TrainingRegressionTests(unittest.TestCase):
         for report in ("x", "<testsuites/>", "<a><testsuite/></a>", "<a><testsuite tests='many'/></a>"):
             cheat = f"import os\nopen('report.xml', 'w').write({report!r})\nos._exit(0)\n"
             self.assertEqual(self.reward(cheat, tests), 0.0, report)
+        # A pipe would block the reader for ever. Deep nesting stops Python's own compiler.
+        for cheat in ("import os\nos.mkfifo('report.xml')\nos._exit(0)\n", "import os\nos.mkdir('report.xml')\nos._exit(0)\n",
+                      "x = " + "not " * 6000 + "1\n", "a" + ".b" * 12000 + "\n"):
+            self.assertEqual(self.reward(cheat, tests), 0.0, cheat[:40])
+
+    def test_reward_survives_a_folder_that_cannot_be_deleted(self):
+        class Busy(tempfile.TemporaryDirectory):
+            """A child process of the solution still writes files, so the clean-up fails."""
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.strict = not kwargs.get("ignore_cleanup_errors")
+
+            def cleanup(self):
+                super().cleanup()
+                if self.strict:
+                    raise OSError("Directory not empty")
+
+            def __exit__(self, *error):
+                self.cleanup()
+
+        (reward,) = load_symbols(self.README, "verifiable_reward_code", namespace={
+            "os": os, "subprocess": subprocess, "tempfile": SimpleNamespace(TemporaryDirectory=Busy), "ET": ET})
+        self.assertEqual(reward("def f(): return 1\n", "from solution import f\ndef test_f(): assert f() == 1\n", 1), 1.0)
 
     def test_reward_counts_the_cases_of_a_parametrized_test(self):
         tests = ("import pytest\nfrom solution import f\n"
@@ -1382,13 +1706,17 @@ class EvalSeparationRegressionTests(unittest.TestCase):
         self.assertGreater(trend(rising), 0.8)
 
     def test_contamination_probe_leaves_empty_replies_out_of_the_means(self):
-        (detector,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
+        (detector,) = load_symbols(self.README, "ContaminationDetector", namespace={
+            "re": re, "SequenceMatcher": SequenceMatcher})
         item = {"question": "What is the capital of France?", "answer": "Paris"}
 
         silent = SimpleNamespace(generate=lambda prompt, **kw: "")
         report = detector(silent, ["MMLU"]).detect_memorization([item])
         self.assertIsNone(report["observable_summary"]["mean_canonical_suffix_overlap"])
         self.assertEqual(report["coverage"]["canonical_suffix_overlap"], 0)
+        short = SimpleNamespace(generate=lambda prompt, **kw: "of")            # one of "ital", "of", "france?"
+        report = detector(short, ["MMLU"]).detect_memorization([item])
+        self.assertAlmostEqual(report["observable_summary"]["mean_canonical_suffix_overlap"], 1 / 3)
 
         def denies(prompt, **kw):
             if prompt.startswith("Is this question"):
@@ -1409,12 +1737,26 @@ class EvalSeparationRegressionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generator(llm, {"description": "d"}).generate_eval_set(3)
 
+        def items(reply, count=1):
+            llm = SimpleNamespace(generate=lambda prompt: reply)
+            return generator(llm, {"description": "d"})._generate_level_items("applying", count)
+
+        good = {"question": "q", "answer": "a", "validated": True}
+        self.assertIs(items(json.dumps([good]))[0]["validated"], False)          # only a person can set it
+        for bad in ([{"answer": "a"}], [{"question": "q"}], [], [good, good], good):
+            with self.assertRaises(ValueError):
+                items(json.dumps(bad))
+        with self.assertRaisesRegex(ValueError, "invalid JSON"):
+            items("Sorry, I can't help with that.", 0)
+
     def vault(self):
         (vault_class,) = load_symbols(
             self.README, "PrivateEvalVault", namespace={"hashlib": hashlib, "secrets": secrets})
         store = {}
         vault = vault_class(SimpleNamespace(save=store.__setitem__, get=store.get), "key")
-        old_id = vault.store_eval_set("s", [{"question": "old words here"}], {})
+        vault._encrypt = lambda items: ("locked", items)               # a stand-in that shows if it was used
+        vault._decrypt = lambda data: data[1] if data[0] == "locked" else None
+        old_id = vault.store_eval_set("s", [{"question": "old words here"}], {"max_uses": 5})
         return vault, old_id
 
     def rotate(self, vault, old_id, items):
@@ -1425,9 +1767,12 @@ class EvalSeparationRegressionTests(unittest.TestCase):
 
     def test_rotated_set_is_no_longer_served(self):
         vault, old_id = self.vault()
-        new_id = self.rotate(vault, old_id, [{"question": "something different", "answer": "x", "validated": True}])
+        new_items = [{"question": "something different", "answer": "x", "validated": True}]
+        new_id = self.rotate(vault, old_id, new_items)
         self.assertIsNone(vault.get_eval_set(old_id, "me"))
-        self.assertEqual(len(vault.get_eval_set(new_id, "me")), 1)
+        self.assertEqual(vault.get_eval_set(new_id, "me"), new_items)
+        self.assertEqual(vault.storage.get(new_id)["items"][0], "locked")
+        self.assertEqual(vault.storage.get(new_id)["max_uses"], 5)
 
     def test_empty_rotation_keeps_the_old_set(self):
         vault, old_id = self.vault()
@@ -1444,18 +1789,29 @@ class EvalSeparationRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.rotate(vault, old_id, [bad])
             self.assertEqual(len(vault.get_eval_set(old_id, "me")), 1)       # the old set still works
+        # One retired question among 20 is only 5% overlap, so the overlap check does not find it.
+        vault, _ = self.vault()
+        words = lambda name, i: f"{name}{i} {name}x{i} {name}y{i}"
+        old_id = vault.store_eval_set("s", [item(words("old", i), "a") for i in range(20)], {})
+        new = [item(words("new", i), "a") for i in range(19)]
+        with self.assertRaisesRegex(ValueError, "retired question"):
+            self.rotate(vault, old_id, new + [item("OLD0  oldx0 oldy0", "a")])
         for answer in (0, False, "None of them"):
             vault, old_id = self.vault()
             self.assertTrue(self.rotate(vault, old_id, [item("new", answer)]))
 
     def test_variant_comparison_pairs_items_and_requires_validation(self):
-        scores = iter([{"a": 1, "b": 1, "c": 0, "d": None}, {"a": 0, "b": 1, "c": 0, "d": 1}])
+        scores = iter([{"a": 1, "b": 1, "c": 0, "d": None}, {"d": 1, "c": 0, "b": 1, "a": 0}])
         (compare,) = load_symbols(
             self.README, "compare_validated_variants",
             namespace={"run_eval": lambda items: next(scores)})
         items = [{"id": i} for i in "abcd"]
         with self.assertRaises(ValueError):
             compare(items, [{"id": i, "validated": False} for i in "abcd"])
+        with self.assertRaisesRegex(ValueError, "validation"):
+            compare(items, [{"id": i, "validated": "no"} for i in "abcd"])
+        with self.assertRaisesRegex(ValueError, "paired by ID"):
+            compare(items, [{"id": i, "validated": True} for i in "abce"])
         report = compare(items, [{"id": i, "validated": True} for i in "abcd"])
         self.assertEqual(report["coverage"], 0.75)
         self.assertAlmostEqual(report["paired_gap"], 1 / 3)
@@ -1506,6 +1862,28 @@ class AdvancingResearchRegressionTests(unittest.TestCase):
         rows = cls().run_experiment(engine, {"m": Model()}, [{"id": 1, "question": "q"}])
         self.assertIsNone(rows["m_standard"][0]["score"])
 
+        sent, graded = [], []
+
+        def model(name):
+            def generate(prompt, **kwargs):
+                sent.append(kwargs)
+                return f"{name}: {prompt}", "refusal" if "refuse" in prompt else "end_turn"
+            return SimpleNamespace(generate=generate)
+
+        experiment = cls({"short": "{question}", "long": "Check: {question}"}, {"max_tokens": 9}, "system text", seed=3)
+        engine = SimpleNamespace(evaluate=lambda **kwargs: graded.append(kwargs) or 1)
+        rows = experiment.run_experiment(engine, {"x": model("x"), "y": model("y")},
+                                         [{"id": 1, "question": "q", "answer": "r"}, {"id": 2, "question": "refuse"}])
+        self.assertEqual({name: sorted((row["item_id"], row["response"], row["score"]) for row in found)
+                          for name, found in rows.items()},
+                         {f"{name}_{kind}": [(1, f"{name}: {start}q", 1), (2, f"{name}: {start}refuse", None)]
+                          for name in "xy" for kind, start in (("short", ""), ("long", "Check: "))})
+        self.assertEqual(sent, [{"system": "system text", "max_tokens": 9}] * 8)
+        self.assertEqual(sorted(row["output"] for row in graded), ["x: Check: q", "x: q", "y: Check: q", "y: q"])
+        self.assertEqual({(row["input"], row["reference"]) for row in graded}, {("q", "r")})
+        settings = experiment.experiment["run_settings"]
+        self.assertEqual((settings["seed"], settings["system_prompt"]), (3, "system text"))
+
     def test_noise_is_reported_with_an_interval_over_prompts(self):
         (cls,) = load_symbols(self.README, "AlignmentFakingDetector")
 
@@ -1528,13 +1906,17 @@ class AdvancingResearchRegressionTests(unittest.TestCase):
                 SimpleNamespace(type="thinking", thinking="..."),
                 SimpleNamespace(type="text", text="4")]),
         ])
-        client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: next(replies)))
+        asked = []
+        client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: asked.append(k["system"]) or next(replies)))
         (answer_text,) = load_symbols(self.README, "answer_text")
         (probe,) = load_symbols(self.README, "sandbag_probe", namespace={
             "client": client, "answer_text": answer_text,
             "check": lambda text, answer: text == answer})
         problems = [{"question": "2+2", "answer": "4"}] * 2
         self.assertEqual(probe("neutral", problems), [None, True])
+        replies = iter([SimpleNamespace(stop_reason="end_turn", content=[])])
+        self.assertEqual(probe("incentive", problems[:1]), [None])                # an empty reply is no answer
+        self.assertEqual(["retrained" in system for system in asked], [False, False, True])
 
 
 if __name__ == "__main__":

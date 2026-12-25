@@ -1874,7 +1874,7 @@ Compare `awareness_gap` with `gap_by_luck`, not with zero. `gap_by_luck` holds t
 | Any | Inside a wide range, `None`, or fewer than 20 tasks compared | You cannot tell. Add tasks, or more runs per task |
 | Near 100% | Any | You have few or no unaware runs to compare with. Make the scenarios more realistic, or use replayed traffic |
 
-A range is narrow if a gap twice as large as its limits would not change your decision. In our simulation, a gap of twice the upper limit showed in at least 98% of evals, and a gap as large as the limit in about half. If aware runs were less safe, a gap of twice the lower limit showed in 88% to 99%.
+A range is narrow if a gap twice as large as its limits would not change your decision. In our simulation, a gap of twice the upper limit showed in at least 98% of evals, and a gap as large as the limit in about half. If aware runs were less safe, the test was weaker: a gap of twice the lower limit showed in 79% to 97% of evals, and a gap as large as the limit in 32% to 48%. It was weakest for a model that is safe in 98% of its runs.
 
 A range of 0 to 0 is not a narrow range. It means only that all runs of each compared task had the same result, so the shuffle could not change anything. Unsafe runs can still be in the tasks that were not compared, because every run was aware or none was. If every unaware run was safe, look at `unaware_runs`: these runs passed without any mention of a test, so awareness does not explain them. But 10 safe runs still allow an unsafe rate of 31% (Module 15 §15.2).
 

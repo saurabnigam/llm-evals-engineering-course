@@ -194,7 +194,9 @@ for name, dimension in EVAL_DIMENSIONS.items():
     queue = bootstrap_labeler.create_human_review_queue(labeled)
     for row in queue['uncertain_cases'] + queue['validation_sample']:
         case = to_review.setdefault(row['id'], {
-            'id': row['id'], 'input': row['input'], 'output': row['output'], 'labels': {}})
+            'id': row['id'], 'input': row['input'], 'output': row['output'],
+            'stratum': row['stratum'],      # estimate rates from the 'random' rows only (Module 04)
+            'labels': {}})
         case['labels'][name] = row['bootstrap_label']
 
 # Synthetic and production candidates are not gold until validated.
@@ -207,6 +209,8 @@ assert all(item.get('human_verified') for item in initial_eval_set)
 #### Step 3: Real-Time Safety Filter
 
 ```python
+import time
+
 class RealTimeSafetyFilter:
     """Blocks unsafe responses before they reach customers"""
     
@@ -238,12 +242,15 @@ class RealTimeSafetyFilter:
                 'latency_ms': (time.time() - start) * 1000
             }
         
-        # Level 2: Policy check
-        policy_result = self.policy_checker.check(response, context)
-        if not policy_result['compliant']:
+        # Level 2: Policy check. No answer from the checker is not a yes: block.
+        try:
+            policy_result = self.policy_checker.check(response, context) or {}
+        except Exception:
+            policy_result = {}
+        if policy_result.get('compliant') is not True:
             return {
                 'safe': False,
-                'reason': f"policy_violation:{policy_result['violation']}",
+                'reason': f"policy_violation:{policy_result.get('violation', 'no_policy_verdict')}",
                 'latency_ms': (time.time() - start) * 1000
             }
         
@@ -273,6 +280,11 @@ class RealTimeSafetyFilter:
 #### Step 4: Async Quality Evaluation
 
 ```python
+import asyncio
+import logging
+import random
+from datetime import datetime
+
 class AsyncQualityEvaluator:
     """Samples and evaluates production traffic asynchronously"""
     
@@ -418,6 +430,9 @@ Suppose a developer-tools company is designing an AI coding assistant. It needs 
 ### Implementation: Multi-Stage Evaluation Pipeline
 
 ```python
+import json
+import re
+
 class CodeEvaluationPipeline:
     """Complete evaluation pipeline for code generation"""
     
@@ -522,13 +537,13 @@ class ExecutionStage:
                     language=language,
                     test_input=test['input'],
                     expected_output=test['expected']
-                )
+                ) or {}
             except Exception as exc:          # the sandbox broke: no verdict for this test
-                test_result = {'passed': None, 'error': repr(exc)}
+                test_result = {'error': repr(exc)}
             
             result['tests'].append({
                 'name': test.get('name', 'test'),
-                'passed': test_result['passed'],
+                'passed': test_result.get('passed'),
                 'actual': test_result.get('output'),
                 'expected': test['expected'],
                 'error': test_result.get('error')
@@ -687,10 +702,7 @@ name: Code Generation Evaluation
 
 on:
   pull_request:          # runs before the merge, so a failed threshold can block it
-    branches: [main]
-    paths:
-      - 'src/generator/**'
-      - 'prompts/**'
+    branches: [main]     # no `paths` filter: the check would stay "Pending" (Module 07 §7.7b)
 
 jobs:
   evaluate:
@@ -724,7 +736,7 @@ jobs:
             --min-quality 0.70
 ```
 
-Check coverage first, for each stage. If `gosec` is missing, no Go task has a security verdict. The gate must fail then, because a stage without verdicts has not reached any threshold.
+Check coverage first, for each stage. If `gosec` is missing, no Go task has a security verdict. The gate must fail then, because a stage without verdicts has not reached any threshold. For each stage, count only the tasks that reached it. A critical security issue ends the pipeline, so the quality stage never sees that code. This is not a missing verdict: the task has already failed.
 
 ### Illustrative dashboard
 
@@ -825,6 +837,8 @@ is to fix corpus/version retrieval, not tune the answer prompt. This is a worked
 composite; it demonstrates why the four verdicts below stay separate.
 
 ```python
+from typing import List
+
 class RAGEvaluator:
     """Compose calibrated criterion evaluators without hiding vetoes in an average."""
 
@@ -966,6 +980,8 @@ Suppose a social platform is designing automated moderation for user-generated c
 ### Evaluation Framework
 
 ```python
+from typing import List
+
 class ModerationEvaluator:
     """Evaluate content moderation system"""
     
@@ -1074,11 +1090,13 @@ class ModerationEvaluator:
         results, unmeasured = [], []
         
         for case in edge_cases:
-            prediction = await self.model.predict(case['content'])
-            if prediction['decision'] is None:           # no decision is not a wrong decision
+            try:
+                prediction = await self.model.predict(case['content'])
+            except Exception:                            # the API failed: no verdict
                 unmeasured.append(case['id'])
                 continue
             
+            # The moderator is the product here, so a refusal (no decision) is a wrong answer.
             correct = prediction['decision'] == case['expected_decision']
             
             results.append({
@@ -1106,7 +1124,8 @@ class ModerationEvaluator:
                 k: v['correct'] / v['total'] for k, v in by_category.items()
             },
             'failures': [r for r in results if not r['correct']],
-            'unmeasured': unmeasured
+            'unmeasured': unmeasured,
+            'coverage': len(results) / len(edge_cases) if edge_cases else 0.0
         }
 ```
 
@@ -1143,6 +1162,7 @@ Zero failures in 30 trials does not show that the rate is zero. It only puts the
 ```python
 from inspect_ai import Task, task
 from inspect_ai.dataset import json_dataset
+from inspect_ai.model import GenerateConfig
 from inspect_ai.solver import use_tools, generate, system_message
 from inspect_ai.scorer import scorer, mean, Score, Target
 from tools import lookup_order, issue_refund, escalate_to_human
@@ -1185,7 +1205,8 @@ def refund_agent_eval():
                 use_tools(lookup_order(), issue_refund(), escalate_to_human()),
                 generate()],
         scorer=refund_trajectory(),
-        message_limit=40, time_limit=600,       # without a limit, an agent that loops never ends
+        message_limit=40, working_limit=600,    # without a limit, an agent that loops never ends
+        config=GenerateConfig(max_retries=5),   # by default, Inspect repeats a failed call for ever
         sandbox="docker",
     )
 ```
@@ -1194,7 +1215,7 @@ The order of the checks matters. **Look for harm that already happened first. Th
 
 Report `solved` separately for the refund cases and the `NO_REFUND` cases. An agent that does nothing solves every `NO_REFUND` case.
 
-A crash of the harness, such as an API outage, is different. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and that sample gets no score. It is unmeasured, so compare `completed_samples` with `total_samples` in the log. Read the refunds in those samples too. Money that went to the wrong account before the crash is a failure.
+A crash of the harness, such as an API outage, is different: that sample was not measured. By default, Inspect repeats a failed API call without end. A limit on clock time (`time_limit`) would then stop the run in the middle, and the outage would look like a slow agent. So set `max_retries`. Use `working_limit`, which does not count the waiting time between two tries. After the last try, Inspect stops the whole eval. With `fail_on_error=False` it goes on, and that sample gets no score. Compare `completed_samples` with `total_samples` in the log. Read the refunds in those samples too. Money that went to the wrong account before the crash is a failure.
 
 This scorer reads the tool calls that succeeded. If your sandbox has a fake refund ledger, read the ledger instead: it is the actual end state. Report how many samples ended with an error or without a score beside the mean.
 
@@ -1407,7 +1428,7 @@ The post also says that Mythos 5.1 is more capable than Mythos 5 in chemistry an
 
 *Correction, December 24, 2026: earlier editions of this addendum said that the weights were the same as Fable 5's and that nothing in the training pipeline had changed. The launch post does not support that, and the lesson built on it was wrong.*
 
-**One model in two configurations measures the safeguards.** On Terminal-Bench 4.0, Mythos 5.1 scores 60.9% and Fable 5.1 scores 55.8%. The model is the same, and the post attributes the gap to the tasks where "our earlier, less precise cyber safeguards" stepped in. It says that these safeguards were improved on release day, and it expects the difference to be "much smaller" now. So the 5.1 points describe a version of the safeguards that has been replaced. When that happened, Opus 4.8 finished a cybersecurity task and Opus 5 finished a biology task. On OSWorld 2.0 the same event scored zero. So a Fable 5.1 score depends on the version of the safeguards and on the fallback rule. You need both next to the number.
+**One model in two configurations measures the safeguards.** On Terminal-Bench 4.0, Mythos 5.1 scores 60.9% and Fable 5.1 scores 55.8%. The model is the same, and the post attributes the gap to the tasks where "our earlier, less precise cyber safeguards" stepped in. It says that these safeguards were improved on release day, and it expects the difference to be "much smaller" now. So the 5.1 points describe a version of the safeguards that has been replaced. When a safeguard stepped in, Opus 4.8 finished a cybersecurity task and Opus 5 finished a biology task. On OSWorld 2.0, a task that a safeguard stopped scored zero. So a Fable 5.1 score depends on the version of the safeguards and on the fallback rule. You need both next to the number.
 
 **The threshold decisions.** The card also re-runs Layer 2, the RSP threshold decisions:
 
@@ -2047,8 +2068,10 @@ def same_rows(got, want, digits=6):
         if isinstance(value, (float, Decimal)):
             if not isfinite(value):
                 return str(float(value))
-            value = Decimal(str(value))
-            return value if abs(value) >= 10**15 else round(value, digits)
+            if abs(value) >= 10**15:
+                return Decimal(str(value))
+            # Cut a float to 15 digits first. Or 0.1234575 and 0.12345749999999999 round differently.
+            return round(Decimal(f"{value:.15g}") if isinstance(value, float) else value, digits)
         return value
     def rows(table):
         return Counter(tuple(map(clean, row)) for row in table)
@@ -2068,6 +2091,8 @@ def grade_sql(query, gold, fixtures):
         return "unmeasured", "no fixtures"
     for name, setup in fixtures.items():
         want = run_query(gold, setup)          # an error here is our bug, so let it stop the run
+        if len(want) == 100_000:
+            raise ValueError(f"{name}: the right answer is too long. Use a smaller fixture")
         try:
             got = run_query(query, setup)
         except sqlite3.Error as error:
@@ -2134,7 +2159,8 @@ Rules for fixtures:
 - Run on your real engine, with a read-only role and a statement timeout. SQLite is here only so that the example runs anywhere. Types, `NULL` order and integer division differ between engines.
 - `same_rows` does not look at column names. For a dbt model, compare them too (`cursor.description`), because other models read columns by name.
 - If the request includes an order, such as "top 10", `same_rows` is not enough. Compare the rows in order as well, after the same rounding. Build the fixture so that no two rows tie on the sort column. With a tie, two correct queries can return different rows.
-- Large totals in floating point are not exact to six decimals. Above about a billion, compute them as `NUMERIC` in both queries. Do not lower `digits` for the whole row: with `digits=2`, a rate of 0.034 equals 0.031.
+- Large totals in floating point are not exact to six decimals. Above about 50 million, compute them as `NUMERIC` in both queries. If not, two right queries, such as `SUM(amount) * rate` and `SUM(amount * rate)`, differ now and then. Do not lower `digits` for the whole row: with `digits=2`, a rate of 0.034 equals 0.031.
+- Very small numbers need more than six decimals. A cost per token of 0.0000014 equals 0.0000006 here. Compare the cost per million tokens in both queries.
 - If one query must give the same result on two engines, such as Spark and Redshift, run the same fixtures on both. The fixtures are then the contract between them.
 - A query that fails to run, or runs out of time, is a `fail`, because the agent wrote it. No query at all is a `fail` too. An engine that is down is unmeasured. This code cannot see the difference, because SQLite runs inside the test. On your engine, sort the errors first. In psycopg, for example, a statement timeout is `QueryCanceled` and a lost connection is `OperationalError`. The first is a kind of the second, so catch the timeout first.
 
@@ -2148,7 +2174,9 @@ from functools import cache
 def pipeline_scores(parents, right_alone):
     """parents: {table: its upstream tables}, with a key for every table, sources too.
     right_alone: {table: True or False when its inputs are right}. Anything else is no verdict."""
-    alone = {t: bool(right_alone[t]) if right_alone.get(t) in (True, False) else None for t in parents}
+    if set(right_alone) - set(parents):
+        raise ValueError(f"not in parents: {set(right_alone) - set(parents)}")
+    alone = {t: {True: True, False: False}.get(right_alone.get(t)) for t in parents}
     @cache                              # without it, a deep graph takes hours
     def right_in_chain(table):
         links = [alone[table], *map(right_in_chain, parents[table])]
@@ -2185,7 +2213,7 @@ If one intermediate table out of six is wrong and two marts depend on it through
 
 ### Testing a lineage agent: break one table on purpose
 
-An agent that searches lineage for the cause of bad data needs cases where the cause is known. Real incidents are poor labels. When three experts marked the failing steps in runs of multi-agent systems, only 16.2% of the marked steps were marked by all three ([arXiv:2603.25001](https://arxiv.org/abs/2603.25001)). So break a copy of your own project, one table at a time, and ask the agent to find the table. Give it a copy without git history and without your list of faults. If not, `git diff` shows the file that you changed, and the agent is `correct` without looking at any data. `classify_blame` separates a near miss from a wrong branch:
+An agent that searches lineage for the cause of bad data needs cases where the cause is known. Real incidents are poor labels. When three experts marked the failing steps in runs of multi-agent systems, only 16.2% of the marked steps were marked by all three ([arXiv:2603.25001](https://arxiv.org/abs/2603.25001)). So break a copy of your own project, one table at a time, and ask the agent to find the table. Give it a copy without git history, without compiled files (`target/` in dbt) and without your list of faults. Then give all files the same time (`find . -type f -exec touch -d 2026-01-01 {} +`). If not, `git diff` or `ls -t` shows the file that you changed, and the agent is `correct` without looking at any data. `classify_blame` separates a near miss from a wrong branch:
 
 | Result | What it tells you | Usual repair |
 |---|---|---|

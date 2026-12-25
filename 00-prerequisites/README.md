@@ -118,8 +118,9 @@ completion = model.generate(prompt + user_message)
 
 # TOKENS: how LLMs measure text length. The old rule of thumb is ~4 characters
 # per token for ordinary English prose. Claude models since Opus 4.7 use a new
-# tokenizer with about 2.5 characters per token, so the same text costs more
-# tokens. Code, JSON and non-English text need even more (often 1.5–3x).
+# tokenizer with about 2.5 characters per token. The same text needs about 30%
+# more tokens than on earlier Claude models, which had about 3.4 characters per
+# token. Code, JSON and non-English text need even more (often 1.5–3x).
 # Source: platform.claude.com/docs/en/about-claude/models/overview
 # Never estimate a bill or a context budget from character counts, and never
 # use a different vendor's tokenizer: tokenization differences depend on the
@@ -365,10 +366,11 @@ test_cases = [
 
 # 3. Define evaluators
 def contains_word(text: str, word: str) -> bool:
-    """Whole words only. "CSS" is in "HTML,CSS", but "4" is not in "14", "4.5", "4,000" or "-4"."""
-    # The rule is stricter next to a digit. \u2212 and \u2013 are the minus sign and the dash
-    # that models often write.
-    before = r"(?<!\w)(?<!\d[.,])(?<![-\u2212\u2013])" if word[:1].isdigit() else r"(?<!\w)"
+    """Whole words only. "CSS" is in "HTML,CSS", but "4" is not in "14", "4.5", ".4", "4,000" or "-4"."""
+    # Models often write \u2212 (minus sign) or \u2013 (dash) for "-".
+    text, word = (re.sub("[\u2212\u2013]", "-", s) for s in (text, word))
+    # The rule is stricter next to a digit. One point in front is a decimal point, "...4" is not.
+    before = r"(?<!\w)(?<!\d,)(?<!(?<!\.)\.)(?<!-)" if word[:1].isdigit() else r"(?<!\w)"
     after = r"(?!\w|[.,]\d)" if word[-1:].isdigit() else r"(?!\w)"
     return bool(re.search(before + re.escape(word) + after, text, re.IGNORECASE))
 
@@ -750,7 +752,7 @@ Now that you understand the foundations, proceed to:
 | **LLM** | Large Language Model (Claude, GPT, Gemini, DeepSeek, Kimi, etc.) |
 | **Prompt** | Instructions/context given to the model |
 | **Completion** | The model's output/response |
-| **Token** | Unit of text. In English prose, about 4 characters on older models and about 2.5 on Claude models since Opus 4.7. Code and non-English text have fewer. Measure, do not estimate |
+| **Token** | Unit of text. In English prose, about 3.4 characters on Claude models before Opus 4.7 and about 2.5 on later ones, so the same text gives about 30% more tokens. Code and non-English text have fewer characters per token. Measure, do not estimate |
 | **Temperature** | Sampling knob supported by some models. **0 is not a determinism guarantee**; several current Claude models reject non-default values (§0.2, Module 15 §15.2) |
 | **Effort** | Separate reasoning-control knob on models that support it. It can change score and cost; record it with a score |
 | **Hallucination** | Model inventing false information |

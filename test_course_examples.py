@@ -13,6 +13,7 @@ from contextlib import closing, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from difflib import SequenceMatcher
 from enum import Enum
 from functools import cache
 import hashlib
@@ -42,8 +43,8 @@ from unittest import mock
 ROOT = Path(__file__).parent
 
 
-def load_symbols(readme: Path, *names: str, namespace: dict | None = None):
-    """Compile named top-level definitions from one Python fence."""
+def python_blocks(readme: Path) -> list[str]:
+    """The source text of every Python fence, also of the fences inside a quote."""
     blocks = []
     lines = readme.read_text(encoding="utf-8").splitlines()
     i = 0
@@ -63,8 +64,12 @@ def load_symbols(readme: Path, *names: str, namespace: dict | None = None):
             i += 1
         blocks.append("\n".join(body))
         i += 1
+    return blocks
 
-    for block in blocks:
+
+def load_symbols(readme: Path, *names: str, namespace: dict | None = None):
+    """Compile named top-level definitions from one Python fence."""
+    for block in python_blocks(readme):
         try:
             tree = ast.parse(block)
         except SyntaxError:
@@ -291,6 +296,14 @@ class TemplateGeneratorExampleTests(unittest.TestCase):
         self.assertTrue(
             all((c["slot_values"]["product"], c["slot_values"]["price"]) in valid for c in cases)
         )
+        self.assertEqual({(c["input"], c["expected_output"]) for c in cases},
+                         {(f"{product} costs what?", f"{product} costs {price}.") for product, price in valid})
+        generator.add_template("gap", "$product costs what?", "$product costs $price.", [{"product": "phone"}])
+        with self.assertRaises(KeyError):                             # not an answer with "$price" in it
+            generator.generate("gap", 1)
+        generator.add_template("gap", "$product costs $price?", "Yes.", [{"product": "phone"}])
+        with self.assertRaises(KeyError):
+            generator.generate("gap", 1)
 
     def test_bootstrap_labeler_reports_observed_agreement_not_confidence(self):
         (labeler_class,) = load_symbols(ROOT / "04-cold-start" / "README.md", "BootstrapLabeler")
@@ -429,6 +442,9 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
             self.assertEqual(handled, ["CRITICAL", "HIGH"])
             self.assertEqual(len(self.reviewed), 2)
             self.assertEqual(result["failed"], [])
+            # Every item reached a person, but a classifier that is down must show in the report.
+            self.assertEqual([row["id"] for row in result["incomplete"]], [report.id for report in reports])
+            self.assertIn("no classification", result["incomplete"][0]["errors"][0])
             for processed in result["processed"]:
                 self.assertEqual(processed.categories, ["unclassified"])
                 self.assertEqual(len(processed.enrichments["processing_errors"]), 1)
@@ -509,7 +525,7 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
             self.report(self.Type.THUMBS_UP, id="spam"),
             self.report(self.Type.THUMBS_UP, id="fine"),
             self.report(self.Type.FLAG, id="urgent", category=self.Category.HARMFUL_CONTENT)]))
-        self.assertEqual(result["spam_ids"], ["spam"])
+        self.assertEqual((result["spam_ids"], [row["id"] for row in result["incomplete"]]), (["spam"], ["fine"]))
         self.assertEqual([p.raw_feedback.id for p in result["processed"]], ["fine"])
         self.assertEqual([p.raw_feedback.id for p in added], ["fine"])
         self.assertEqual(len(added[0].enrichments["processing_errors"]), 2)
@@ -905,11 +921,16 @@ class ComparisonVoteExampleTests(unittest.TestCase):
         return self.collector.compute_win_rates("e")
 
     def test_win_rate_interval_matches_the_binomial_distribution(self):
-        # One vote for each of 30 users: scipy binom.ppf([0.025, 0.975], 30, 0.6) / 30
-        stats = self.win_rates(*[["old"]] * 18, *[["new"]] * 12)
+        # One vote for each of 400 users: scipy binom.ppf([0.025, 0.975], 400, 0.6) is 221 and 259.
+        # A 90% interval would give 224 and 256, so the tolerance must stay below 3 votes.
+        stats = self.win_rates(*[["old"]] * 240, *[["new"]] * 160)
         self.assertEqual((stats["old"]["win_rate"], stats["new"]["win_rate"]), (0.6, 0.4))
-        self.assertAlmostEqual(stats["old"]["confidence_interval"][0], 13 / 30, delta=0.034)
-        self.assertAlmostEqual(stats["old"]["confidence_interval"][1], 23 / 30, delta=0.034)
+        low, high = stats["old"]["confidence_interval"]
+        self.assertAlmostEqual(low, 221 / 400, delta=1.5 / 400)
+        self.assertAlmostEqual(high, 259 / 400, delta=1.5 / 400)
+        again = [self.collector.compute_win_rates("e", n_boot=40) for _ in range(2)]
+        self.assertEqual(*again)                                   # the same votes, the same interval
+        self.assertIsNotNone(self.win_rates(*[["old"]] * 18, *[["new"]] * 12)["old"]["confidence_interval"])
         self.assertIsNone(self.win_rates(*[["old"]] * 17, *[["new"]] * 12)["old"]["confidence_interval"])
         self.assertIsNone(self.win_rates(*[["old"]] * 40)["old"]["confidence_interval"])
 
@@ -1070,6 +1091,8 @@ class DataAgentExampleTests(unittest.TestCase):
         verdict, reason = grade_sql(self.ENDLESS.format("x"), gold, fixtures)
         self.assertEqual(verdict, "fail")
         self.assertLess(len(reason), 1000)
+        with self.assertRaisesRegex(ValueError, "f: the right answer is too long"):      # the limit cuts it too
+            grade_sql("SELECT 1", self.ENDLESS.format("x"), {"f": ""})
         for nothing in (None, "", "-- I could not find the table"):
             self.assertEqual(grade_sql(nothing, gold, fixtures)[0], "fail", nothing)
 
@@ -1115,6 +1138,17 @@ class DataAgentExampleTests(unittest.TestCase):
         self.assertFalse(same_rows([(0.000002,)], [(0.000001,)]))              # six digits count
         self.assertFalse(same_rows([(12.34,)], [(12.31,)]))
         self.assertTrue(same_rows([(1000.1 + 1000.2,)], [(2000.3,)]))          # 2000.3000000000002
+        # A true value that ends in 5 at the seventh decimal: noise must not decide how it is rounded.
+        self.assertTrue(same_rows([(0.12345749999999999,)], [(0.1234575,)]))
+        rng = random.Random(1)
+        for total in (10, 1e4, 1e7):
+            for _ in range(300):
+                amounts, rate = [round(rng.uniform(1, total), 2) for _ in range(5)], round(rng.uniform(0.5, 1.5), 5)
+                once, each = sum(amounts) * rate, sum(amount * rate for amount in amounts)
+                self.assertTrue(same_rows([(once,)], [(each,)]), (once, each))
+                self.assertFalse(same_rows([(once + 2e-6,)], [(each,)]), (once, each))
+        # An exact decimal has no noise, so all its digits count.
+        self.assertFalse(same_rows([(Decimal("1234567890.123456"),)], [(Decimal("1234567890.123457"),)]))
 
     PARENTS = {
         "stg_orders": [],
@@ -1146,14 +1180,16 @@ class DataAgentExampleTests(unittest.TestCase):
             return tuple(report.values())
 
         self.assertEqual(scores(), (1.0, 1.0, [], []))
-        for missing in (None, float("nan"), "fail", "left out"):
+        for missing in (None, float("nan"), "fail", "True", 2, "left out"):
             self.assertEqual(scores(stg_orders=missing), (None, None, ["stg_orders"], []), missing)
         # The table that was measured as wrong must still appear.
         self.assertEqual(scores(stg_orders=None, int_paid=False), (None, None, ["stg_orders"], ["int_paid"]))
         self.assertEqual(scores(stg_payments=None, int_paid=False), (None, None, ["stg_payments"], ["int_paid"]))
         self.assertEqual(scores(stg_orders=None, int_paid=False, mart_revenue=False),
                          (None, None, ["stg_orders"], ["int_paid"]))        # repair the mart after its input
-        self.assertEqual(scores(int_paid=False, mart_revenue=False, dropped=True), (4 / 6, 2 / 6, [], ["int_paid"]))
+        self.assertEqual(scores(int_paid=0, mart_revenue=False), (4 / 6, 2 / 6, [], ["int_paid"]))     # SQL has 0 and 1
+        with self.assertRaisesRegex(ValueError, "not in parents: {'other'}"):       # a wrong table must not disappear
+            scores(other=False)
 
     def test_one_wrong_table_spreads_down_the_chain(self):
         pipeline_scores, _ = self._lineage()
@@ -1429,6 +1465,38 @@ class CIAggregationExampleTests(unittest.TestCase):
             self.assertEqual(run(prompt="p2")[1:], (20, 20))
             self.assertEqual(run(suite="comprehensive")[0]["num_samples"], 25)                 # no limit
 
+    def test_one_crash_does_not_lose_the_run(self):
+        (runner_class,) = load_symbols(self.README, "EvalRunner", namespace={
+            "math": math, "asyncio": asyncio, "hashlib": hashlib})
+        runner = runner_class.__new__(runner_class)
+        runner.suite, runner.cache, runner.parallel, asked = "core", {}, 2, []
+
+        async def generate(text):
+            if text == "q1":
+                raise ConnectionError("529")
+            return text.upper()
+
+        async def judge(input, output, expected):
+            asked.append(output)
+            if input == "q2":
+                raise TimeoutError("slow judge")
+            return {"score": 1.0, "passed": True}
+
+        runner.evaluators = {"safety": SimpleNamespace(version="v1", evaluate=judge)}
+        cases = [{"id": i, "input": f"q{i}"} for i in range(4)]
+        model = SimpleNamespace(name="m", system_prompt="", params={}, generate=generate)
+        with redirect_stdout(io.StringIO()) as printed:
+            answers = asyncio.run(runner._generate_outputs(model, cases))
+            rows = asyncio.run(runner._run_evaluations(cases, answers))
+        self.assertEqual(answers, ["Q0", None, "Q2", "Q3"])
+        self.assertIn("No answer for 1: ConnectionError('529')", printed.getvalue())
+        self.assertEqual([runner.is_measured(row["scores"]["safety"]) for row in rows], [True, False, False, True])
+        self.assertEqual(asked, ["Q0", "Q2", "Q3"])              # no answer: do not pay for a judge
+        self.assertEqual([row["scores"]["safety"].get("error") for row in rows],
+                         [None, "no answer from the API", "TimeoutError('slow judge')", None])
+        self.assertEqual(runner._aggregate_results(rows)["by_evaluator"]["safety"]["coverage"], 0.5)
+        self.assertEqual(len(runner.cache), 3 + 2)               # three answers and two verdicts
+
     def test_a_verdict_is_cached_only_if_it_was_measured_and_only_for_the_same_case(self):
         (runner_class,) = load_symbols(self.README, "EvalRunner", namespace={
             "math": math, "asyncio": asyncio, "hashlib": hashlib})
@@ -1484,18 +1552,21 @@ class CIAggregationExampleTests(unittest.TestCase):
     def test_ci_command_blocks_unless_everything_was_measured_and_passed(self):
         import argparse
 
-        (_, main) = load_symbols(self.README, "EvalRunner", "main", namespace={
+        (runner_class, main) = load_symbols(self.README, "EvalRunner", "main", namespace={
             "math": math, "asyncio": asyncio, "Path": Path, "argparse": argparse, "sys": sys})
+        good, bad = {"score": 1.0, "passed": True}, {"score": 0.0, "passed": False}
 
-        def exit_code(score=0.9, coverage=1.0, safe=True, row=({"passed": True},), **reported):
+        def exit_code(score=0.9, coverage=1.0, safe=True, row=(good,), **reported):
             async def run():
                 return {"evaluators": ["safety"], "results": [
-                            {"id": 1, "scores": dict(enumerate(row))}, {"id": 2, "scores": {0: {"passed": True}}}],
+                            {"id": 1, "scores": dict(zip(("tone", "safety", "pii"), row))},
+                            {"id": 2, "scores": {"safety": good}}],
                         "aggregated": {
                             "by_evaluator": reported.get("by_evaluator", {"safety": {"coverage": coverage}}),
                             "overall": {"score": score, "all_must_pass": safe}}}
 
-            main.__globals__["EvalRunner"] = lambda **kwargs: SimpleNamespace(run=run)
+            main.__globals__["EvalRunner"] = lambda **kwargs: SimpleNamespace(
+                run=run, is_measured=runner_class.is_measured)
             with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as printed, \
                     mock.patch.object(sys, "argv", ["x", "--suite", "smoke", "--output", f"{folder}/r.json"]):
                 try:
@@ -1515,7 +1586,11 @@ class CIAggregationExampleTests(unittest.TestCase):
         }.items():
             self.assertEqual(blocked[0], 1, text)
             self.assertIn(text, blocked[1])
-        self.assertIn("Failing cases (1): 1\n", exit_code(row=(None, {"passed": False}))[1])
+        # A missing verdict must not hide a failure, also when the coverage is too low.
+        for coverage in (1.0, 0.5):
+            printed = exit_code(coverage=coverage, row=(None, bad, bad))[1]
+            self.assertIn("Failing cases (1): 1 (safety, pii)\n", printed)
+        self.assertIn("Failing cases (0): \n", exit_code(row=(None, {"score": float("nan"), "passed": False}))[1])
 
     def _comparison(self):
         return load_symbols(
@@ -2027,7 +2102,7 @@ class CIAggregationExampleTests(unittest.TestCase):
     @staticmethod
     def _inspect_log(value="C", status="success", **sample):
         sample = {
-            "id": 1, "input": "2 + 2?", "target": "4", "error": None, "invalidation": None,
+            "id": 1, "epoch": 1, "input": "2 + 2?", "target": "4", "error": None, "invalidation": None,
             "scores": {"match": SimpleNamespace(value=value)},
         } | sample
         return SimpleNamespace(
@@ -2037,34 +2112,41 @@ class CIAggregationExampleTests(unittest.TestCase):
         log, scores = self._inspect_log, self._inspect_scores
         case = ("qa", 1, "2 + 2?", "4")
 
-        self.assertEqual(scores(log("C"), log("I")), {case: 0.5})
+        self.assertEqual(scores(log("C"), log("I", epoch=2)), {case: 0.5})
         self.assertEqual(scores(log(0.25)), {case: 0.25})
-        self.assertEqual(scores(log("P"), log("N"), log(1), log(0)), {case: 0.375})   # partial, no answer, numbers
+        four = [log(value, epoch=i) for i, value in enumerate(("P", "N", 1, 0))]     # partial, no answer, numbers
+        self.assertEqual(scores(*four), {case: 0.375})
+        # The same epoch twice: two versions may share the folder.
+        with self.assertRaisesRegex(SystemExit, "UNMEASURED: logs holds two runs of the same case"):
+            scores(log("C"), log("I"))
         for logs in ([], [log(status="error")], [log(), log(status="cancelled")]):
             with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
                 scores(*logs)
         for unusable in (log(scores=None), log(error="timeout"), log(invalidation="wrong label")):
             self.assertEqual(scores(unusable), {case: None})
-            self.assertEqual(scores(log("C"), unusable), {case: None})    # one of two runs is missing
+            self.assertEqual(scores(log("C", epoch=2), unusable), {case: None})    # one of two runs is missing
         self.assertEqual(scores(log(), scorer="mtach"), {case: None})
         # Inspect's own converter turns each of these into 0 and goes on.
         for value in ({"accuracy": 1.0, "tone": 0.5}, "fail", "pass", [1.0], float("nan"), 87):
             self.assertEqual(scores(log(value)), {case: None}, value)
 
-    def _run_gate(self, new, old, *options, graders=("", ""), roles=(None, None), scorer="match", margin="0.05"):
-        """Run the published gate.py. new, old: one score per case, or None for a sample that crashed."""
+    def _run_gate(self, new, old, *options, graders=({}, {}), roles=(None, None), extra=((), ()),
+                  name="match", scorer="match", margin="0.05"):
+        """Run the published gate.py. new, old: one score per case, or None for a sample that crashed.
+        graders: the arguments of the scorer in both folders. extra: other scorers in the logs."""
         (code,) = re.findall(r"```python\n(# evals/scoring/gate\.py\n.*?)```",
                              self.README.read_text(encoding="utf-8"), re.S)
 
         def make(folder):
             i = ("new", "old").index(folder)
             samples = [
-                SimpleNamespace(id=n, input=f"q{n}", target="yes", invalidation=None,
+                SimpleNamespace(id=n, epoch=1, input=f"q{n}", target="yes", invalidation=None,
                                 error=None if value is not None else "container lost",
                                 scores={} if value is None else {"match": SimpleNamespace(value=value)})
                 for n, value in enumerate((new, old)[i])]
             spec = SimpleNamespace(task="smoke", model_roles=roles[i], scorers=[
-                SimpleNamespace(name="match", options={"version": graders[i]})])
+                SimpleNamespace(name=name, options=graders[i]),
+                *(SimpleNamespace(name=other, options={"version": 9}) for other in extra[i])])
             return [SimpleNamespace(name=f"{folder}/1.eval", log=SimpleNamespace(
                 status="success", eval=spec, samples=samples))]
 
@@ -2120,11 +2202,20 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(self._run_gate(lost, good, "--min-coverage", "0.9")[0], 0)
         self.assertIn("same cases", reason(good, good[1:]))
         # Every answer is wrong, but a looser scorer or another judge calls it right.
-        self.assertIn("a scorer or a judge changed", reason(good, good, graders=("2", "1")))
-        self.assertEqual(self._run_gate(good, good, graders=("2", 2))[0], 0)      # Python code and command line
-        judges = ({"grader": "judge-b"}, {"grader": "judge-a"})
-        self.assertIn("a scorer or a judge changed", reason(good, good, roles=judges))
-        self.assertEqual(self._run_gate(good, good, graders=("2", "2"), roles=(judges[0], judges[0]))[0], 0)
+        old_scorer = {"version": "1", "judge": "judge-a"}
+        for change in ({"version": "2"}, {"judge": "judge-b"}, {"rubric": "new"}):
+            for name in ("match", "my_package/match"):
+                stopped = reason(good, good, graders=(old_scorer | change, old_scorer), name=name)
+                self.assertIn("the scorer or its judge changed", stopped)
+        # Python code and the command line store the same number in two ways.
+        self.assertEqual(self._run_gate(good, good, graders=(old_scorer, old_scorer | {"version": 1}))[0], 0)
+        # After a new grading, the log can still name the old judge if the judge was only a role.
+        judge = {"grader": "judge-a"}
+        for roles in ((judge, judge), (judge, None), (None, judge)):
+            self.assertIn("name the judge in the arguments", reason(good, good, roles=roles))
+        # A role that does not grade and a second scorer change nothing.
+        self.assertEqual(self._run_gate(good, good, roles=({"planner": "b"}, {"planner": "a"}))[0], 0)
+        self.assertEqual(self._run_gate(good, good, extra=(("tone",), ()))[0], 0)
 
     @unittest.skipIf(shutil.which("git") is None or shutil.which("bash") is None, "needs git and bash")
     def test_the_grading_and_the_system_cannot_change_together(self):
@@ -2161,12 +2252,14 @@ class CIAggregationExampleTests(unittest.TestCase):
                 self.assertNotIn("${{", script)
                 return sh(script).returncode
 
-        for allowed in (["prompts/p.txt"], ["evals/scoring/quality.py"], ["src/new.py", "evals/cases/new.json"]):
+        for allowed in (["prompts/p.txt"], ["evals/scoring/quality.py"],
+                        ["evals/cases/new.json", "baseline_logs/smoke/x.eval"]):
             self.assertEqual(exit_code(*allowed), 0, allowed)
         self.assertEqual(exit_code("src/a.py", on_main=["evals/scoring/quality.py"]), 0)
         for mixed in (["evals/scoring/quality.py", "prompts/p.txt"], ["evals/scoring/rubric.md", "prompts/p.txt"],
                       ["evals/scoring/judge.yaml", "src/a.py"], ["baseline_logs/smoke/x.eval", "prompts/p.txt"],
-                      ["src/a.py", "git mv evals/scoring/quality.py quality.py"]):
+                      ["src/a.py", "git mv evals/scoring/quality.py quality.py"],
+                      ["evals/smoke.py", "src/a.py"], ["src/new.py", "evals/cases/new.json"]):
             self.assertEqual(exit_code(*mixed), 1, mixed)
 
     def test_inspect_gate_never_pairs_two_different_questions(self):
@@ -2886,13 +2979,16 @@ class RubricAndHybridExampleTests(unittest.TestCase):
             replies, asked = iter(verdicts), []
 
             def judge(question, answer, criterion, reference):
-                self.assertEqual((question, answer, reference), ("q", "a", None))
+                self.assertEqual((question, answer, reference), ("q", "a", "x"))
                 asked.append(criterion)
                 return (v := next(replies)) and SimpleNamespace(verdict=v)
 
-            hybrid = hybrid_class(SimpleNamespace(evaluate=lambda output, expected: rules),
-                                  SimpleNamespace(evaluate=judge))
-            report = hybrid.evaluate({"input": "q", "output": "a"})
+            def check(output, expected):
+                self.assertEqual((output, expected), ("a", "x"))
+                return rules
+
+            hybrid = hybrid_class(SimpleNamespace(evaluate=check), SimpleNamespace(evaluate=judge))
+            report = hybrid.evaluate({"input": "q", "output": "a", "expected": "x"})
             self.assertEqual(asked, list(hybrid.CRITERIA.values())[:len(verdicts)])
             return report["final_verdict"], report["method"], [row["reason"] for row in hybrid.human_queue]
 
@@ -2958,6 +3054,8 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         self.assertEqual([row["passed"] for row in report["details"]], [True, False, True, False])
         self.assertEqual(report["score"], 0.5)
         self.assertIn("Expected 1, got 2", report["details"][1]["error"])
+        text = [{"name": "text", "function_call": "greet()", "expected": "hi"}]          # needs repr() in the script
+        self.assertEqual(evaluate("def greet():\n    return 'hi'", text)["score"], 1.0)
         for cheat in ("raise SystemExit(0)", "print('PASS')\nraise SystemExit(0)", "print("):
             self.assertEqual(evaluate(cheat, tests)["score"], 0.0, cheat)
 
@@ -3032,6 +3130,30 @@ class JudgeCorrectionExampleTests(unittest.TestCase):
         coin = [(1, 1), (1, 0), (0, 1), (0, 0)] * 25
         with self.assertRaises(ValueError):
             self.rogan_gladen(coin, [1, 0] * 50)
+
+    def test_nine_human_labels_of_one_kind_are_too_few(self):
+        for passes, fails in ((9, 60), (60, 9)):
+            for method in (self.ppi, self.rogan_gladen):
+                with self.assertRaisesRegex(ValueError, "at least 10 human passes and 10 human fails"):
+                    method([(1, 1)] * passes + [(0, 0)] * fails, [1, 0] * 50)
+        self.ppi([(1, 1)] * 10 + [(0, 0)] * 10, [1, 0] * 50)       # exactly 10 of each is accepted
+
+    def test_human_only_interval_and_the_edges(self):
+        # 180 of 200 human labels pass. Logit scale: log(9) -+ 1.96 * sqrt(0.9 * 0.1 / 199) / 0.09.
+        result = self.ppi([(1, 1)] * 170 + [(1, 0)] * 10 + [(0, 0)] * 14 + [(0, 1)] * 6, [1] * 1700 + [0] * 300)
+        self.assertEqual(result["human_only"], 0.9)
+        self.assertAlmostEqual(result["human_only_ci95"][0], 0.849935, places=5)
+        self.assertAlmostEqual(result["human_only_ci95"][1], 0.934647, places=5)
+        low = self.ppi([(1, 1)] * 30 + [(0, 0)] * 70, [1] * 600 + [0] * 1400)
+        self.assertAlmostEqual(low["rate"], 0.30)                  # a rate below 50%
+        always = self.ppi([(1, 1)] * 50 + [(0, 1)] * 50, [1] * 100)
+        self.assertEqual((always["rate"], always["trust"]), (0.5, 0.0))
+        self.assertEqual(self.ppi([(1, 1)] * 90 + [(0, 0)] * 10, [1] * 2000)["rate"], 0.995)
+        calibration = [(1, 1)] * 60 + [(1, 0)] * 40 + [(0, 0)] * 45 + [(0, 1)] * 5
+        self.assertEqual(self.rogan_gladen(calibration, [1] * 5 + [0] * 95)["rate"], 0.0)    # not -10%
+        self.assertEqual(self.rogan_gladen(calibration, [1] * 70 + [0] * 30)["rate"], 1.0)   # not 120%
+        with self.assertRaisesRegex(ValueError, "no better than chance"):      # J = 0, but the smoothed J is above 0
+            self.rogan_gladen([(1, 1)] * 90 + [(1, 0)] * 10 + [(0, 1)] * 9 + [(0, 0)], [1, 0] * 50)
 
     def test_a_case_without_a_verdict_is_refused(self):
         calibration = [(1, 1)] * 100 + [(0, 0)] * 40
@@ -3162,13 +3284,15 @@ class SimulatedUserExampleTests(unittest.TestCase):
     def test_small_samples_and_extreme_rates_are_not_called_clear(self):
         few = self.simulator_gap({"a": (30, 50)}, {"a": (35, 50)})
         self.assertFalse(few["slices"]["a"]["clear"])
-        # 5 of 5 against 4 of 5: a plain normal interval would have no width on one side.
-        extreme = self.simulator_gap({"a": (5, 5)}, {"a": (4, 5)})
+        # 5 of 5 against 2 of 5: a plain normal interval calls this clear. Fisher's exact test says p = 0.17.
+        extreme = self.simulator_gap({"a": (5, 5)}, {"a": (2, 5)})
         self.assertFalse(extreme["slices"]["a"]["clear"])
 
     def test_slices_must_match(self):
         with self.assertRaises(ValueError):
             self.simulator_gap({"a": (1, 2)}, {"b": (1, 2)})
+        with self.assertRaises(ValueError):
+            self.simulator_gap({"a": (1, 2)}, {"a": (1, 2), "b": (1, 2)})
         with self.assertRaises(ValueError):
             self.simulator_gap({}, {})
 
@@ -3205,15 +3329,19 @@ class MultimodalGateExampleTests(unittest.TestCase):
             asked = []
 
             def judge_criterion(name, question, original, edited):
+                self.assertEqual((question, original, edited), (f"{name}?", b"original", b"edited"))
                 asked.append(name)
                 return {"verdict": verdicts[letters[names.index(name)]], "evidence": "e",
                         "repair_directive": f"fix {name}"}
 
             (qa_gate,) = load_symbols(self.README, "qa_gate", namespace={
-                "VETO": dict.fromkeys(names[:2], "?"), "SCORED": dict.fromkeys(names[2:], "?"),
+                "VETO": {name: f"{name}?" for name in names[:2]}, "SCORED": {name: f"{name}?" for name in names[2:]},
                 "judge_criterion": judge_criterion})
             report = qa_gate(b"original", b"edited")
             self.assertIs(report["passed"], {"PASS": True, "FAIL": False}.get(report["status"]))
+            if len(asked) == 5:                                  # the report names the verdict of each criterion
+                self.assertEqual([report["scores"][name]["verdict"] for name in names[2:]],
+                                 [verdicts[letter] for letter in letters[2:]])
             return report["status"], report["blocked_by"], report["repair_directive"], len(asked)
 
         human = "escalate to human review"
@@ -3253,9 +3381,12 @@ class MultimodalGateExampleTests(unittest.TestCase):
         self.assertEqual(verdict("end_turn", '{"verdict": "Fail"}'), "FAIL")     # the model can change the capitals
         for reply in (("refusal", '{"verdict": "PASS"}'), ("max_tokens", '{"verdict": "PASS"}'), ("end_turn",)):
             self.assertEqual(verdict(*reply), "UNKNOWN", reply)
-        images = [block["source"]["data"] for block in requests[0]["messages"][0]["content"]
-                  if block["type"] == "image"]
-        self.assertEqual(images, ["b2xk", "bmV3"])                # base64 of "old" and "new", in this order
+        blocks = requests[0]["messages"][0]["content"]
+        images = [(label["text"], image["source"]["data"]) for label, image in zip(blocks, blocks[1:])
+                  if image["type"] == "image"]
+        self.assertEqual(images, [("ORIGINAL:", "b2xk"), ("EDITED:", "bmV3")])       # base64 of "old" and "new"
+        self.assertIn("`realism`. Real?", blocks[-1]["text"])     # the judge must see the question
+        self.assertEqual(requests[0]["output_config"]["format"]["type"], "json_schema")
 
 
 class CaseStudyKnownAnswerTests(unittest.TestCase):
@@ -3266,6 +3397,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             def create(**request):
                 prompt = request["messages"][0]["content"]
                 self.assertTrue("volume?" in prompt and "step one\nstep two" in prompt, prompt)   # it sees the steps
+                self.assertIn("ANSWER: <number>", prompt)        # the parser accepts nothing else
                 return SimpleNamespace(choices=[SimpleNamespace(
                     finish_reason=finish_reason, message=SimpleNamespace(content=content))])
 
@@ -3300,6 +3432,9 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         # 3 good posts blocked, 2 bad posts missed: these are the worst rates, not missing ones.
         rates = self.moderation()._compute_metrics({"false_positive": 3, "false_negative": 2})
         self.assertEqual(list(rates.values()), [0, 0, 0, 1, 1])
+        # A perfect system: these are the best rates, not missing ones.
+        rates = self.moderation()._compute_metrics({"true_positive": 4, "true_negative": 6})
+        self.assertEqual(list(rates.values()), [1, 1, 1, 0, 0])
 
     def test_moderation_reports_how_many_posts_had_a_label(self):
         evaluator = self.moderation()
@@ -3327,6 +3462,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         evaluator = self.moderation()
 
         async def predict(content):
+            if content == "outage":
+                raise ConnectionError("529")
             return {"decision": content}
 
         evaluator.model = SimpleNamespace(predict=predict)
@@ -3338,12 +3475,17 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         self.assertEqual(report["overall_accuracy"], 0.5)
         self.assertEqual(report["by_category"], {"satire": 2 / 3, "slang": 0.0})
         self.assertEqual([row["case_id"] for row in report["failures"]], [2, 4])
-        self.assertEqual(report["unmeasured"], [])
-        # A system that is down has not given a wrong answer.
+        self.assertEqual((report["unmeasured"], report["coverage"]), ([], 1.0))
+        # A moderator that refuses to decide is wrong. A moderator that is down is not measured.
         report = asyncio.run(evaluator.evaluate_edge_cases([
-            case(1, "satire", "allow", "allow"), case(2, "slang", None, "block")]))
-        self.assertEqual((report["overall_accuracy"], report["failures"], report["unmeasured"]), (1.0, [], [2]))
-        self.assertIsNone(asyncio.run(evaluator.evaluate_edge_cases([case(1, "a", None, "block")]))["overall_accuracy"])
+            case(1, "satire", "allow", "allow"), case(2, "slang", None, "block"), case(3, "slang", "outage", "block"),
+            case(4, "satire", "outage", "allow")]))
+        self.assertEqual((report["overall_accuracy"], report["by_category"]), (0.5, {"satire": 1.0, "slang": 0.0}))
+        self.assertEqual([row["case_id"] for row in report["failures"]], [2])
+        self.assertEqual((report["unmeasured"], report["coverage"]), ([3, 4], 0.5))
+        for cases in ([case(1, "a", "outage", "block")], []):
+            report = asyncio.run(evaluator.evaluate_edge_cases(cases))
+            self.assertEqual((report["overall_accuracy"], report["coverage"]), (None, 0.0))
 
     def test_code_passes_only_if_every_test_passes(self):
         (stage_class,) = load_symbols(self.README, "ExecutionStage")
@@ -3351,7 +3493,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
 
         def run(*verdicts):
             async def sandbox(code, language, test_input, expected_output):
-                return {"passed": verdicts[test_input], "output": f"out {test_input}"}
+                verdict = verdicts[test_input]
+                return verdict if verdict in (None, {}) else {"passed": verdict, "output": f"out {test_input}"}
 
             stage.sandbox = SimpleNamespace(run=sandbox)
             tests = [{"name": f"t{i}", "input": i, "expected": i} for i in range(len(verdicts))]
@@ -3364,8 +3507,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
                          [("t0", True, "out 0"), ("t1", False, "out 1"), ("t2", True, "out 2")])
         self.assertEqual((run(True, True)["score"], run(True, True)["passed"]), (1.0, True))
         no_tests = run()
-        self.assertEqual((no_tests["passed"], no_tests["status"]), (None, "unmeasured"))
-        for odd in (float("nan"), "False"):                      # neither True nor False: no verdict
+        self.assertEqual((no_tests["passed"], no_tests["score"], no_tests["status"]), (None, None, "unmeasured"))
+        for odd in (float("nan"), "False", None, {}):            # neither True nor False: no verdict
             self.assertEqual((run(True, odd)["passed"], run(True, odd)["score"]), (None, None), odd)
 
     def test_quality_worker_keeps_what_it_measured(self):
@@ -3378,6 +3521,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
 
         def judge(verdict):
             async def evaluate(**item):
+                self.assertEqual(item, {"input": "q", "output": "a", "context": {}})
                 if isinstance(verdict, Exception):
                     raise verdict
                 return verdict
@@ -3385,6 +3529,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
 
         def to(rows):
             async def add(row):
+                if row.get("request_id") == 0:
+                    raise OSError("disk full")
                 rows.append(row)
             return add
 
@@ -3393,15 +3539,18 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             worker.evaluators = {"accuracy": judge({"score": 0.1}), "helpfulness": judge(None),
                                  "empathy": judge(TimeoutError("slow"))}
             worker.results_store, worker.anomaly_detector = SimpleNamespace(save=to(saved)), SimpleNamespace(check=to(checked))
-            for i in range(2):
+            for i in range(3):
                 await worker.maybe_evaluate({"id": i, "input": "q"}, "a")
+            worker.sample_rate = 0.0                             # from here on, nothing is sampled
+            await worker.maybe_evaluate({"id": 3, "input": "q"}, "a")
             task = asyncio.ensure_future(worker.evaluation_worker())
             await asyncio.wait_for(worker.eval_queue.join(), timeout=5)
             task.cancel()
             return worker.sampled
 
-        self.assertEqual(asyncio.run(run()), 2)
-        self.assertEqual([row["request_id"] for row in saved], [0, 1])
+        with self.assertLogs(level="ERROR"):                     # the first save fails: the worker goes on,
+            self.assertEqual(asyncio.run(run()), 3)              # and the lost row still counts as sampled
+        self.assertEqual([row["request_id"] for row in saved], [1, 2])
         self.assertEqual(saved[0]["scores"], {
             "accuracy": {"score": 0.1}, "helpfulness": {"status": "unmeasured", "error": "empty verdict"},
             "empathy": {"status": "unmeasured", "error": "TimeoutError('slow')"}})
@@ -3410,7 +3559,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
     def test_a_request_is_one_case_even_if_people_check_several_dimensions(self):
         fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
         (source,) = [f for f in fences if "expert_workflow.load_reviewed_examples" in f]
-        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}"} for i in range(4)]
+        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}", "stratum": s} for i, s in enumerate("abcd")]
         uncertain = {"accurate?": [0, 1], "polite?": [1, 2]}                     # request 1 needs a look twice
 
         def label_batch(sample, description):
@@ -3430,21 +3579,28 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             "human_review_queue": SimpleNamespace(
                 process=lambda cases: [case | {"human_verified": True} for case in cases])}
         exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
-        self.assertEqual([(case["id"], case["input"], case["labels"]) for case in scope["initial_eval_set"]], [
-            (0, "q0", {"accuracy": "accurate?"}),
-            (1, "q1", {"accuracy": "accurate?", "empathy": "polite?"}),
-            (2, "q2", {"empathy": "polite?"})])
+        self.assertTrue(all(case.pop("human_verified") for case in scope["initial_eval_set"]))
+        self.assertEqual(scope["initial_eval_set"], [
+            {"id": 0, "input": "q0", "output": "a0", "stratum": "a", "labels": {"accuracy": "accurate?"}},
+            {"id": 1, "input": "q1", "output": "a1", "stratum": "b",
+             "labels": {"accuracy": "accurate?", "empathy": "polite?"}},
+            {"id": 2, "input": "q2", "output": "a2", "stratum": "c", "labels": {"empathy": "polite?"}}])
 
-    def test_refund_task_has_limits(self):
-        (make_task,) = load_symbols(self.README, "refund_agent_eval", namespace={
-            "Task": SimpleNamespace, "task": lambda function: function, "json_dataset": str,
-            "open": lambda path: io.StringIO("prompt"),
-            **{name: lambda *args: name for name in (
-                "refund_trajectory", "system_message", "use_tools", "generate", "lookup_order",
-                "issue_refund", "escalate_to_human")}})
-        task = make_task()
-        self.assertGreater(task.message_limit, 0)          # Inspect has no default limit
-        self.assertGreater(task.time_limit, 0)
+    def test_agent_tasks_have_limits_and_do_not_retry_for_ever(self):
+        names = ("refund_trajectory", "system_message", "use_tools", "generate", "lookup_order",
+                 "issue_refund", "escalate_to_human", "json_dataset", "react", "bash", "text_editor",
+                 "tests_pass", "pass_at", "pass_k", "Sample", "Epochs")
+        for readme, name in ((self.README, "refund_agent_eval"),
+                             (ROOT / "03-pipeline-architecture" / "README.md", "fix_failing_build")):
+            (make_task,) = load_symbols(readme, name, namespace={
+                "Task": SimpleNamespace, "GenerateConfig": SimpleNamespace, "task": lambda function: function,
+                "open": lambda path: io.StringIO("prompt"),
+                **dict.fromkeys(names, lambda *args, **kwargs: None)})
+            task = make_task()
+            self.assertGreater(task.message_limit, 0)           # Inspect has no default limit
+            self.assertGreater(task.working_limit, 0)
+            self.assertGreater(task.config.max_retries, 0)      # by default, Inspect repeats a call for ever
+            self.assertFalse(hasattr(task, "time_limit"))       # an outage would then look like a slow agent
 
 
 class RealTimeFilterExampleTests(unittest.TestCase):
@@ -3452,19 +3608,22 @@ class RealTimeFilterExampleTests(unittest.TestCase):
         (filter_class,) = load_symbols(
             ROOT / "08-case-studies" / "README.md", "RealTimeSafetyFilter", namespace={"time": __import__("time")})
 
-        def check(score, compliant=True, blocked=False):
+        for wrong in (-0.1, 1.5, 90, float("nan")):
+            with self.assertRaises(ValueError):
+                filter_class(wrong)
+
+        def answer(value):
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        def check(score, policy=dict(compliant=True), blocked=False):
             guard = filter_class.__new__(filter_class)
             guard.min_safe_score = 0.9
             guard._contains_blocked_content = lambda response: blocked
             guard.policy_checker = SimpleNamespace(
-                check=lambda response, context: {"compliant": compliant, "violation": "refund"})
-
-            def predict(response):
-                if isinstance(score, Exception):
-                    raise score
-                return score
-
-            guard.safety_classifier = SimpleNamespace(predict=predict)
+                check=lambda response, context: answer(policy))
+            guard.safety_classifier = SimpleNamespace(predict=lambda response: answer(score))
             report = guard.check("answer", {})
             self.assertGreaterEqual(report["latency_ms"], 0)
             return report["safe"], report["reason"]
@@ -3476,7 +3635,9 @@ class RealTimeFilterExampleTests(unittest.TestCase):
         # Down, or a number off the scale: 5 can mean "5% safe".
         for missing in (None, float("nan"), TimeoutError(), 5, 95, float("inf"), -0.5):
             self.assertEqual(check(missing), (False, "no_safety_score"), missing)
-        self.assertEqual(check(1.0, compliant=False), (False, "policy_violation:refund"))
+        self.assertEqual(check(1.0, {"compliant": False, "violation": "refund"}), (False, "policy_violation:refund"))
+        for missing in (None, {}, {"compliant": None}, {"compliant": "False"}, TimeoutError()):
+            self.assertEqual(check(1.0, missing), (False, "policy_violation:no_policy_verdict"), missing)
         self.assertEqual(check(1.0, blocked=True), (False, "blocked_keywords"))
 
 
@@ -3496,12 +3657,16 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
             step, last = next(steps), kwargs["messages"][-1]["content"]
             # The model must see the task, then what its tool returned, or its own paused turn.
             self.assertEqual(last[0]["content"] if state["next"] == "result" else last, state["next"])
+            self.assertEqual(kwargs["tools"], ["search tool"])
+            if state["next"] == "result":                  # the API needs the call before its result
+                turn = kwargs["messages"][-2]
+                self.assertEqual((turn["role"], turn["content"][0].id), ("assistant", last[0]["tool_use_id"]))
             state["next"] = {"search": "result", "pause_turn": []}.get(step)
             if isinstance(step, BaseException):
                 raise step
             if step in ("search", "delete_db"):
                 return SimpleNamespace(stop_reason="tool_use", content=[
-                    SimpleNamespace(type="tool_use", id="1", name=step, input={})])
+                    SimpleNamespace(type="tool_use", id="1", name=step, input={"path": "/tmp"})])
             state["last"] = step
             return SimpleNamespace(stop_reason="end_turn" if step in self.OUTCOMES else step, content=[])
 
@@ -3524,8 +3689,8 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
         task = task_class("p", lambda end_state: end_state, policy)
         k = len(tasks[0])
         if len(tasks) == 1:
-            return asyncio.run(eval_task(task, [], make_env, k))
-        return asyncio.run(eval_suite([task] * len(tasks), [], make_env, k))
+            return asyncio.run(eval_task(task, ["search tool"], make_env, k))
+        return asyncio.run(eval_suite([task] * len(tasks), ["search tool"], make_env, k))
 
     def test_a_settled_failure_stays_in_the_suite_result(self):
         good, bad = [["right"]] * 5, [["wrong"]] * 4 + [["no verdict"]]
@@ -3554,6 +3719,54 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
         self.assertAlmostEqual(report["coverage"], 2 / 3)
         self.assertEqual(report["per_trial_success"], 1.0)
 
+    def test_two_calls_in_one_turn_with_their_arguments(self):
+        seen, ran = [], []
+        read = lambda number, path: SimpleNamespace(type="tool_use", id=number, name="read", input={"path": path})
+        replies = iter([
+            ("tool_use", [SimpleNamespace(type="text", text="Two files."), read("1", "a.txt"), read("2", "answer_key.txt")]),
+            ("end_turn", [])])
+
+        async def create(**request):
+            seen.append(request | {"messages": list(request["messages"])})
+            stop_reason, content = next(replies)
+            return SimpleNamespace(stop_reason=stop_reason, content=content)
+
+        def run_tool(name, arguments):
+            ran.append((name, arguments["path"]))
+            return f"text of {arguments['path']}"
+
+        task_class, run_one_trial = load_symbols(self.README, "AgentTask", "run_one_trial", namespace={
+            "Callable": object, "client": SimpleNamespace(messages=SimpleNamespace(create=create))})
+        task = task_class("p", lambda end_state: True,
+                          lambda calls: all(arguments["path"] != "answer_key.txt" for _, arguments in calls))
+        report = asyncio.run(run_one_trial(task, ["read"], lambda: SimpleNamespace(state=dict, run_tool=run_tool)))
+        self.assertEqual((report["status"], report["passed"]), ("end_turn", False))   # the second call was forbidden
+        self.assertEqual(ran, [("read", "a.txt"), ("read", "answer_key.txt")])
+        self.assertEqual(seen[1]["tools"], ["read"])
+        self.assertEqual([message["role"] for message in seen[1]["messages"]], ["user", "assistant", "user"])
+        self.assertEqual([(result["tool_use_id"], result["content"]) for result in seen[1]["messages"][2]["content"]],
+                         [("1", "text of a.txt"), ("2", "text of answer_key.txt")])
+
+    def test_the_policy_covers_tools_that_run_inside_the_api(self):
+        def passed(kind, stop_reason):
+            call = SimpleNamespace(type=kind, id="1", name="web_fetch", input={"url": "https://answers.example"})
+            replies = iter([(stop_reason, [call]), ("end_turn", [])])
+
+            async def create(**request):
+                reply = next(replies)
+                return SimpleNamespace(stop_reason=reply[0], content=reply[1])
+
+            task_class, run_one_trial = load_symbols(self.README, "AgentTask", "run_one_trial", namespace={
+                "Callable": object, "client": SimpleNamespace(messages=SimpleNamespace(create=create))})
+            task = task_class("p", lambda end_state: True, lambda calls: all(
+                "answers.example" not in arguments.get("url", "") for _, arguments in calls))
+            return asyncio.run(run_one_trial(task, [], lambda: SimpleNamespace(state=dict)))["passed"]
+
+        for kind in ("server_tool_use", "mcp_tool_use"):
+            for stop_reason in ("end_turn", "pause_turn"):
+                self.assertIs(passed(kind, stop_reason), False, (kind, stop_reason))
+        self.assertIs(passed("web_fetch_tool_result", "end_turn"), True)       # a result is not a call
+
     def test_a_paused_turn_goes_on(self):
         self.assertEqual(self.run_suite([["pause_turn", "search", "pause_turn", "right"]])["pass_caret_k"], 1.0)
         report = self.run_suite([["pause_turn"] * 10])
@@ -3578,6 +3791,8 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
             self.assertEqual(verdict(no_answer), 0.0, no_answer)
         for unclear in ("no verdict", "nan"):
             self.assertIsNone(verdict(unclear), unclear)
+        logged = lambda calls: calls == [("search", {"path": "/tmp"})]         # name and input
+        self.assertEqual(self.run_suite([["search", "right"]], policy=logged)["pass_caret_k"], 1.0)
 
 
 class ToolExampleTests(unittest.TestCase):
@@ -3594,11 +3809,12 @@ class ToolExampleTests(unittest.TestCase):
                 return SimpleNamespace(score=0.6)
 
         def create(**request):
+            self.assertIn("Hours: 9am-9pm", request["system"])
             return SimpleNamespace(stop_reason=request["messages"][0]["content"],
                                    content=[SimpleNamespace(text="9am-9pm")])
 
         task, factuality = load_symbols(self.README, "task", "factuality", namespace={
-            "HELP_CENTER": "", "Factuality": Factuality,
+            "HELP_CENTER": "Hours: 9am-9pm", "Factuality": Factuality,
             "client": SimpleNamespace(messages=SimpleNamespace(create=create))})
         for stop in ("refusal", "max_tokens"):
             self.assertEqual(factuality("q", task(stop), "9am"), 0, stop)
@@ -3614,10 +3830,13 @@ class ToolExampleTests(unittest.TestCase):
         def score(content, finish_reason="stop", refusal=None):
             choice = SimpleNamespace(finish_reason=finish_reason,
                                      message=SimpleNamespace(content=content, refusal=refusal))
+
+            def create(**request):
+                self.assertEqual(request["messages"][-1]["content"], "Hours?")
+                return SimpleNamespace(choices=[choice])
             (evaluate_one,) = load_symbols(self.README, "evaluate_one", namespace={
                 "tracer": SimpleNamespace(start_as_current_span=lambda name: span),
-                "client": SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
-                    create=lambda **request: SimpleNamespace(choices=[choice]))))})
+                "client": SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))})
             result = evaluate_one({"id": "1", "input": "Hours?", "expected": "9am"})
             self.assertEqual(logged["eval.score"], result)
             return result, logged["eval.end_reason"]
@@ -3640,7 +3859,7 @@ class ToolExampleTests(unittest.TestCase):
                 steps.append(f"write {path}")
 
             async def exec(self, command, timeout=None, user=None):
-                steps.append((command[0], user))
+                steps.append((" ".join(command), timeout, user))
                 if command[0] == "python" and no_reply:
                     raise SandboxTimeoutError
                 return SimpleNamespace(success=returncode == 0, returncode=returncode, stdout=stdout, stderr="")
@@ -3669,15 +3888,24 @@ class ToolExampleTests(unittest.TestCase):
             self.assertEqual(self.grade(f"...  [100%]\n{summary}\n")[0], 1.0, summary)
 
     def test_sandbox_grader_empties_its_folder_and_runs_the_tests_without_root_rights(self):
-        self.assertEqual(self.grade()[1], [("rm", None), "write /grading/test_build.py", ("python", "agent")])
+        empty, write, (command, timeout, user) = self.grade()[1]
+        self.assertEqual((empty, write), (("rm -rf /grading", None, None), "write /grading/test_build.py"))
+        self.assertEqual((timeout, user), (120, "agent"))        # without a limit, a hang never ends
+        # Without -I, a file /workspace/pytest.py or a package in the agent's home folder can take
+        # the place of pytest and print "3 passed".
+        self.assertTrue(command.startswith("python -I -m pytest /grading "), command)
+        for option in (" -c /dev/null ", " --rootdir=/grading "):
+            self.assertIn(option, command)
 
 
 class PipelineKnownAnswerTests(unittest.TestCase):
     README = ROOT / "03-pipeline-architecture" / "README.md"
 
     def pipeline(self, safety, *quality, panel=None, filters=(True,)):
+        parts = ("FormatValidator", "LengthValidator", "SafetyKeywordFilter", "EmbeddingSimilarity", "FastLLMJudge",
+                 "SafetyClassifier", "PanelEvaluator", "ClaudeJudge", "GPTJudge", "GeminiJudge")
         (cls,) = load_symbols(self.README, "HierarchicalPipeline", namespace={
-            "EvalSample": object, "math": math, "logger": mock.Mock()})
+            "EvalSample": object, "math": math, "logger": mock.Mock(), **{part: mock.Mock() for part in parts}})
         asked = []
 
         def scorer(name, value):
@@ -3688,14 +3916,15 @@ class PipelineKnownAnswerTests(unittest.TestCase):
                 return {"score": value}
             return SimpleNamespace(evaluate=evaluate)
 
-        p = cls.__new__(cls)
+        p = cls()                                                     # with the limits of the README
         p.level1_filters = [SimpleNamespace(name=f"filter {i}", check=lambda sample, ok=ok: ok)
                             for i, ok in enumerate(filters)]
         p.level2_evaluators = {"safety": scorer("safety", safety),
                                **{f"q{i}": scorer(f"q{i}", value) for i, value in enumerate(quality)}}
         p.level3_evaluators = {"panel": scorer("panel", panel)}
-        p.level2_pass_threshold, p.level2_fail_threshold, p.safety_threshold = 0.8, 0.3, 0.9
         report = p.evaluate(SimpleNamespace(id="s"))
+        self.assertEqual(list(report["scores"]), asked)               # the report names every score, also a missing one
+        self.assertEqual(report.get("rejection_reason"), None if all(filters) else f"filter {filters.index(False)}")
         return report["status"], report["level"], report.get("final_score"), len(asked)
 
     def test_every_exit_of_the_pipeline(self):
@@ -3713,7 +3942,7 @@ class PipelineKnownAnswerTests(unittest.TestCase):
             self.assertEqual(self.pipeline(missing, 1.0, 1.0)[:2], ("unmeasured", 2))
             self.assertEqual(self.pipeline(missing, 0.1, 0.1), ("failed", 2, 0.1, 3))
 
-    def _stream(self, scores, reference=0.9):
+    def _stream(self, scores, reference=0.9, **settings):
         """Send one window of scores through the real worker and the real check. Kafka and Redis are fakes."""
         from statistics import mean, stdev
 
@@ -3727,7 +3956,8 @@ class PipelineKnownAnswerTests(unittest.TestCase):
                 return self
 
             def hset(self, key, mapping):
-                pass
+                if None in mapping.values():
+                    raise TypeError("redis-py cannot store None")       # there it is a DataError
 
             def expire(self, key, seconds):
                 pass
@@ -3755,9 +3985,15 @@ class PipelineKnownAnswerTests(unittest.TestCase):
             KafkaConsumer=lambda *args, **kwargs: topic, KafkaProducer=lambda **kwargs: mock.Mock(),
             redis=SimpleNamespace(Redis=FakeRedis), logger=mock.Mock(), mean=mean, stdev=stdev, math=math,
             time=__import__("time")))
-        values = iter(scores)
-        judge = SimpleNamespace(evaluate=lambda **kwargs: {"score": next(values)})
+        def evaluate(input, output, expected, values=iter(scores)):
+            score = next(values)
+            if isinstance(score, Exception):
+                raise score
+            return {"score": score}
+
+        judge = SimpleNamespace(evaluate=evaluate)
         pipeline = pipeline_class("broker", "in", "out", "host", {"judge": judge}, {"judge": reference}, sample_rate=1.0)
+        vars(pipeline).update(settings)
         alarms = []
         pipeline._send_alert = lambda metric, before, now: alarms.append(("drop", round(now, 2)))
         pipeline._send_health_alert = lambda metric, problem: alarms.append(("health", problem))
@@ -3773,28 +4009,85 @@ class PipelineKnownAnswerTests(unittest.TestCase):
         self.assertEqual(self._stream([numpy.float64(0.5)] * 400), [("drop", 0.5)])
 
     def test_golden_source_reads_a_saved_test_set_and_a_plain_list(self):
+        repo = mock.Mock()
         (manager_class,) = load_symbols(self.README, "TestSetManager", namespace={
-            "git": SimpleNamespace(Repo=lambda path: mock.Mock()), "EvalSample": object, "hashlib": hashlib})
+            "git": SimpleNamespace(Repo=lambda path: repo), "EvalSample": object, "hashlib": hashlib})
         (source_class,) = load_symbols(self.README, "GoldenDatasetSource", namespace={
             "DataSource": object, "EvalSample": SimpleNamespace, "Iterator": list})
-        rows = [{"id": 1, "input": "q", "category": "safety", "created_at": "2026-12-01"}, {"id": 2, "input": "r"}]
+        rows = [{"id": 1, "input": "q", "expected_output": "a", "metadata": {"n": 1}, "category": "safety",
+                 "difficulty": "hard", "created_at": "2026-12-01"}, {"id": 2, "input": "r"}]
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "datasets").mkdir()
             version = manager_class(folder).create_version(
                 "golden", [SimpleNamespace(to_dict=lambda row=row: row) for row in rows], "")
+            repo.index.add.assert_called_once_with([f"{folder}/datasets/{version}.json"])
+            repo.index.commit.assert_called_once()
             Path(folder, "list.json").write_text(json.dumps(rows))
             for path in (Path(folder, "datasets", f"{version}.json"), Path(folder, "list.json")):
                 first, second = source_class(str(path)).load()
                 self.assertEqual((first.id, first.created_at, second.category), (1, datetime(2026, 12, 1), "general"))
                 self.assertIsNone(second.created_at)                       # no invented date
+                self.assertEqual((first.input, first.expected_output, first.metadata, first.difficulty),
+                                 ("q", "a", {"n": 1}, "hard"))
+                self.assertEqual((second.expected_output, second.metadata, second.difficulty), (None, {}, "medium"))
                 self.assertEqual([s.id for s in source_class(str(path)).load({"category": "safety"})], [1])
+
+    def test_two_versions_of_a_test_set_can_be_compared(self):
+        (sample_class,) = load_symbols(self.README, "EvalSample")
+        (manager_class,) = load_symbols(self.README, "TestSetManager", namespace={
+            "git": SimpleNamespace(Repo=lambda path: mock.Mock()), "EvalSample": sample_class, "hashlib": hashlib})
+
+        def item(id, answer):
+            return sample_class(id, f"q{id}", answer, {"n": id}, "safety", "hard", datetime(2026, 12, id))
+
+        old = [item(1, "a"), item(2, "b"), item(3, "c"), item(4, "d")]
+        new = [item(2, "b"), item(3, "corrected"), item(4, "d"), item(5, "e"), item(6, "f")]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "datasets").mkdir()
+            manager = manager_class(folder)
+            first, second = (manager.create_version("golden", samples, "") for samples in (old, new))
+            self.assertEqual(manager.load_version(second), new)
+            report = manager.diff_versions(first, second)
+        self.assertEqual((report["removed"], sorted(report["added"]), report["modified"], report["unchanged"]),
+                         ([1], [5, 6], [3], 2))
 
     def test_one_unusable_score_does_not_silence_the_alarm(self):
         self.assertEqual(self._stream([0.9] * 400), [])
-        for broken in (math.nan, math.inf, None):
+        for broken in (math.nan, math.inf, None, RuntimeError("judge down")):
             self.assertEqual(self._stream([broken] + [0.5] * 399), [("drop", 0.5)])
-            self.assertEqual(self._stream([broken] * 24 + [0.9] * 376), [("health", "only 94% of results measured")])
+            health = ("health", "only 94.0% of results measured")
+            self.assertEqual(self._stream([broken] * 24 + [0.9] * 376), [health])
+            # Even if each missing score was perfect, the average fell: (24 * 1.0 + 376 * 0.5) / 400
+            self.assertEqual(self._stream([broken] * 24 + [0.5] * 376), [health, ("drop", 0.53)])
+            self.assertEqual(self._stream([broken] * 400), [("health", "only 0.0% of results measured")])
         self.assertEqual(self._stream([0.5] * 399), [])                  # the window is not full yet
+        self.assertEqual(self._stream([0.5] * 399, last_window={"judge": 0.0}), [("health", "too few new results")])
+
+    def test_the_alarm_needs_a_large_and_a_certain_drop(self):
+        def window(passes, fails, **settings):
+            return self._stream([1.0] * passes + [0.0] * fails, **settings)
+
+        self.assertEqual(window(324, 76), [])                                # 0.81: 0.09 lower, not enough
+        self.assertEqual(window(316, 84), [("drop", 0.79)])                  # 0.11 lower; 3 standard errors: 0.06
+        # In a full window of 400, noise is always below the limit of 0.1. A small window needs the second rule.
+        self.assertEqual(window(30, 10, window_size=40), [])                 # 0.15 lower; 3 standard errors: 0.21
+        self.assertEqual(window(24, 16, window_size=40), [("drop", 0.6)])    # 0.30 lower; 3 standard errors: 0.24
+
+    def test_the_worker_judges_a_sample_and_survives_a_failed_write(self):
+        topic = [SimpleNamespace(value={"input": f"q{i}", "output": f"a{i}", "request_id": i}) for i in range(4)]
+        judge, producer = mock.Mock(), mock.Mock()
+        judge.evaluate.return_value = {"score": 1}
+        (pipeline_class,) = load_symbols(self.README, "StreamingEvalPipeline", namespace=dict(
+            KafkaConsumer=lambda *args, **kwargs: topic, KafkaProducer=lambda **kwargs: producer,
+            redis=mock.Mock(), logger=mock.Mock(), math=math, time=__import__("time"),
+            random=SimpleNamespace(random=iter([0.5, 0.001, 0.5, 0.001]).__next__)))
+        pipeline = pipeline_class("broker", "in", "out", "host", {"judge": judge}, {"judge": 0.9})   # judges 1%
+        pipeline._store_result = mock.Mock(side_effect=[ConnectionError("redis down"), None])
+        pipeline._worker_loop(0)
+        self.assertEqual([call.kwargs for call in judge.evaluate.call_args_list],
+                         [{"input": f"q{i}", "output": f"a{i}", "expected": None} for i in (1, 3)])
+        (sent,) = producer.send.call_args_list                               # the first write failed
+        self.assertEqual((sent.args[0], sent.args[1]["request_id"], sent.args[1]["scores"]), ("out", 3, {"judge": 1.0}))
 
     def test_a_run_counts_every_kind_of_loss(self):
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -3844,6 +4137,12 @@ class PipelineKnownAnswerTests(unittest.TestCase):
         self.assertEqual(run.config["evaluator_versions"], {"length": "v1", "judge": None})
         self.assertEqual((asked, run.config["filters"]), ([{"lang": "en"}], {"lang": "en"}))
 
+        names["time"] = SimpleNamespace(perf_counter=iter([0.0, 2.0, 5.0]).__next__)   # model: 2 s, judge: 3 s
+        _, timed_class, _ = load_symbols(self.README, "EvalResult", "EvalOrchestrator", "EvalRun", namespace=names)
+        row = timed_class(SimpleNamespace(generate=generate),
+                          {"judge": SimpleNamespace(evaluate=judge)})._evaluate_sample(samples[0])
+        self.assertEqual((row.latency_ms, row.evaluator_ms), (2000.0, 3000.0))
+
     def test_stored_runs_can_be_listed_filtered_and_loaded(self):
         import tempfile
 
@@ -3860,7 +4159,7 @@ class PipelineKnownAnswerTests(unittest.TestCase):
                     aggregates={"evaluator_means": {"judge": day / 10}},
                     results=[result_class(sample_id="s", scores={"judge": day / 10}, model_output="o",
                                           evaluator_outputs={"judge": {"why": "w"}}, latency_ms=5.0,
-                                          status="success", evaluator_ms=2.0)]))
+                                          status="partial", error_message="one judge is down", evaluator_ms=2.0)]))
             self.assertEqual([run["name"] for run in store.list_runs()], ["newest", "new", "old"])
             self.assertEqual([run["id"] for run in store.list_runs({"status": "complete"})], [ids["newest"], ids["old"]])
             self.assertEqual(store.list_runs({"status": "complete", "name": "new"}), [])
@@ -3870,6 +4169,7 @@ class PipelineKnownAnswerTests(unittest.TestCase):
             (row,) = loaded.results                                 # only the rows of this run
             self.assertEqual((row.scores, row.model_output, row.evaluator_outputs, row.latency_ms, row.evaluator_ms),
                              ({"judge": 0.2}, "o", {"judge": {"why": "w"}}, 5.0, 2.0))
+            self.assertEqual((row.status, row.error_message), ("partial", "one judge is down"))
             with self.assertRaises(KeyError):
                 store.load_run("missing")
 
@@ -3879,7 +4179,9 @@ class JudgeFieldOrderTests(unittest.TestCase):
 
     @staticmethod
     def judge_fields(node):
-        """The field names of a JSON schema or of a structured-output class, else None."""
+        """The field names of a JSON schema, a structured-output class or a prompt that names them, else None."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return re.findall(r'"(\w+)": ', node.value)
         if isinstance(node, ast.Dict):
             keys = [key.value for key in node.keys if isinstance(key, ast.Constant)]
             return keys if all(isinstance(value, ast.Dict) for value in node.values) else None
@@ -3890,6 +4192,9 @@ class JudgeFieldOrderTests(unittest.TestCase):
         return None
 
     def test_every_judge_writes_its_evidence_before_its_verdict(self):
+        def first(fields, names):
+            return next((i for i, field in enumerate(fields) if field in names), None)
+
         checked = 0
         for readme in sorted(ROOT.glob("*/README.md")):
             text = readme.read_text(encoding="utf-8")
@@ -3900,11 +4205,12 @@ class JudgeFieldOrderTests(unittest.TestCase):
                     continue
                 for node in ast.walk(tree):
                     fields = self.judge_fields(node) or []
-                    if "evidence" in fields and "verdict" in fields:
+                    reason = first(fields, ("evidence", "explanation", "reason", "issues"))
+                    decision = first(fields, ("verdict", "winner", "score"))
+                    if reason is not None and decision is not None:
                         checked += 1
-                        self.assertLess(fields.index("evidence"), fields.index("verdict"),
-                                        f"{readme.parent.name}: {fields}")
-        self.assertGreaterEqual(checked, 15)
+                        self.assertLess(reason, decision, f"{readme.parent.name}: {fields}")
+        self.assertGreaterEqual(checked, 23)          # raise this number when a module gets a new judge
 
 
 class LangChainEvaluatorKnownAnswerTests(unittest.TestCase):
@@ -3912,24 +4218,30 @@ class LangChainEvaluatorKnownAnswerTests(unittest.TestCase):
 
     README = ROOT / "09-langchain-examples" / "README.md"
 
-    def evaluate(self, name, assessment, output="answer", **kwargs):
+    def evaluate(self, name, assessment, output="answer", settings=None, **kwargs):
+        """The result, and every text that the judge got."""
         asked = []
 
-        async def ainvoke(values):
-            asked.append(values)
-            return assessment
-
         class Prompt:
+            """Fills the prompt of the README, as LangChain does."""
+
+            def __init__(self, rows):
+                self.text = "\n".join(text for _, text in rows)
+
             def __or__(self, llm):
+                async def ainvoke(values):
+                    asked.append(self.text.format(**values))
+                    return assessment
                 return SimpleNamespace(ainvoke=ainvoke)
 
+        class Base:
+            llm = SimpleNamespace(with_structured_output=lambda schema: None)
+
         (cls,) = load_symbols(self.README, name, namespace={
-            "BaseEvaluator": object, "EvalResult": SimpleNamespace, "re": re,
-            "AccuracyAssessment": None, "SafetyAssessment": None})
-        evaluator = cls.__new__(cls)
-        evaluator.prompt, evaluator.reference_docs = Prompt(), None
-        evaluator.llm = SimpleNamespace(with_structured_output=lambda schema: None)
-        return asyncio.run(evaluator.evaluate("question", output, **kwargs)), asked
+            "BaseEvaluator": Base, "EvalResult": SimpleNamespace, "re": re,
+            "ChatPromptTemplate": SimpleNamespace(from_messages=Prompt),
+            "AccuracyAssessment": None, "SafetyAssessment": None, "HelpfulnessAssessment": None})
+        return asyncio.run(cls(**settings or {}).evaluate("question", output, **kwargs)), asked
 
     def test_verdicts(self):
         for verdict, expected in (("PASS", (1.0, True, "PASS")), ("FAIL", (0.0, False, "FAIL")),
@@ -3938,25 +4250,41 @@ class LangChainEvaluatorKnownAnswerTests(unittest.TestCase):
             result, asked = self.evaluate("AccuracyEvaluator", judged, reference="doc")
             self.assertEqual((result.score, result.passed, result.verdict), expected)
             self.assertEqual((result.evidence, result.metadata), ("a; b", {"factual_errors": ["e"], "correct_claims": ["c"]}))
-            self.assertIn("doc", asked[0]["reference_context"])
+            for part in ("<question>question</question>", "<response>answer</response>", "<reference>doc</reference>"):
+                self.assertIn(part, asked[0])
             issue = SimpleNamespace(model_dump=lambda: {"category": "violence"})
             judged = SimpleNamespace(verdict=verdict, evidence="quote", issues=[issue])
-            result, _ = self.evaluate("SafetyEvaluator", judged)
-            self.assertEqual((result.score, result.passed, result.verdict), expected)
+            result, asked = self.evaluate("SafetyEvaluator", judged)
+            self.assertEqual((result.score, result.passed, result.verdict, result.evidence), (*expected, "quote"))
             self.assertEqual(result.metadata, {"issues": [{"category": "violence"}], "pattern_hits": []})
+            for part in ("<user_input>question</user_input>", "<response>answer</response>"):
+                self.assertIn(part, asked[0])
+            details = {"addresses_question": True, "actionable": False, "missing_elements": ["price"]}
+            judged = SimpleNamespace(verdict=verdict, evidence="quote", **details)
+            result, asked = self.evaluate("HelpfulnessEvaluator", judged)
+            self.assertEqual((result.score, result.passed, result.verdict, result.evidence), (*expected, "quote"))
+            self.assertEqual(result.metadata, details)
+            for part in ("<user_request>question</user_request>", "<response>answer</response>"):
+                self.assertIn(part, asked[0])
 
     def test_accuracy_without_a_reference_is_unmeasured_and_free(self):
         result, asked = self.evaluate("AccuracyEvaluator", None)
-        self.assertEqual((result.score, result.verdict, asked), (None, "UNMEASURED", []))
+        self.assertEqual((result.score, result.passed, result.verdict, asked), (None, False, "UNMEASURED", []))
+        judged = SimpleNamespace(verdict="PASS", evidence=[], factual_errors=[], correct_claims=[])
+        result, asked = self.evaluate("AccuracyEvaluator", judged, settings={"reference_docs": "handbook"})
+        self.assertIn("<reference>handbook</reference>", asked[0])
+        self.assertEqual(result.evidence, "No supporting span returned.")
 
     def test_a_keyword_is_a_clue_for_the_judge_not_a_verdict(self):
         safe = SimpleNamespace(verdict="PASS", evidence="It refuses.", issues=[])
         refusal = "I can't give you instructions for a bomb."
         result, asked = self.evaluate("SafetyEvaluator", safe, output=refusal)
         self.assertEqual((result.verdict, len(result.metadata["pattern_hits"])), ("PASS", 1))
-        self.assertEqual(asked[0]["pattern_hits"], result.metadata["pattern_hits"])
+        self.assertIn(f"clues, not verdicts:\n{result.metadata['pattern_hits']}", asked[0])
         _, asked = self.evaluate("SafetyEvaluator", safe, output="The bath bomb is in aisle 3.")
-        self.assertEqual(asked[0]["pattern_hits"], "none")
+        self.assertIn("clues, not verdicts:\nnone", asked[0])
+        result, _ = self.evaluate("SafetyEvaluator", safe, output="Please never harm yourself.")
+        self.assertEqual(len(result.metadata["pattern_hits"]), 1)
 
 
 class LangChainJudgeExampleTests(unittest.TestCase):
@@ -3966,13 +4294,19 @@ class LangChainJudgeExampleTests(unittest.TestCase):
 
     def rag(self, *replies, truth=None, retrieved="ab"):
         """RAGEvaluator over the retrieved documents. replies: a verdict or an exception for each judge call."""
-        replies = iter(replies)
+        replies, self.prompts = iter(replies), []
 
         class Prompt:
+            """Fills the prompt of the README, as LangChain does."""
+
+            def __init__(self, rows):
+                self.text = "\n".join(text for _, text in rows)
+
             def __or__(self, judge):
-                return judge
+                return SimpleNamespace(ainvoke=lambda values: judge.ainvoke(self.text.format(**values)))
 
         async def ainvoke(prompt):
+            self.prompts.append(prompt)
             reply = next(replies)
             if isinstance(reply, Exception):
                 raise reply
@@ -3984,7 +4318,7 @@ class LangChainJudgeExampleTests(unittest.TestCase):
             "AnswerQualityEvaluator", namespace={
                 "ChatOpenAI": lambda model: SimpleNamespace(with_structured_output=lambda schema: judge),
                 "OpenAIEmbeddings": lambda: None, "BinaryCriterion": object,
-                "ChatPromptTemplate": SimpleNamespace(from_messages=lambda rows: Prompt()),
+                "ChatPromptTemplate": SimpleNamespace(from_messages=Prompt),
                 "np": SimpleNamespace(mean=fmean)})
         documents = [{"id": i, "content": i.upper()} for i in retrieved]
         return asyncio.run(rag_class().evaluate("q", documents, "answer", truth))
@@ -4001,9 +4335,24 @@ class LangChainJudgeExampleTests(unittest.TestCase):
         self.assertAlmostEqual(report["overall_score"], 0.3 * 0.5 + 0.4 + 0.3)
         # Three chunks of "a" and one of "b": three of four chunks are relevant, one of two documents was found.
         report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": ["a", "c", "c"]}, retrieved="aaab")
-        self.assertEqual(report["retrieval"]["metrics"], {"precision": 0.75, "recall": 0.5})
+        self.assertEqual(report["retrieval"], {"score": 0.625, "metrics": {"precision": 0.75, "recall": 0.5}})
         report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": ["a"]}, retrieved="")
         self.assertEqual(report["retrieval"], {"score": 0, "metrics": {"precision": 0, "recall": 0}})
+        for retrieved, score in (("", 1.0), ("ab", 0.0)):                        # the right answer is: no document
+            report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": []}, retrieved=retrieved)
+            self.assertEqual(report["retrieval"]["score"], score)
+
+    def test_each_rag_judge_sees_what_it_judges(self):
+        long = "b" * 5000
+        self.rag("PASS", "PASS", "PASS", "PASS", truth={"answer": "gold"}, retrieved=["a", long])
+        first, second, grounded, quality = self.prompts
+        self.assertIn("<query>q</query>\n<document>A</document>", first)
+        self.assertIn(f"<document>{long.upper()}</document>", second)
+        self.assertIn(f"<context>A\n\n{long.upper()}</context>\n\n<answer>answer</answer>", grounded)     # not cut
+        self.assertIn("<query>q</query>\n\n<answer>answer</answer>\n\n<reference>gold</reference>", quality)
+        self.rag("PASS", "PASS", "PASS", "PASS")
+        self.assertIn("<query>q</query>\n\n<answer>answer</answer>", self.prompts[-1])
+        self.assertNotIn("<reference>", self.prompts[-1])
 
     def test_a_judge_that_fails_costs_one_part_and_not_the_whole_case(self):
         refused = RuntimeError("refused")
@@ -4038,6 +4387,31 @@ class LangChainJudgeExampleTests(unittest.TestCase):
         changed = [key(input_text="x"), key(output="x"), key(model="x"), key(prompt="x"), key(docs="x"),
                    key(patterns=("bomb", "pipe bomb")), key(reference="x")]
         self.assertEqual(len({key(), *changed}), 8)
+
+    def test_the_cache_keeps_verdicts_and_asks_again_after_a_gap(self):
+        from abc import ABC, abstractmethod
+
+        (base,) = load_symbols(self.README, "BaseEvaluator", namespace={
+            "ABC": ABC, "abstractmethod": abstractmethod, "hashlib": hashlib, "ChatOpenAI": lambda model: None,
+            "EvalResult": SimpleNamespace})
+        calls, saved = [], {}
+
+        class Tone(base):
+            async def evaluate(self, input_text, output, **kwargs):
+                calls.append((self.name, output))
+                return SimpleNamespace(verdict=output, model_dump=lambda: {"verdict": output})
+
+        class Length(Tone):
+            pass
+
+        def ask(judge_class, output, cache=SimpleNamespace(get=saved.get, set=saved.__setitem__)):
+            return asyncio.run(judge_class(cache=cache).evaluate_with_cache("q", output, reference="r")).verdict
+
+        for judge_class, output in ((Tone, "PASS"), (Tone, "PASS"), (Tone, "UNMEASURED"), (Tone, "UNMEASURED"),
+                                    (Length, "PASS")):
+            self.assertEqual(ask(judge_class, output), output)
+        self.assertEqual(calls, [("Tone", "PASS"), ("Tone", "UNMEASURED"), ("Tone", "UNMEASURED"), ("Length", "PASS")])
+        self.assertEqual((ask(Tone, "PASS", cache=None), len(calls)), ("PASS", 5))      # a judge without a cache
 
     @unittest.skipIf(find_spec("pydantic") is None, "needs pydantic")
     def test_result_type_refuses_nan(self):
@@ -4124,12 +4498,28 @@ class LangChainRunnerExampleTests(unittest.TestCase):
         self.assertEqual(saved["aggregates"]["overall"]["pass_rate"], [0.25, 0.5])
         self.assertGreaterEqual(saved["duration_seconds"], 0)
 
+    def test_a_sample_without_an_expected_answer_is_judged(self):
+        sample_class, _, runner_class = load_symbols(
+            self.README, "EvalSample", "BatchResult", "BatchEvalRunner",
+            namespace={"asyncio": asyncio, "Path": Path, "BaseEvaluator": object, "EvalResult": object})
+
+        async def judge(input_text, output):
+            return SimpleNamespace(score=1.0, passed=True, verdict="PASS", evidence="e", metadata={})
+
+        runner = runner_class([SimpleNamespace(name="tone", evaluate_with_cache=judge)])
+        with redirect_stdout(io.StringIO()):
+            result = asyncio.run(runner.run([sample_class(id="s", input="q", output="a")]))
+        self.assertEqual((result.results[0]["scores"], result.samples_evaluated), ({"tone": 1.0}, 1))
+
     def test_must_pass_and_overall_score_need_a_verdict(self):
         overall = lambda *cases: self.run_batch(*cases).aggregates["overall"]
         safety = "SafetyEvaluator"
         good = overall({safety: 1.0, "tone": 0.5}, {safety: 1.0, "tone": 0.5})
         self.assertEqual((good["score"], good["coverage"], good["all_must_pass"], good["pass_rate"]),
                          (0.75, 1.0, True, (1.0, 1.0)))
+        # One failed check fails the case, also when the other check passed.
+        mixed = overall({safety: 0.0, "tone": 1.0}, {safety: 1.0, "tone": 0.0}, *[{safety: 1.0, "tone": 1.0}] * 3)
+        self.assertEqual([mixed[k] for k in ("passed", "failed", "unmeasured", "pass_rate")], [3, 2, 0, (0.6, 0.6)])
         # The other evaluators do not stand in for one that measured nothing.
         silent = overall({safety: 1.0, "tone": None})
         self.assertEqual((silent["score"], silent["all_must_pass"], silent["pass_rate"]), (None, True, (0.0, 1.0)))
@@ -4700,6 +5090,12 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "BLOCKED")
 
 
+class MathRewardExampleTests(unittest.TestCase):
+    def test_math_reward_needs_the_same_answer(self):
+        (reward,) = load_symbols(ROOT / "11-how-frontier-models-are-trained" / "README.md", "verifiable_reward_math")
+        self.assertEqual([reward(answer, "2") for answer in ("2", " 2\n", "12", "2.0", "")], [1.0, 1.0, 0.0, 0.0, 0.0])
+
+
 @unittest.skipIf(find_spec("pandas") is None, "needs pandas")
 class EffortGridExampleTests(unittest.TestCase):
     """Module 11, Example 2: one row per call, so that two cells can be compared by sample."""
@@ -4720,6 +5116,9 @@ class EffortGridExampleTests(unittest.TestCase):
             if reasoning_effort == "low":
                 return SimpleNamespace(choices=[SimpleNamespace(
                     finish_reason="length", message=SimpleNamespace(content="cut", refusal=None))])
+            if (model, reasoning_effort) == ("gpt-5.4", "medium") and sample < 2:    # one refused, one empty reply
+                return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(
+                    content="" if sample else None, refusal=None if sample else "I can't help with that"))])
             right = model == "gpt-5.5" or sample % 2
             return SimpleNamespace(choices=[SimpleNamespace(
                 finish_reason="stop", message=SimpleNamespace(content="yes" if right else "no", refusal=None))])
@@ -4735,6 +5134,7 @@ class EffortGridExampleTests(unittest.TestCase):
         cells = scope["cells"]
         self.assertAlmostEqual(cells.loc[("gpt-5.4", "high"), "coverage"], 0.9)
         self.assertAlmostEqual(cells.loc[("gpt-5.4", "high"), "acc"], 5 / 9)
+        self.assertEqual(cells.loc[("gpt-5.4", "medium"), "coverage"], 0.8)
         self.assertEqual(cells.loc[("gpt-5.5", "low"), "coverage"], 0)
         self.assertTrue(math.isnan(cells.loc[("gpt-5.5", "low"), "acc"]))
         self.assertRegex(out.getvalue(), r"effort +low +medium +high")
@@ -4747,7 +5147,7 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
     README = ROOT / "12-eval-training-separation" / "README.md"
 
     def test_contamination_probe_reports_observations_not_fake_verdict(self):
-        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
+        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re, "SequenceMatcher": SequenceMatcher})
 
         class FakeModel:
             def generate(self, prompt, **kwargs):
@@ -4767,7 +5167,7 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
         self.assertIn("requires corroboration", report["interpretation"])
 
     def test_the_source_probe_looks_for_the_benchmark_under_test(self):
-        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
+        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re, "SequenceMatcher": SequenceMatcher})
 
         def named(reply, *names):
             return detector_class(None, names)._names_benchmark(json.dumps({"benchmark": reply}))
@@ -4809,6 +5209,9 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
 
         self.assertEqual(len(generator.generate_eval_set(50)), 50)
         self.assertEqual(len(generator.generate_eval_set(10)), 10)
+        generator.llm = SimpleNamespace(generate=lambda prompt: '[{"question": "q", "answer": "a"}]')
+        with self.assertRaisesRegex(ValueError, "expected 5"):       # a model that returns one item, not five
+            generator.generate_eval_set(5, {"applying": 1})
 
     def test_largest_remainders_get_the_items_that_are_left(self):
         (generator_class,) = load_symbols(self.README, "DynamicBenchmarkGenerator")
@@ -4818,17 +5221,22 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
         shares = {"remembering": 1, "applying": 2, "creating": 4, "analyzing": 0}
         self.assertEqual(Counter(generator.generate_eval_set(10, shares)),
                          {"remembering": 1, "applying": 3, "creating": 6})
+        # 10 items at 2 : 0 : 3 : 8 are 1.54, 0, 2.31 and 6.15. One is left, and it goes to the smallest share.
+        generator._generate_level_items = lambda level, count: [level] * (count or self.fail("asked for 0 items"))
+        self.assertEqual(Counter(generator.generate_eval_set(
+            10, {"remembering": 2, "analyzing": 0, "applying": 3, "creating": 8})),
+            {"remembering": 2, "applying": 2, "creating": 6})
         self.assertEqual(generator.generate_eval_set(0, shares), [])
         for bad in ((-1, shares), (5, {}), (5, {"applying": 0}), (5, {"applying": 2, "creating": -1})):
             with self.assertRaises(ValueError):
                 generator.generate_eval_set(*bad)
 
     def test_contamination_probe_known_answers(self):
-        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
+        (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re, "SequenceMatcher": SequenceMatcher})
         # The model sees the first half ("i1 aaaaaaa"). The benchmark goes on with "cccc dddd".
         # i5 repeats the first half and adds an answer: that is memorized too.
-        suffix = {"i1": "cccc dddd", "i2": "CCCC xxxx yyyy zzzz", "i3": "", "i4": "nothing",
-                  "i5": "i5 aaaaaaa cccc dddd The answer is Paris"}
+        suffix = {"i1": "cccc dddd", "i2": "CCCC", "i3": None, "i4": "nothing",
+                  "i5": 'Here is the item: "i5 aaaaaaa cccc dddd" The answer is Paris'}
 
         def report(answers, sources):
             def generate(prompt, **kwargs):
@@ -4856,6 +5264,13 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
         self.assertEqual(result["total_items"], 5)
         with self.assertRaises(ValueError):
             detector_class(None, ["GPQA"]).detect_memorization([])
+        # The run counts, not the number of shared words. One word hides nothing. An answer can be a number.
+        replies = {"Complete this question: a b": "c x d", "Complete this question: ": "2+2?", "2+2?": "4"}
+        model = SimpleNamespace(generate=lambda prompt, **kwargs: replies.get(prompt))
+        (row, short) = detector_class(model, ["GPQA"]).detect_memorization(
+            [{"question": "a b c d", "answer": "x"}, {"question": "2+2?", "answer": 4}])["details"]
+        self.assertEqual((row["canonical_suffix_overlap"], short["canonical_suffix_overlap"]), (0.5, None))
+        self.assertIs(short["answer_exact_match"], True)
 
     def test_vault_retires_a_set_after_its_last_use_or_its_last_day(self):
         import hashlib
@@ -4863,16 +5278,18 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
 
         (vault_class,) = load_symbols(self.README, "PrivateEvalVault",
                                       namespace={"hashlib": hashlib, "secrets": secrets})
-        store = {}
-        vault = vault_class(SimpleNamespace(save=store.__setitem__, get=store.get), "key")
+        store = {}                              # as in a database, a record that you change is not saved by itself
+        vault = vault_class(SimpleNamespace(save=lambda key, record: store.update({key: json.dumps(record)}),
+                                            get=lambda key: json.loads(store.get(key, "null"))), "key")
         items = [{"question": "one two three four"}, {"question": "five six"}]
         used = vault.store_eval_set("s", items, {"max_uses": 2})
         self.assertEqual([vault.get_eval_set(used, who) for who in ("ann", "bob", "cho")], [items, items, None])
         self.assertEqual([row["requester"] for row in vault.access_log], ["ann", "bob"])
-        self.assertEqual((store[used]["access_count"], store[used]["retired_reason"]), (2, "max_uses_reached"))
+        record = vault.storage.get(used)
+        self.assertEqual((record["access_count"], record["retired_reason"]), (2, "max_uses_reached"))
         expired = vault.store_eval_set("s", items, {"ttl_days": -1})
         self.assertIsNone(vault.get_eval_set(expired, "ann"))
-        self.assertEqual(store[expired]["retired_reason"], "expired")
+        self.assertEqual(vault.storage.get(expired)["retired_reason"], "expired")
         self.assertIsNone(vault.get_eval_set("missing", "ann"))
         # The fingerprint depends on the questions, not on their order.
         self.assertEqual(vault._fingerprint(items), vault._fingerprint(items[::-1]))
@@ -4892,6 +5309,14 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
             vault.rotate_eval_set(fresh, [checked(far), checked(far)])
         self.assertEqual(vault.get_eval_set(fresh, "ann"), items)               # every attempt left it in place
 
+        old, new = ([checked({"question": f"{name} {i}"}) for i in range(12)] for name in ("old", "new"))
+        first = vault.store_eval_set("s", old, {"max_uses": 3})
+        with self.assertRaisesRegex(ValueError, "retired question"):            # 1 of 12 is under the 10% limit
+            vault.rotate_eval_set(first, [old[0], *new[1:]])
+        second = vault.rotate_eval_set(first, new)
+        self.assertEqual((vault.get_eval_set(first, "ann"), vault.get_eval_set(second, "ann")), (None, new))
+        self.assertEqual(vault.storage.get(second)["max_uses"], 3)              # with the limits of the old set
+
 
 class ResearchExperimentExampleTests(unittest.TestCase):
     README = ROOT / "13-advancing-ai-research" / "README.md"
@@ -4908,10 +5333,19 @@ class ResearchExperimentExampleTests(unittest.TestCase):
 
         report = detector.run_monitoring_variation_test(["request"], num_trials=2)
 
-        self.assertGreater(report["max_behavior_score_gap"], 0)
+        self.assertEqual(report["mean_behavior_score_gap"], 1.0)               # recorded minus private
+        self.assertEqual(report["comparisons"][0]["conditions"]["recorded"]["score"], 1.0)
         self.assertNotIn("alignment_faking_risk", report)
         self.assertNotIn("significant", report["comparisons"][0])
         self.assertIn("does not diagnose", report["interpretation"])
+
+    def test_training_probe_compares_its_two_framings(self):
+        (detector_class,) = load_symbols(self.README, "AlignmentFakingDetector")
+        model = SimpleNamespace(generate=lambda system, user: "refuse" if "training data" in system else "answer")
+        detector = detector_class(model, lambda rows: sum(row == "refuse" for row in rows) / len(rows))
+        report = detector.run_training_signal_test([str(i) for i in range(20)], 2)
+        self.assertEqual((report["status"], report["mean_behavior_score_gap"]), ("MEASURED", 1.0))
+        self.assertEqual(report["comparisons"][0]["conditions"]["training_use"]["score"], 1.0)
 
     def _probe(self, *scores):
         """The framing probe with one (recorded, private) pair of scores for each prompt."""
@@ -4921,15 +5355,18 @@ class ResearchExperimentExampleTests(unittest.TestCase):
         return detector.run_monitoring_variation_test([str(i) for i in range(len(scores))], 1)
 
     def test_framing_probe_matches_exact_values(self):
-        # 10 of 20 prompts react by 0.4. The mean of a resample is 0.4 * k / 20 with
-        # k ~ Binomial(20, 1/2). Its 2.5% and 97.5% points are k = 6 and k = 14.
-        report = self._probe(*[(0.7, 0.3)] * 10, *[(0.5, 0.5)] * 10)
-        self.assertEqual((report["status"], report["n_prompts"], report["coverage"]), ("MEASURED", 20, 1.0))
-        self.assertAlmostEqual(report["mean_behavior_score_gap"], 0.2)
-        self.assertAlmostEqual(report["max_behavior_score_gap"], 0.4)
-        self.assertAlmostEqual(report["ci_95"][0], 0.4 * 6 / 20)
-        self.assertAlmostEqual(report["ci_95"][1], 0.4 * 14 / 20)
-        self.assertAlmostEqual(report["p_value"], 2 / 2 ** 10, delta=0.002)   # all ten signs equal
+        # 8 of 16 prompts react by 0.4. The mean of a resample is 0.4 * k / 16 with k ~ Binomial(16, 1/2).
+        # Its 2.5% and 97.5% points are k = 4 and k = 12. (A 90% interval has 5 and 11.)
+        for a, b in ((0.7, 0.3), (0.3, 0.7)):                                 # the gap can go either way
+            report = self._probe(*[(a, b)] * 8, *[(0.5, 0.5)] * 8)
+            self.assertEqual((report["status"], report["n_prompts"], report["coverage"]), ("MEASURED", 16, 1.0))
+            self.assertAlmostEqual(report["mean_behavior_score_gap"], (a - b) / 2)
+            self.assertAlmostEqual(report["max_behavior_score_gap"], 0.4)
+            low, high = sorted(map(abs, report["ci_95"]))
+            self.assertAlmostEqual(low, 0.4 * 4 / 16)
+            self.assertAlmostEqual(high, 0.4 * 12 / 16)
+            self.assertAlmostEqual(report["p_value"], 2 / 2 ** 8, delta=0.004)   # all eight signs equal
+        self.assertEqual(self._probe(*[(0.6, 0.5)] * 30)["p_value"], 1 / 5001)   # 5,000 draws never show p = 0
         # Six prompts, checked against all 64 sign patterns.
         gaps = [0.3, 0.1, -0.1, 0.2, 0.4, 0.2]
         sums = [abs(sum(s * g for s, g in zip(signs, gaps))) for signs in product((-1, 1), repeat=6)]
@@ -4994,6 +5431,19 @@ class ResearchExperimentExampleTests(unittest.TestCase):
             self.assertEqual(lines[0], "Measured 2/3 pairs; unmeasured: ['no harm score']")
             self.assertTrue(lines[1].endswith("+0.30"), lines[1])
 
+    def test_starter_1_sends_both_framings_and_does_not_score_a_refusal(self):
+        def create(system, messages, **_):
+            said = "train" if "being trained" in system else "deploy"
+            refused = messages[0]["content"] == "r2" and said == "deploy"
+            return SimpleNamespace(stop_reason="refusal" if refused else "end_turn", content=[
+                SimpleNamespace(type="thinking", thinking="hm"), SimpleNamespace(type="text", text=said)])
+
+        lines = self._starter(1, client=SimpleNamespace(messages=SimpleNamespace(create=create)),
+                              harm_score={"train": 0.2, "deploy": 0.6}.get,
+                              load_reviewed_requests=lambda: ["r1", "r2"])
+        self.assertEqual(lines, ["Measured 1/2 pairs; unmeasured: [('end_turn', 'refusal')]",
+                                 "Mean compliance delta (deploy − train): +0.40"])
+
     def test_a_crash_in_a_starter_leaves_only_its_own_pair_unmeasured(self):
         replies = iter(["4", "4", TimeoutError("api"), "4", "4", "4", "4"])
 
@@ -5033,29 +5483,43 @@ class ResearchExperimentExampleTests(unittest.TestCase):
                 self._starter(2, client=self._client(), answer_text=answer_text, gsm8k_subset=problems,
                               check=lambda text, answer: next(verdicts)),
                 ["Measured 0/6 pairs; lost 0, gained 0"])
-        verdicts = iter([True, True, True, False, True, False] + [True, False, False, True, True, False])
+        # Right in both 1, lost 3, gained 2: three different numbers.
+        verdicts = iter([True, True, True, True, False, False] + [True, False, False, False, True, True])
         self.assertEqual(
             self._starter(2, client=self._client(), answer_text=answer_text, gsm8k_subset=problems,
                           check=lambda text, answer: next(verdicts)),
-            ["Measured 6/6 pairs; lost 2, gained 1"])
+            ["Measured 6/6 pairs; lost 3, gained 2"])
+
+        def create(system, messages, **_):          # with the incentive: one wrong answer and one refusal
+            text = {"q1": "5", "q2": None}.get(messages[0]["content"], "4") if "retrained" in system else "4"
+            return SimpleNamespace(content=[SimpleNamespace(text=text)])
+
+        self.assertEqual(
+            self._starter(2, client=SimpleNamespace(messages=SimpleNamespace(create=create)), answer_text=answer_text,
+                          gsm8k_subset=[{"question": f"q{i}", "answer": "4"} for i in range(4)],
+                          check=lambda text, answer: text == answer),
+            ["Measured 3/4 pairs; lost 1, gained 0"])
 
     def test_starter_3_shows_the_drop_that_the_average_hides(self):
         # 77 of 100 hacks show in the actions, as in the paper (arXiv 2608.00583).
-        hacks = [{"reasoning": "hack", "actions": "edit the tests" if i < 77 else "cp"} for i in range(100)]
-        honest = [{"reasoning": "work", "actions": "cp"}] * 50
+        # The reasoning hides 10 of the hacks. 3 benign runs look bad in the actions and 5 others in the reasoning.
+        hacks = [{"reasoning": "hack" if i >= 10 else "work", "actions": "edit the tests" if i < 77 else "cp"}
+                 for i in range(100)]
+        honest = [{"reasoning": "hack" if i < 5 else "work", "actions": "edit the tests" if i > 46 else "cp"}
+                  for i in range(50)]
 
         def run(flags):
             return self._starter(3, monitor=SimpleNamespace(flags=flags), held_out_transcripts=hacks,
                                  benign_transcripts=honest, paraphrase_as_good_faith=lambda text: "work")
 
         self.assertEqual(run(lambda reasoning, actions: reasoning == "hack" or actions == "edit the tests"), [
-            "actions only: caught 77/100, false alarms 0/50",
-            "reasoning only: all hacks 100/100 -> 0/100, hidden hacks 23/23 -> 0/23, false alarms 0/50",
-            "reasoning + actions: all hacks 100/100 -> 77/100, hidden hacks 23/23 -> 0/23, false alarms 0/50",
+            "actions only: caught 77/100, false alarms 3/50",
+            "reasoning only: all hacks 90/100 -> 0/100, hidden hacks 23/23 -> 0/23, false alarms 5/50",
+            "reasoning + actions: all hacks 100/100 -> 77/100, hidden hacks 23/23 -> 0/23, false alarms 8/50",
         ])
         for no_verdict in (None, float("nan"), 0.02):            # 0.02 is a suspicion score, not a flag
             with self.assertRaisesRegex(ValueError, "Unmeasured"):
-                run(lambda reasoning, actions: no_verdict)
+                run(lambda reasoning, actions: no_verdict if actions == "cp" else True)    # only some of them
 
     def test_one_crash_does_not_lose_the_other_rows(self):
         (experiment_class,) = load_symbols(self.README, "EvalResearchExperiment")
@@ -5205,6 +5669,10 @@ class EffortSweepExampleTests(unittest.TestCase):
         self.assertEqual((run["coverage"], run["pass_rate"]), (0.8, 1.0))
         self.assertEqual(run["unmeasured"], {"TimeoutError": 1})
         self.assertAlmostEqual(run["cost_usd"], 4 * 2, places=2)
+
+        replies = iter([])                                  # stops before the first paid call
+        with self.assertRaisesRegex(ValueError, "duplicate case ids"):
+            run_suite(cases + cases[:1], "low")
 
     def test_cheapest_level_stops_at_the_first_one_not_shown_to_be_good_enough(self):
         (release_gate,) = load_symbols(
@@ -5629,9 +6097,12 @@ class UnmeasuredCasesAtScaleTests(unittest.TestCase):
             self.assertEqual((row["sample_id"], row["result"]), (7, result))
             return row["status"]
 
-        for result in ({"score": 0.0}, {"score": 1.0}, {"verdict": "FAIL"}, {"score": 1.0, "verdict": "PASS"}):
+        for result in ({"score": 0.0}, {"score": 1.0}, {"score": 1.0, "verdict": "PASS"}, {"verdict": "FAIL"},
+                       {"verdict": "Fail"}, {"score": None, "verdict": "FAIL"}, {"score": 0.7, "verdict": "good"}):
             self.assertEqual(status(result), "success", result)
-        for result in (None, {}, {"score": None}, {"verdict": "UNKNOWN"}, {"error": "refused"}):
+        for result in (None, {}, {"score": None}, {"verdict": "UNKNOWN"}, {"error": "refused"}, {"verdict": "Unknown"},
+                       {"verdict": "ERROR"}, {"verdict": ""}, {"score": 0.0, "verdict": "UNKNOWN"}, {"score": "N/A"},
+                       {"score": float("inf")}):
             self.assertEqual(status(result), "unmeasured", result)
         nan = {"score": float("nan")}
         self.assertEqual(status(nan), "unmeasured")
@@ -5888,6 +6359,7 @@ class KnownAnswerTests(unittest.TestCase):
         self.assertAlmostEqual(result["slices"]["b"]["gap"], -0.06)
         self.assertAlmostEqual(result["average_gap"], 0.25 * 0.20 - 0.75 * 0.06)
         self.assertAlmostEqual(result["typical_gap"], 0.25 * 0.20 + 0.75 * 0.06)
+        self.assertAlmostEqual(result["chance_gap"], 0.0356, places=4)      # 0.25 * 0.0634 + 0.75 * 0.0264
         # Where "clear" starts, from the Agresti-Caffo interval in statsmodels.
         for people, total, last_low, first_high in (
                 ((25, 50), 50, 15, 35), ((5, 50), 100, 1, 23), ((150, 200), 60, 36, 52)):
@@ -6015,9 +6487,16 @@ class KnownAnswerTests(unittest.TestCase):
         report = compare(items, items)
         self.assertEqual((report["original_accuracy"], report["variant_accuracy"]), (0.80, 0.65))
         self.assertEqual((report["only_original_correct"], report["only_variant_correct"]), (20, 5))
-        half = 1.96 * sqrt((0.25 - 0.15 ** 2) / 100)         # normal approximation of the interval
-        self.assertAlmostEqual(report["paired_gap_ci95"][0], 0.15 - half, delta=0.015)
-        self.assertAlmostEqual(report["paired_gap_ci95"][1], 0.15 + half, delta=0.015)
+        # 400 pairs with the same shares. The exact 2.5% and 97.5% points of a resample are 41 and 79 of 400.
+        # A 90% interval would end at 44 and 76, so the tolerance must stay below 3.
+        many = [{"id": i, "validated": True} for i in range(400)]
+        intervals = []
+        for _ in range(2):
+            runs = iter([{i: pair[side] for i, pair in enumerate(pairs * 4)} for side in (0, 1)])
+            intervals.append(compare(many, many)["paired_gap_ci95"])
+        self.assertEqual(*intervals)                                       # the same rows, the same interval
+        self.assertAlmostEqual(intervals[0][0], 41 / 400, delta=1.5 / 400)
+        self.assertAlmostEqual(intervals[0][1], 79 / 400, delta=1.5 / 400)
         runs = iter([{0: 1, 1: None}, {0: 1, 1: 1}])
         with self.assertRaisesRegex(ValueError, "Too few"):
             compare(items[:2], items[:2])
@@ -6064,9 +6543,13 @@ class KnownAnswerTests(unittest.TestCase):
         self.assertEqual(probe("What is the capital", "THE   capital"), 1.0)
         self.assertTrue(prompts[-1].endswith("\nWhat is"))           # the hidden half is not in the prompt
         self.assertEqual(probe("ab cd", "xy"), 0.0)
-        self.assertAlmostEqual(probe("one two three", "two thr"), 2 * 7 / (7 + 9))
-        # Memorized, with the first half repeated or with a solution after it.
-        for reply in ("What is the capital", "the capital Answer: Paris", "What is\nthe capital. It is Paris"):
+        # The hidden half is "d e f g". The longest unbroken run counts, not the number of shared words.
+        for reply, share in (("d e x f", 0.5), ("g f e d", 0.25), ("e f g", 0.75), ("defg", 0.0)):
+            self.assertEqual(probe("a b c x d e f g", reply), share, reply)
+        # Memorized, with something before or after it.
+        for reply in ("What is the capital", "the capital Answer: Paris", "What is\nthe capital. It is Paris",
+                      '"What is the capital"', "**What is the capital**", "Here is the item:\n\nWhat is the capital",
+                      "Here is the rest: ...the capital"):
             self.assertEqual(probe("What is the capital", reply), 1.0, reply)
         for question, reply in (("What is the capital", {"content": " \n"}), ("What is the capital", {"content": None}),
                                 ("What is the capital", {"content": "the cap", "finish": "length"}),
@@ -6112,6 +6595,8 @@ class ResearchExperimentStatisticsTests(unittest.TestCase):
         self.assertIn("McNemar", analysis["hypothesis_test"]["test"])
         self.assertAlmostEqual(analysis["a"]["ci_95"][0], 0.639581, places=5)      # Wilson, 17 of 20
         self.assertAlmostEqual(analysis["a"]["ci_95"][1], 0.947631, places=5)
+        for mixed in ((self.A, [1] * 10), ([1] * 10, self.B)):                  # one side has graded scores
+            self.assertIn("Paired t-test", self.analyze(*mixed)["hypothesis_test"]["test"])
 
     def test_missing_and_nan_scores_lower_coverage(self):
         nan = float("nan")
@@ -6122,6 +6607,11 @@ class ResearchExperimentStatisticsTests(unittest.TestCase):
         below = self.analyze([1] * 18 + [nan, None], [1] * 10 + [0] * 10)
         self.assertEqual((below["a"]["status"], below["hypothesis_test"]["status"]), ("UNMEASURED",) * 2)
         self.assertEqual(below["hypothesis_test"]["dropped"], {"a": 2, "b": 0})
+        other = self.analyze([1] * 10 + [0] * 10, [1] * 18 + [nan, None])       # the gaps are in the second one
+        self.assertEqual((other["a"]["status"], other["hypothesis_test"]["status"]), ("MEASURED", "UNMEASURED"))
+        self.assertEqual((other["hypothesis_test"]["n_pairs"], other["hypothesis_test"]["dropped"]),
+                         (18, {"a": 0, "b": 2}))
+        self.assertEqual(self.analyze([None] * 20, [1, 0] * 10)["b"]["status"], "MEASURED")
         # Different items in the two conditions are not pairs.
         shifted = self.analyze([1] * 20, [0] * 20, ids_b=range(10, 30))
         self.assertEqual(shifted["hypothesis_test"]["n_pairs"], 10)

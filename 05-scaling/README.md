@@ -86,7 +86,7 @@ Per-call costs are *derived*, not quoted — always compute them from per-millio
 | `claude-sonnet-5-6` | $2.00 | $10.00 | High-volume judge candidate since Dec 21, 2026; thinking always on, default effort `medium` (Sonnet 5.5: `high`), so set it yourself; cache read $0.10/MTok; re-calibrate before switching |
 | `claude-sonnet-5-5` | $2.00 | $10.00 | High-volume judge candidate since Sept 28, 2026; thinks by default, default effort `high`; at `high` or lower, `thinking: {"type": "between_tools"}` turns off the thinking before the answer; cache read $0.10/MTok; re-calibrate before switching from Sonnet 5 |
 | `claude-sonnet-5` | $2.00 | $10.00 | High-volume judge candidate; calibrate against human labels |
-| `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; default effort `medium`; needs 30-day data retention, which is the standard setting. Only if you have a zero-retention agreement, [check that it covers this model](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide); re-calibrate before switching judges |
+| `claude-opus-5-6` | $4.00 | $20.00 | Recommended default arbiter since Dec 21, 2026; default effort `medium`; needs 30-day data retention, which is the standard setting of the Claude API. If you have a zero-retention agreement or use a cloud platform, [check first whether you must turn it on](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide#data-retention); re-calibrate before switching judges |
 | `claude-opus-5-5` | $4.00 | $20.00 | Default arbiter from Sept 22 to Dec 20, 2026 (still Active); thinking always on, default effort `medium` |
 | `claude-opus-5` | $5.00 | $25.00 | Default arbiter before Opus 5.5; now listed as legacy (still Active) |
 | `claude-opus-4-8` | $5.00 | $25.00 | Prior-generation arbiter; useful as an A/B baseline and refusal fallback |
@@ -181,6 +181,8 @@ actual prompts.
 ### 5.2.2 Cost Reduction Strategies
 
 ```python
+from typing import List
+
 class CostOptimizedEvaluator:
     """Minimize cost while maintaining quality"""
     
@@ -597,6 +599,9 @@ async def main():
 ```
 
 ```python
+from datetime import datetime
+from typing import List
+
 from celery import Celery
 from celery.exceptions import TimeoutError as CeleryTimeout
 from celery.result import ResultSet
@@ -630,10 +635,11 @@ def evaluate_sample(self, sample: dict, evaluator_config: dict) -> dict:
         # Run evaluation
         result = evaluator.evaluate(sample)
         
-        # An evaluator that returns None, no score, NaN or UNKNOWN gave no verdict
+        # Only a number, PASS or FAIL is a verdict. None, NaN, UNKNOWN or another word is not
         found = result or {}
-        verdict = found.get('score', found.get('verdict'))
-        measured = verdict not in (None, 'UNKNOWN') and verdict == verdict
+        score, word = found.get('score'), str(found.get('verdict')).upper()   # capitals can differ
+        measured = (word in ('PASS', 'FAIL') if score is None else word != 'UNKNOWN'
+                    and isinstance(score, (int, float)) and abs(score) < float('inf'))
         return {
             'sample_id': sample['id'],
             'status': 'success' if measured else 'unmeasured',
@@ -775,10 +781,10 @@ Response: {sample['output']}
 """
         
         prompt += """
-For each output, provide:
+For each output, provide these fields in this order:
 - "index": the output number
-- "score": 0.0 to 1.0
 - "issues": list of any problems found
+- "score": 0.0 to 1.0
 
 Return as: {"results": [...]}
 """
@@ -1566,6 +1572,9 @@ A fast check before any paid run, from the eval-health checklist that ships in A
 The left column is a rough guide for two versions that find the same tasks hard. If most tasks pass about half of the time, the error is up to 1.4 times as large: ±20 points instead of ±14 for 25 tasks × 2 reps. If each version is better on different tasks, the error is larger still. To size a run that must detect an improvement, use the paired sample-size formula below. If it asks for far more tasks than you have, no amount of careful grading helps. Change the design first.
 
 ```python
+import math
+from typing import Optional
+
 def paired_difference(scores_a: dict, scores_b: dict,
                       cluster_of: Optional[dict] = None) -> dict:
     """Mean per-task difference A − B with a 95% interval.

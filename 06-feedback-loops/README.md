@@ -518,6 +518,7 @@ from typing import List, Optional
 from dataclasses import dataclass
 from enum import Enum
 import asyncio
+import json
 
 class FeedbackPriority(Enum):
     CRITICAL = 1  # Safety issues, immediate action needed
@@ -602,8 +603,10 @@ class FeedbackProcessor:
     async def process_batch(self, feedbacks: List[ExplicitFeedback]) -> dict:
         """Process a batch; one bad item must not hide the others.
         
-        Alert on `failed`: these items did not get through every step. Read the
-        error before you run them again. A handler may already have seen them.
+        Alert on `failed`: these items stopped on the way. Read the error before
+        you run them again. A handler may already have seen them.
+        Alert on `incomplete` too: the enricher or the classifier gave no answer.
+        A person gets each of these items. A long list means that one of the two is down.
         """
         tasks = [self.process(f) for f in feedbacks]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -612,7 +615,9 @@ class FeedbackProcessor:
             'processed': [r for r in results if isinstance(r, ProcessedFeedback)],
             'spam_ids': [f.id for f, r in pairs if r is None],
             'failed': [{'id': f.id, 'error': repr(r)} for f, r in pairs
-                       if isinstance(r, BaseException)]
+                       if isinstance(r, BaseException)],
+            'incomplete': [{'id': f.id, 'errors': r.enrichments['processing_errors']} for f, r in pairs
+                           if isinstance(r, ProcessedFeedback) and 'processing_errors' in r.enrichments]
         }
     
     def _compute_priority(self, 
@@ -1192,6 +1197,8 @@ class EvalSetCandidateRouter:
 ## 6.6 Feedback Analytics Dashboard
 
 ```python
+from datetime import datetime, timedelta
+
 class FeedbackAnalytics:
     """Analytics for feedback data"""
     
@@ -1413,7 +1420,7 @@ Production trace
 
 #### How much of your spend goes to X? Sample by cost
 
-*Covers:* questions about share, such as "how much of our model spend goes to retries?" *Catches:* a sample full of cheap requests that says nothing about the money. *Decision enabled:* whether X is large enough to fix, to limit, or to ignore. *Evidence status:* sampling in proportion to size is a standard survey method. Anthropic used a similar design in a published measurement (Dec 2026), but did not say how it drew the sample or calculated the interval. The code was run here.
+*Covers:* questions about share, such as "how much of our model spend goes to retries?" *Catches:* a sample full of cheap requests that says nothing about the money. *Decision enabled:* whether X is large enough to fix, to limit, or to ignore. *Evidence status:* sampling in proportion to size is a standard survey method. Anthropic used a similar design in a published measurement (Dec 2026), but did not publish the exact weights, the sample size, or how it calculated the interval. The code was run here.
 
 You cannot read every trace. Anthropic had this problem when it asked what share of a new model's use went to one kind of work. An agent classified a random sample of transcripts and jobs, "taking more samples from the projects that used more compute". The answer was 0.3% (95% CI 0.1% to 1.1%) for one model, against 12% (11% to 14%) for an earlier one ([Piloting a speed limit](https://www.anthropic.com/news/piloting-a-speed-limit), footnote 3).
 

@@ -590,6 +590,9 @@ class PromotionGateExampleTests(unittest.TestCase):
         baseline = {"holdout_score": 0.80, "cost_per_accepted": 1.0}
 
         def run(guardrails, **changes):
+            return reasons(guardrails, **changes)[0]
+
+        def reasons(guardrails, **changes):
             candidate = {"holdout_score": 0.85, "holdout_delta_ci_low": 0.02, "cost_per_accepted": 1.0,
                          "holdout_coverage": 1.0, "holdout_cases": 200}
             policy = {"minimum_effect": 0.01, "max_cost_multiplier": 1.1, "required_guardrails": ["complaints"],
@@ -599,7 +602,7 @@ class PromotionGateExampleTests(unittest.TestCase):
             # Limits that the candidate brings in its own record count for nothing.
             own = {"minimum_effect": -1, "max_cost_multiplier": 100, "required_guardrails": [],
                    "minimum_coverage": 0, "minimum_cases": 0}
-            return can_promote(candidate | own, baseline, guardrails, policy)[0]
+            return can_promote(candidate | own, baseline, guardrails, policy)
 
         nan = float("nan")
         good = {"complaints": (0.005, 0.01, "max")}
@@ -631,6 +634,14 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run({"diversity": (0.9, 0.7, "min")}))  # the required guardrail is missing
         with self.assertRaisesRegex(ValueError, "direction"):
             run({"complaints": (0.0, 0.01, "low")})
+        # One guardrail was not measured. The other one is breached, and that must be the reason.
+        for gap in (nan, None):
+            both = {"diversity": (gap, 0.7, "min"), "complaints": (0.40, 0.01, "max")}
+            for guardrails in (both, dict(reversed(both.items()))):
+                promoted, reason = reasons(guardrails)
+                self.assertFalse(promoted)
+                self.assertIn("guardrail breach: complaints", reason)
+            self.assertIn("unmeasured", reasons(good | {"diversity": (gap, 0.7, "min")})[1])
         self.assertTrue(run(good, holdout_score=Fraction(85, 100)))         # any real number, also NumPy's
         self.assertFalse(run(good, holdout_score="0.85"))
 

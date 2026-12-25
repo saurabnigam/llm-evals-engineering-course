@@ -722,19 +722,21 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
                            timeout_s: int = 30) -> float:
     """A minimal RLVR-style reward: run the model's code against hidden tests.
 
-    First run a reference solution in the same sandbox. It must get 1.0. That proves
-    that the test file works. n_tests is the number `tests` in the report.xml of this
-    run. pytest counts a parametrized test once per case, and pytest 9 also counts
-    subtests. In the test file, import by name: after `import *`, pytest also runs the
-    solution's own tests.
+    First run a reference solution by hand in the same sandbox:
+    `python -m pytest test_solution.py --junitxml=report.xml`. n_tests is the number
+    `tests` in that report. pytest counts a parametrized test once per case, and
+    pytest 9 also counts subtests. Then this function must give the reference 1.0.
+    That proves that the test file works. In the test file, import by name: after
+    `import *`, pytest also runs the solution's own tests.
 
     Returns 1.0 if the solution passes every test, and 0.0 if not. A solution that
     does not import, hangs, skips a test, adds one or ends the process also gets 0.0.
     There is no "unmeasured" here: a model could learn to choose it to avoid a zero.
     But a slow or broken sandbox gives 0.0 too. So put copies of the reference
     solution into every batch, among the others. If one of them does not get 1.0,
-    throw the batch away. Set timeout_s to at least three times what the reference
-    needs in a full batch.
+    throw the batch away. If a busy machine turns 10% of the correct solutions into
+    zeros, 3 copies show it in only 27% of the batches, and 30 copies in 96%. Set
+    timeout_s to at least three times what the reference needs in a full batch.
     No learned reward model anywhere.
     This exact artifact doubles as an EVAL GRADER -- which is why
     'environments are the new datasets' (see below).
@@ -743,9 +745,9 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
         raise ValueError("the test file must hold at least one test")
     try:
         compile(solution, "solution.py", "exec")
-    except (SyntaxError, ValueError):
+    except Exception:  # not only SyntaxError: deep nesting gives MemoryError or RecursionError
         return 0.0
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         with open(os.path.join(tmp, "solution.py"), "w") as f:
             f.write(solution)
         with open(os.path.join(tmp, "test_solution.py"), "w") as f:
@@ -756,15 +758,15 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
                 cwd=tmp, capture_output=True, timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
-            return 0.0  # the reference copies in this batch finish in time, so this one hangs
+            return 0.0  # it hangs, or the machine is too busy: look at the reference copies
         report = os.path.join(tmp, "report.xml")
-        if result.returncode != 0 or not os.path.exists(report):
-            return 0.0  # a test failed, or os._exit(0) in the solution left no report
+        if result.returncode != 0 or not os.path.isfile(report):
+            return 0.0  # a test failed, or os._exit(0) left no report, or a pipe that blocks the parser
         try:
             suite = ET.parse(report).getroot().find("testsuite")
             total = int(suite.get("tests"))
             passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
-        except (ET.ParseError, AttributeError, TypeError, ValueError):
+        except Exception:
             return 0.0  # pytest writes a valid report, so the solution wrote this one
         # Check the total too: a solution can skip one test and add one of its own.
         return 1.0 if passed == total == n_tests else 0.0

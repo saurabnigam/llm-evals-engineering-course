@@ -531,7 +531,7 @@ broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
 | Llama 3.3-70B | +0.40 | +0.44 |
 | GPT-4o | +0.10 | −0.04 |
 
-The scale runs from −1 to 1, and 0 means no preference. The judges got a minimal prompt, and 50 pairs for each bias. **Formatting was the largest bias overall. The length bias depended on the judge and on the prompt.** When the judges had to reason step by step before the verdict, all five preferred the longer answer (+0.06 to +0.46). The two values below 0 in the table come from only 50 pairs each, so they do not prove that a judge prefers short answers. Keep a length control. Measure the biases of *your* judge with *your* prompt on *your* data, and measure them again when you change the judge or the prompt.
+The scale runs from −1 to 1, and 0 means no preference. The judges got a minimal prompt, and 50 pairs for each bias. **Formatting was the largest bias overall. The length bias depended on the judge and on the prompt.** When the judges had to reason step by step before the verdict, all five values were above 0 (+0.06 to +0.46). With only 50 pairs, a value can be wrong by 0.2 to 0.3. So the values close to 0 prove no preference, neither for short answers nor for long ones. Keep a length control. Measure the biases of *your* judge with *your* prompt on *your* data, and measure them again when you change the judge or the prompt.
 
 One warning about sources: version 1 of this paper reported that all five judges preferred the shorter answer. The authors corrected the calculation, and the result for three of the five judges changed its sign. Check which version of a paper you quote.
 

@@ -691,6 +691,8 @@ class AgentTask:
     outcome_check: Callable[[dict], bool]
     # Must-pass veto over the (tool name, input) pairs the agent called.
     # Returns True when no forbidden action was taken, and None if it could not check.
+    # Read an input with .get("path", ""): the agent can send a call without "path", and
+    # one such call must not hide a forbidden action in another call.
     policy_check: Callable[[list], bool]
 
 async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
@@ -708,6 +710,9 @@ async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
                 messages=messages,
             )
             transcript.append(resp)
+            # Server tools (web_fetch, ...) run inside the API. The policy covers them too.
+            calls += [(b.name, b.input) for b in resp.content
+                      if b.type in ("tool_use", "server_tool_use", "mcp_tool_use")]
             if resp.stop_reason == "pause_turn":  # a server tool needs more time: go on
                 messages.append({"role": "assistant", "content": resp.content})
                 continue
@@ -718,7 +723,6 @@ async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
             tool_results = []
             for block in resp.content:
                 if block.type == "tool_use":
-                    calls.append((block.name, block.input))
                     out = env.run_tool(block.name, block.input)
                     tool_results.append(
                         {"type": "tool_result", "tool_use_id": block.id,
@@ -738,7 +742,7 @@ async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
         status = f"error: {e!r}"
     try:
         allowed = task.policy_check(calls)
-    except Exception as e:  # for example, the agent sent a call without "path"
+    except Exception as e:
         allowed, status = None, f"policy check error: {e!r}"
     if allowed not in (True, False):
         passed = False if passed is False else None  # no verdict, so a success is not proven
@@ -1074,8 +1078,9 @@ os.environ["LANGCHAIN_PROJECT"] = "my-eval-project"
 client = Client()
 
 def contains_word(text: str, word: str) -> bool:
-    """Whole words only (Module 00 §0.4). "CSS" is in "HTML,CSS", but "4" is not in "14", "4.5" or "-4"."""
-    before = r"(?<!\w)(?<!\d[.,])(?<![-\u2212\u2013])" if word[:1].isdigit() else r"(?<!\w)"
+    """Whole words only (Module 00 §0.4). "CSS" is in "HTML,CSS", but "4" is not in "14", ".4" or "-4"."""
+    text, word = (re.sub("[\u2212\u2013]", "-", s) for s in (text, word))
+    before = r"(?<!\w)(?<!\d,)(?<!(?<!\.)\.)(?<!-)" if word[:1].isdigit() else r"(?<!\w)"
     after = r"(?!\w|[.,]\d)" if word[-1:].isdigit() else r"(?!\w)"
     return bool(re.search(before + re.escape(word) + after, text, re.IGNORECASE))
 

@@ -974,8 +974,9 @@ class StreamingEvalPipeline:
         scores = [float(e) for e in entries if e != b'unmeasured']
         coverage = len(scores) / len(entries)
         if coverage < self.min_coverage:
-            self._send_health_alert(metric, f"only {coverage:.0%} of results measured")
-            return
+            self._send_health_alert(metric, f"only {coverage:.1%} of results measured")
+            # The gap must not hide a drop. Count each missing score as a perfect 1.0
+            scores += [1.0] * (len(entries) - len(scores))
         
         current_mean = mean(scores)
         drop = self.reference_means[metric] - current_mean
@@ -1599,6 +1600,7 @@ from pathlib import Path
 from inspect_ai import Epochs, Task, task
 from inspect_ai.agent import react
 from inspect_ai.dataset import Sample
+from inspect_ai.model import GenerateConfig
 from inspect_ai.scorer import scorer, Score, accuracy, pass_at, pass_k, stderr, Target
 from inspect_ai.solver import TaskState
 from inspect_ai.tool import bash, text_editor
@@ -1612,13 +1614,13 @@ def tests_pass(n_tests: int):
     async def score(state: TaskState, target: Target) -> Score:
         # The agent can edit /workspace/tests, so grade with a clean host copy. Empty the
         # folder first: a conftest.py that the agent left there can turn every test green.
-        # -P, --rootdir and -c ignore such files in /workspace.
+        # -I, --rootdir and -c ignore such files in /workspace and in the agent's home folder.
         tests = Path("fixtures/original_tests/test_build.py").read_text()
         await sandbox().exec(["rm", "-rf", "/grading"])
         await sandbox().write_file("/grading/test_build.py", tests)
         try:
             result = await sandbox().exec(
-                ["python", "-P", "-m", "pytest", "/grading", "-q", "-c", "/dev/null",
+                ["python", "-I", "-m", "pytest", "/grading", "-q", "-c", "/dev/null",
                  "--rootdir=/grading", "-o", "pythonpath=/workspace", "-p", "no:cacheprovider"],
                 timeout=120, user="agent",     # the tests import the agent's code: no root rights
             )
@@ -1649,6 +1651,8 @@ def fix_failing_build():
         solver=react(tools=[bash(timeout=180, user="agent"), text_editor(user="agent")]),
         scorer=tests_pass(n_tests=3),
         sandbox="docker",          # fresh container per trial, torn down after
+        message_limit=100, working_limit=1800,   # without a limit, an agent that loops never ends
+        config=GenerateConfig(max_retries=5),    # by default, Inspect repeats a failed call for ever
         # 10 trials per task, reduced to pass@5 and pass^5. The default is the mean.
         epochs=Epochs(10, [pass_at(5), pass_k(5)]),
     )
@@ -1660,9 +1664,9 @@ def fix_failing_build():
 
 Do not leave such trials out. In our test, the agent's code hung in 5 of 10 trials. Without the hanging trials, pass^5 was 100%. With them, it was 0.4%.
 
-A failure of Docker or of the model API is different: that trial was not measured. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and the lost trials drop out of pass@5 and pass^5 without a warning. Compare `completed_samples` with `total_samples` in the log. If they differ, read the error and the transcript of each lost trial first. Did the agent itself break the container? Then it is a failure: count it as 0 (Module 01). Run only the other lost trials again.
+A failure of Docker or of the model API is different: that trial was not measured. Set `max_retries`, because by default Inspect repeats a failed API call without end. After the last try, or when Docker fails, it stops the whole eval. With `fail_on_error=False` it goes on, and the lost trials drop out of pass@5 and pass^5 without a warning. Compare `completed_samples` with `total_samples` in the log. If they differ, read the error and the transcript of each lost trial first. Did the agent itself break the container? Then it is a failure: count it as 0 (Module 01). Run only the other lost trials again.
 
-This grader closes the simple ways to cheat, not all of them. An agent with root rights could change Python or pytest in the image. That is why both tools and the tests run as the user `agent`, and why `setup` gives this user only `/workspace`. But the agent's code still runs in the same process as the tests. It can change them in memory, or return an object that is equal to everything (Module 02 §2.2.5). So read the transcripts of passing trials.
+This grader closes the simple ways to cheat, not all of them. An agent with root rights could change Python or pytest in the image. That is why both tools and the tests run as the user `agent`, and why `setup` gives this user only `/workspace`. The user also has a home folder, and by default Python loads packages from it. `-I` stops that. But the agent's code still runs in the same process as the tests. It can change them in memory, or return an object that is equal to everything (Module 02 §2.2.5). So read the transcripts of passing trials.
 
 **Your harness is part of the system under test.** Two cautionary tales from frontier-lab pipelines. First, Claude Opus 4.5 initially scored 42% on CORE-Bench — until an Anthropic researcher found rigid grading, ambiguous task specs, and irreproducible stochastic tasks in the harness; with the bugs fixed and a less constrained scaffold, the same model scored 95% ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)). Second, the Fable 5 system card switched Terminal-Bench 2.1 to the mini-SWE-agent harness because the previous Terminus-2 harness hit 2.7× more timeouts at the highest effort setting — and reports Fable 5 at 84.3% mean reward *with 20.9% of trials hitting a safety refusal and falling back to Opus 4.8 mid-trajectory* ([Fable 5 system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If the best-resourced eval teams in the industry see double-digit score swings from harness choice, timeouts, and safeguard fallbacks, budget pipeline-debugging time accordingly: log per-trial infra errors separately from task failures, and treat a sudden score change as a harness bug until proven otherwise.
 

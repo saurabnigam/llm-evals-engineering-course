@@ -487,7 +487,11 @@ class EvalRunner:
             if cache_key in self.cache:
                 return self.cache[cache_key]
             
-            output = await model.generate(sample['input'])
+            try:
+                output = await model.generate(sample['input'])
+            except Exception as exc:     # the API failed: one lost case, not a lost run
+                print(f"  No answer for {sample.get('id', '?')}: {exc!r}")
+                return None
             if output:       # an empty answer must not be scored again in every later run
                 self.cache[cache_key] = output
             return output
@@ -528,14 +532,19 @@ class EvalRunner:
                 }, sort_keys=True)
                 cache_key = "eval:" + hashlib.sha256(identity.encode()).hexdigest()
                 
-                if cache_key in self.cache:
+                if output is None:               # nothing to score: unmeasured
+                    score = {'score': None, 'passed': None, 'error': 'no answer from the API'}
+                elif cache_key in self.cache:
                     score = self.cache[cache_key]
                 else:
-                    score = await evaluator.evaluate(
-                        input=sample['input'],
-                        output=output,
-                        expected=sample.get('expected_output')
-                    )
+                    try:
+                        score = await evaluator.evaluate(
+                            input=sample['input'],
+                            output=output,
+                            expected=sample.get('expected_output')
+                        )
+                    except Exception as exc:     # a judge that crashes gave no verdict
+                        score = {'score': None, 'passed': None, 'error': repr(exc)}
                     # Never cache a refusal, a timeout or an unreadable verdict:
                     # one bad judge call would become permanent.
                     if self.is_measured(score):
@@ -662,7 +671,16 @@ def main():
     with open(args.output, 'w') as f:
         json.dump(results, f, indent=2)
     
-    # Check coverage first: a score over the cases that happened to be measured
+    # Show the failures first: a missing verdict must not hide them.
+    failing = []
+    for r in results['results']:
+        names = [name for name, s in r['scores'].items()
+                 if runner.is_measured(s) and s['passed'] is not True]
+        if names:
+            failing.append(f"{r['id']} ({', '.join(names)})")
+    print(f"Failing cases ({len(failing)}): {', '.join(failing[:20])}")
+    
+    # Then check coverage: a score over the cases that happened to be measured
     # is not a score for the suite.
     reported = results['aggregated']['by_evaluator']
     thin = [name for name in results['evaluators']
@@ -676,9 +694,6 @@ def main():
     if overall_score is None:
         print("❌ FAILED: no measured results")
         sys.exit(1)
-    failing = [r['id'] for r in results['results']
-               if any((s or {}).get('passed') is False for s in r['scores'].values())]
-    print(f"Failing cases ({len(failing)}): {', '.join(map(str, failing[:20]))}")
     print(f"\nOverall Score: {overall_score:.3f}")
     print(f"Threshold: {args.threshold}")
     if not results['aggregated']['overall']['all_must_pass']:
@@ -946,7 +961,7 @@ if __name__ == '__main__':
     path.write_text(json.dumps(rescore(old, EvalRunner(suite=old['suite'])), indent=2))
 ```
 
-This costs judge calls, but no model calls. Put the new file in the same pull request as the new evaluator, and change nothing else there: no prompt, no model. Then the difference between the two baseline files shows what the new evaluator does, and a person can approve it. Run the script once, too, if your baseline file has no `versions` or `cases` field yet.
+Start it from the root of the repository with `python -m scripts.rescore_baseline`, so that Python finds `eval_runner`. This costs judge calls, but no model calls. Put the new file in the same pull request as the new evaluator, and change nothing else there: no prompt, no model. Then the difference between the two baseline files shows what the new evaluator does, and a person can approve it. Run the script once, too, if your baseline file has no `versions` or `cases` field yet.
 
 `compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline.
 
@@ -1272,7 +1287,7 @@ gate = release_gate({c: old[c] for c in both}, {c: new[c] for c in both}, margin
 worst = worst_case({c: old.get(c) for c in planned}, {c: new.get(c) for c in planned}, margin)
 ```
 
-If you give `worst_case` the two shortened runs instead, it finds no gap and repeats the PASS. In the simulation, it said PASS in only 4% to 6% of those runs. If the gate says PASS and the worst case does not, the missing cases decide. Measure them before you ship.
+In the simulation, `worst_case` said PASS in only 4% to 6% of these runs. If you give it the two shortened runs instead, it finds no gap and repeats the PASS. If the gate says PASS and the worst case does not, the missing cases decide. Measure them before you ship.
 
 Small gaps cost little. When 1% of the cases were missing by pure chance, a harmless change with 1,000 cases still passed the worst case in 94% of the runs. When 3% were missing, it passed in 60%.
 
@@ -1787,7 +1802,7 @@ jobs:
         run: |
           range="${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
           system=$(git diff --name-only "$range" -- prompts src)
-          grading=$(git diff --name-only "$range" -- evals/scoring baseline_logs)
+          grading=$(git diff --name-only "$range" -- evals baseline_logs)
           if [ -n "$system" ] && [ -n "$grading" ]; then
             echo "Split this pull request. A looser scorer or a weaker baseline can hide a worse system."
             exit 1
@@ -1795,6 +1810,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install inspect-ai==0.3.298 openai anthropic   # a new version can grade differently
+      # The logs go to a new folder. A log file in the pull request must not count.
       - name: Run smoke evals (cheap model, 50 samples)
         env:
           OPENAI_API_KEY:    ${{ secrets.OPENAI_API_KEY }}
@@ -1802,24 +1818,26 @@ jobs:
         run: |
           inspect eval evals/smoke.py \
             --model openai/gpt-5.4-mini \
-            --limit 50 \
-            --log-dir logs/ \
+            --limit 50 --max-retries 5 \
+            --log-dir "$RUNNER_TEMP/logs" \
             --no-fail-on-error
       # baseline_logs/smoke/ holds the logs of the approved release, on the same 50 cases
       - name: Block if the candidate is clearly worse
         run: |
-          python evals/scoring/gate.py logs/ baseline_logs/smoke/ --scorer match --margin 0.05
+          python evals/scoring/gate.py "$RUNNER_TEMP/logs" baseline_logs/smoke/ --scorer match --margin 0.05
       - uses: actions/upload-artifact@v4
         if: always()          # you need the logs most when the gate fails
-        with: { name: eval-logs, path: logs/ }
+        with: { name: eval-logs, path: "${{ runner.temp }}/logs" }
 ```
 
-Keep everything that decides a grade in `evals/scoring/`: scorers, rubrics, judge settings, and the two gate files of Example 2. The first step then also finds a changed rubric that is not a Python file. New test cases go elsewhere, for example in `evals/cases/`, so a feature and its cases can still arrive together.
+Keep everything that decides a grade in `evals/`: scorers, rubrics, judge settings, the two gate files of Example 2, and the task files, because a task file chooses its scorer. The first step then also finds a changed rubric that is not a Python file. New test cases need a pull request of their own, together with new baseline logs from the version that is live now (7.3.4). If they arrive with the feature, the gate stops, because the baseline has no answers for them.
 
 Two GitHub rules matter when a check is required ([documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)):
 
 - **Do not add a `paths` filter.** If a pull request touches none of the listed files, GitHub skips the workflow. The check then stays "Pending", and nobody can merge. To save money, put an `if:` on the eval steps.
 - **If a required job `needs` another job, require both.** When the first job fails, GitHub skips the second one, and a skipped job may not block the merge. In 7.3.1, `core-evals` needs `fast-evals`.
+
+`--max-retries 5` matters too. By default, Inspect repeats a failed API call without end, so an outage would keep the job busy until GitHub stops it. With a limit, the lost case has no score, and the gate sees the lower coverage.
 
 Fifty cases catch only large failures. With a 5-point margin, this step blocks when at least 6 of the 50 cases get worse and none improve, which is an observed drop of 12 points. It does not enforce "accuracy ≥ 85%", because a system that is exactly at 85% would fail that check about half the time on 50 cases.
 
@@ -1847,7 +1865,7 @@ def as_number(value):
 
 def case_scores(log_dir, scorer):
     """case -> average score over epochs, or None if one of its runs has no verdict."""
-    runs = {}
+    runs = {}            # case -> {epoch: score}
     for info in list_eval_logs(log_dir):
         log = read_eval_log(info)
         if log.status != "success":
@@ -1858,21 +1876,28 @@ def case_scores(log_dir, scorer):
             # Question and expected answer are part of the key. An id alone could pair two different cases.
             question = sample.input if isinstance(sample.input, str) else [m.text for m in sample.input]
             key = (log.eval.task, sample.id, str(question), str(sample.target))
-            runs.setdefault(key, []).append(as_number(score.value) if usable else None)
+            epochs = runs.setdefault(key, {})
+            if sample.epoch in epochs:
+                sys.exit(f"UNMEASURED: {log_dir} holds two runs of the same case")
+            epochs[sample.epoch] = as_number(score.value) if usable else None
     if not runs:
         sys.exit(f"UNMEASURED: no samples found in {log_dir}")
-    return {case: None if None in values else sum(values) / len(values) for case, values in runs.items()}
+    return {case: None if None in epochs.values() else sum(epochs.values()) / len(epochs)
+            for case, epochs in runs.items()}
 
 
-def graded_by(log_dir):
-    """Who graded this folder: every scorer with its arguments, and the judge models."""
+def graded_by(log_dir, scorer):
+    """The arguments of this scorer. Its judge must be one of them."""
     graders = set()
     for info in list_eval_logs(log_dir):
         spec = read_eval_log(info, header_only=True).eval
+        if "grader" in (spec.model_roles or {}):
+            sys.exit("UNMEASURED: name the judge in the arguments of the scorer, not in the role 'grader'")
         for s in spec.scorers or []:
-            # As text, because the command line stores version=2 and Python code may store version="2".
-            options = {name: str(value) for name, value in (s.options or {}).items()}
-            graders.add(json.dumps([s.name, options, spec.model_roles], sort_keys=True, default=str))
+            if s.name.split("/")[-1] == scorer:
+                # As text, because the command line stores version=2 and Python code may store version="2".
+                options = {name: str(value) for name, value in (s.options or {}).items()}
+                graders.add(json.dumps(options, sort_keys=True))
     return graders
 
 
@@ -1886,8 +1911,8 @@ parser.add_argument("--release", action="store_true", help="anything but PASS fa
 args = parser.parse_args()
 
 old, new = (case_scores(folder, args.scorer) for folder in (args.baseline, args.current))
-if graded_by(args.baseline) != graded_by(args.current):
-    sys.exit("UNMEASURED: a scorer or a judge changed. Grade the answers of the baseline again first")
+if graded_by(args.baseline, args.scorer) != graded_by(args.current, args.scorer):
+    sys.exit("UNMEASURED: the scorer or its judge changed. Grade the answers of the baseline again first")
 if set(old) != set(new):
     sys.exit("UNMEASURED: the two folders do not hold the same cases")
 both = [case for case in old if old[case] is not None and new[case] is not None]
@@ -1902,21 +1927,21 @@ passed = gate["status"] == worst["status"] == "PASS"
 sys.exit(not passed if args.release else gate["status"] == "BLOCK")
 ```
 
-We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. When 6 cases of the new version had no verdict, the pull request passed with a note, and `--release` failed. The gate stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a folder with 7 cases without a verdict, a folder with other questions, and a baseline from another scorer version. Eight details matter:
+We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. When 6 cases of the new version had no verdict, the pull request passed with a note, and `--release` failed. The gate stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a folder with 7 cases without a verdict, a folder with other questions, a folder with two runs, a baseline from another scorer version, and a judge in the role `grader`. Eight details matter:
 
 - **Read logs through `inspect_ai.log`, not as JSON.** Inspect writes binary `.eval` files by default. A script that looks for `*.json` finds nothing, and an average over nothing must not pass.
 - **Do not turn scores into numbers with Inspect's `value_to_float`.** For a score that it cannot read, such as a dictionary or the word "pass", it logs a warning and returns 0. Then both versions score 0 on every case, nothing changes, and the gate passes a version that fails everything.
 - **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the questions and the expected answers. So run the baseline again after you correct an expected answer. Put your prompt in a solver such as `system_message`, not in the sample's input. Otherwise every prompt change looks like a new set of questions.
-- **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed the gate, because the scorer had become too loose in the same change. The first step of Example 1 prevents that. Give `evals/scoring/`, `baseline_logs/` and the workflow files an owner who must approve every change.
-- **Give your scorer a `version` argument, and raise it with every change.** Inspect logs a scorer's name, its arguments, and the models that you gave a role. It does not log the scorer's code, or a rubric that the code reads from a file. `graded_by` compares what is in the log. Without that comparison, two pull requests can get a worse version through: the first loosens the scorer, the second makes the system worse. After a change of the scorer, grade the stored answers again. Read the cases whose grade changed, then save the new logs as the baseline:
+- **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed the gate, because the scorer had become too loose in the same change. The same happened when the task file brought its own scorer with the name `match`, because Inspect logs only the name. The first step of Example 1 prevents both. Give `evals/`, `baseline_logs/` and the workflow files an owner who must approve every change.
+- **Give your scorer a `version` argument, and raise it with every change.** Inspect logs a scorer's name and its arguments. It does not log the scorer's code, or a rubric that the code reads from a file. `graded_by` compares the arguments. Without that comparison, two pull requests can get a worse version through: the first loosens the scorer, the second makes the system worse. After a change of the scorer, grade the stored answers again. Read the cases whose grade changed, then save the new logs as the baseline:
 
   ```bash
-  inspect score <log> --scorer evals/scoring/quality.py@quality -S version=2 --action overwrite --overwrite
+  inspect score <log> --scorer evals/scoring/quality.py@quality -S version=2 -S judge=<model> --action overwrite --overwrite
   ```
 
-  This command runs the scorer file that you name. Use it only on logs and files that you trust.
-- **Name the judge.** Inspect's `model_graded_qa` uses the model under test as its judge if you give it neither a `model` nor a model with the role `grader`. Then each new model grades itself.
-- **Keep one run per folder.** The gate averages repeated epochs of a case. It would also average two different versions if their logs share a folder.
+  This command runs the scorer file that you name. Use it only on logs and files that you trust. It also deletes the verdicts of all other scorers in the log. If your task has more than one scorer, work on a copy, and keep one baseline folder for each scorer.
+- **Name the judge in the scorer's arguments, not in a role.** If you grade a log again with another judge in the role `grader`, Inspect uses the new judge, but the log keeps the old name (version 0.3.298). In our test, a version that got every answer wrong then passed with `--release`. So this gate refuses logs with that role. If you name no judge at all, Inspect's `model_graded_qa` uses the model under test. Then each new model grades itself.
+- **Keep one run per folder.** The gate averages the epochs of a case. It stops if a case has the same epoch twice, because the folder may hold two versions. Without this check, one log of the old version turned a BLOCK into UNRESOLVED in our test. `logs/` is Inspect's default folder, so a log from somebody's computer can end up in the repository. That is why the workflows write to a new folder.
 - **Decide what an error and a refusal mean.** By default, the first error in a sample stops the whole eval. With `--no-fail-on-error` the run goes on, and this gate counts the sample as a case without a verdict. A refused answer is not an error for Inspect: the scorer gets it like any other answer, and `match` marks it wrong. If a refusal is not a valid answer in your eval, add `--fail-on-refusal`. If refusals are normal for your cases, count them apart, and set a limit for their share before the run.
 
 #### Example 3 — Two-tier CI: smoke on every pull request, full eval on merge to main
@@ -1945,15 +1970,15 @@ jobs:
         run: |
           inspect eval evals/full.py \
             --model anthropic/claude-sonnet-5-6 \
-            --limit 1000 --epochs 3 --batch \
-            --log-dir logs/ \
+            --limit 1000 --epochs 3 --batch --max-retries 5 \
+            --log-dir "$RUNNER_TEMP/logs" \
             --no-fail-on-error
       - name: Only a PASS counts here
         run: |
-          python evals/scoring/gate.py logs/ baseline_logs/full/ --scorer match --margin 0.03 --release
+          python evals/scoring/gate.py "$RUNNER_TEMP/logs" baseline_logs/full/ --scorer match --margin 0.03 --release
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: full-eval-logs, path: logs/ }
+        with: { name: full-eval-logs, path: "${{ runner.temp }}/logs" }
 ```
 
 Key idea: PRs run a fast/cheap subset (smoke) for fast feedback; main and nightly runs use the strong-model + larger-N suite to catch subtler regressions, with the cost amortized via Batch APIs (see module 5).
