@@ -1242,6 +1242,12 @@ class EvalResearchExperiment:
         import numpy as np
         from scipy import stats
         
+        # NaN is not a score. It means the same as None: not measured.
+        for rows in self.experiment["results"].values():
+            for row in rows:
+                if row["score"] != row["score"]:
+                    row["score"] = None
+
         # Compute descriptive statistics per condition
         for condition, results in self.experiment["results"].items():
             scores = [r["score"] for r in results if r["score"] is not None]
@@ -1293,16 +1299,17 @@ class EvalResearchExperiment:
             ]
             item_ids = {row["item_id"] for row in rows_a + rows_b}
             coverage = len(pairs) / len(item_ids) if item_ids else 0.0
+            dropped = {
+                conditions[0]: sum(row["score"] is None for row in rows_a),
+                conditions[1]: sum(row["score"] is None for row in rows_b),
+            }
             if len(pairs) < 2 or coverage < self.min_coverage:
                 self.experiment["analysis"]["hypothesis_test"] = {
                     "status": "UNMEASURED",
                     "reason": "Too few pairs were measured in both conditions",
                     "n_pairs": len(pairs),
                     "pair_coverage": coverage,
-                    "dropped": {
-                        conditions[0]: sum(row["score"] is None for row in rows_a),
-                        conditions[1]: sum(row["score"] is None for row in rows_b),
-                    },
+                    "dropped": dropped,
                 }
                 return
             scores_a, scores_b = (np.array(s, dtype=float) for s in zip(*pairs))
@@ -1329,6 +1336,7 @@ class EvalResearchExperiment:
                 "test": f"{test} on the first two conditions",
                 "n_pairs": len(pairs),
                 "pair_coverage": coverage,
+                "dropped": dropped,
                 "a_higher": only_a,
                 "b_higher": only_b,
                 "p_value": p_value,
@@ -1336,7 +1344,9 @@ class EvalResearchExperiment:
                 "standardized_paired_effect": standardized_paired_effect,
                 "decision_note": (
                     "Interpret against the preregistered alpha, minimum effect, "
-                    "and multiplicity plan; a p-value is not practical significance."
+                    "and multiplicity plan; a p-value is not practical significance. "
+                    "If one condition dropped more items, count its missing items as "
+                    "failures and test again (Module 07, 7.4.2b)."
                 ),
             }
     

@@ -92,6 +92,28 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         self.assertGreater(useful["precision_of_accepted"], 0.70)
         self.assertLess(inverted["precision_of_accepted"], 0.70)
 
+    def test_loop_quality_matches_a_list_of_every_path(self):
+        loop_quality = load_example_function("loop_quality")
+        # One attempt: (good output?, accepted?, probability) for p=0.7, TPR 0.9, FPR 0.2.
+        attempt = [(1, 1, 0.7 * 0.8), (1, 0, 0.7 * 0.2), (0, 1, 0.3 * 0.1), (0, 0, 0.3 * 0.9)]
+        paths, good, bad, attempts = [1.0], 0.0, 0.0, 0.0
+        for _ in range(3):
+            attempts += sum(paths)                    # paths that are still in the loop
+            good += sum(p * q for p in paths for ok, accepted, q in attempt if ok and accepted)
+            bad += sum(p * q for p in paths for ok, accepted, q in attempt if accepted and not ok)
+            paths = [p * q for p in paths for _, accepted, q in attempt if not accepted]
+
+        result = loop_quality(p_generate=0.7, tpr=0.9, fpr=0.2, k=3)
+        self.assertAlmostEqual(result["accepted_good"], good)
+        self.assertAlmostEqual(result["accepted_bad"], bad)
+        self.assertAlmostEqual(result["unresolved"], sum(paths))
+        self.assertAlmostEqual(result["expected_attempts"], attempts)
+        self.assertAlmostEqual(result["precision_of_accepted"], good / (good + bad))
+
+        nothing_accepted = loop_quality(p_generate=0.7, tpr=1.0, fpr=1.0, k=4)
+        self.assertEqual((nothing_accepted["expected_attempts"], nothing_accepted["unresolved"]), (4, 1.0))
+        self.assertEqual(nothing_accepted["precision_of_accepted"], 0.0)
+
     def test_reviewer_refusal_blocks_without_claiming_refutation(self):
         adversarially_verify = load_example_function("adversarially_verify")
         adversarially_verify.__globals__.update({

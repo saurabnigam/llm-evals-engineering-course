@@ -16,6 +16,7 @@ from decimal import Decimal
 from enum import Enum
 from functools import cache
 from importlib.util import find_spec
+from itertools import combinations, product
 import json
 import math
 from math import ceil, comb, exp, isfinite, log, prod, sqrt
@@ -23,7 +24,7 @@ from pathlib import Path
 import random
 import re
 import sqlite3
-from statistics import NormalDist
+from statistics import NormalDist, fmean, stdev
 import sys
 from types import SimpleNamespace
 from typing import Dict, List, Optional
@@ -1851,6 +1852,203 @@ class ScalablePlatformExampleTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             paired_difference({"t1": 1.0}, {"t1": 0.0})
+
+
+class KnownAnswerTests(unittest.TestCase):
+    """Expected values come from a second method: brute force, statsmodels, scipy or a hand calculation."""
+
+    def load(self, module, *names, **namespace):
+        return load_symbols(ROOT / module / "README.md", *names, namespace=namespace)
+
+    def test_pass_at_k_matches_a_list_of_every_outcome(self):
+        pass_at_k, pass_hat_k = self.load("02-evaluation-methods", "pass_at_k", "pass_hat_k")
+        outcomes = list(product([0.7, 0.3], repeat=3))       # 0.7: this trial succeeds
+        self.assertAlmostEqual(pass_at_k(0.7, 3), sum(prod(o) for o in outcomes if 0.7 in o))
+        self.assertAlmostEqual(pass_hat_k(0.7, 3), sum(prod(o) for o in outcomes if 0.3 not in o))
+
+    def test_reliability_report_matches_every_possible_draw(self):
+        (report,) = self.load("01-fundamentals", "reliability_report")
+        runs = {"a": [1] * 7 + [0] * 3, "b": [1, 1, 0, 0], "c": [0] * 4}
+        rows = [{"task_id": t, "success": bool(s)} for t, trials in runs.items() for s in trials]
+        for k in (1, 2, 4):
+            draws = [list(combinations(trials, k)) for trials in runs.values()]
+            result = report(rows, k)
+            self.assertAlmostEqual(result["pass@k"], fmean(fmean(map(any, d)) for d in draws))
+            self.assertAlmostEqual(result["pass^k"], fmean(fmean(map(all, d)) for d in draws))
+        self.assertEqual(result["trials_per_task"], {"a": 10, "b": 4, "c": 4})
+        with self.assertRaisesRegex(ValueError, "2 task.*fewer than k=5"):
+            report(rows, 5)
+        with self.assertRaisesRegex(ValueError, "1 task.*no logged trials.*lost"):
+            report(rows, 1, expected_task_ids=["a", "lost"])
+
+    def test_simulator_gap_weights_slices_by_the_number_of_people(self):
+        (gap,) = self.load("02-evaluation-methods", "simulator_gap", sqrt=sqrt)
+        result = gap({"a": (30, 50), "b": (15, 150)}, {"a": (80, 100), "b": (4, 100)})
+        self.assertAlmostEqual(result["slices"]["a"]["gap"], 0.20)
+        self.assertAlmostEqual(result["slices"]["b"]["gap"], -0.06)
+        self.assertAlmostEqual(result["average_gap"], 0.25 * 0.20 - 0.75 * 0.06)
+        self.assertAlmostEqual(result["typical_gap"], 0.25 * 0.20 + 0.75 * 0.06)
+        # Where "clear" starts, from the Agresti-Caffo interval in statsmodels.
+        for people, total, last_low, first_high in (
+                ((25, 50), 50, 15, 35), ((5, 50), 100, 1, 23), ((150, 200), 60, 36, 52)):
+            clear = [gap({"s": people}, {"s": (b, total)})["slices"]["s"]["clear"] for b in range(total + 1)]
+            self.assertEqual(clear, [b <= last_low or b >= first_high for b in range(total + 1)])
+
+    def test_paired_difference_matches_the_textbook_formulas(self):
+        (paired,) = self.load("05-scaling", "paired_difference", math=math)
+        rng = random.Random(5)
+        a, b, cluster = {}, {}, {}
+        for i in range(100):
+            key, cluster[f"t{i}"] = f"t{i}", i % 32
+            a[key] = round(0.5 + ((i % 32) * 7 % 5 - 2) / 10 + rng.randint(-2, 3) / 10, 2)
+            b[key] = round(0.5 + rng.randint(-2, 2) / 10, 2)
+        diffs = [a[t] - b[t] for t in a]
+        plain, clustered = paired(a, b), paired(a, b, cluster)
+        self.assertAlmostEqual(plain["se"], stdev(diffs) / 10)
+        self.assertAlmostEqual(clustered["se"], 0.0331086, places=6)      # OLS with clustered errors
+        self.assertEqual((plain["n_clusters"], clustered["n_clusters"]), (100, 32))
+        self.assertAlmostEqual(plain["ci95"][0], fmean(diffs) - 1.96 * stdev(diffs) / 10)
+        self.assertAlmostEqual(plain["ci95"][1], fmean(diffs) + 1.96 * stdev(diffs) / 10)
+        self.assertEqual((plain["decision"], clustered["decision"]), ("A better", "no detectable difference"))
+        self.assertEqual(paired(b, a)["decision"], "B better")
+        first = list(a)
+        for n, enough in ((29, False), (30, True)):         # 1.96 needs at least 30 clusters
+            report = paired({t: a[t] for t in first[:n]}, {t: b[t] for t in first[:n]})
+            self.assertEqual(report["decision"] != "insufficient evidence", enough)
+        same = paired(dict.fromkeys(first, 0.8), dict.fromkeys(first, 0.6))
+        self.assertEqual((same["decision"], same["ci95"]), ("insufficient evidence", None))
+
+    def test_detectable_effect_is_the_smallest_drop_that_fits(self):
+        _, required_n, mde, compare = self.load(
+            "07-cicd-integration", "holm", "required_n", "minimum_detectable_effect", "compare_results",
+            ceil=ceil, sqrt=sqrt, NormalDist=NormalDist, isfinite=isfinite)
+        for baseline, n, metrics in ((0.85, 50, 1), (0.85, 200, 4), (0.50, 1000, 1), (0.99, 300, 2)):
+            drop = mde(baseline, n, metrics=metrics)
+            self.assertLessEqual(required_n(baseline, drop, metrics=metrics), n)
+            self.assertGreater(required_n(baseline, drop - 1e-4, metrics=metrics), n)
+        enough = required_n(0.10, 0.10)                      # cases that show a fall from 10% to zero
+        self.assertEqual(mde(0.10, enough - 1), 1.0)
+        self.assertAlmostEqual(mde(0.10, enough), 0.10, places=2)
+        self.assertEqual((mde(0.85, 1), mde(0.0, 500)), (1.0, 1.0))
+
+        def result(rate, n=200):
+            metric = {"m": {"mean": rate, "pass_rate": rate, "n": n, "coverage": 1.0}}
+            return {"aggregated": {"overall": {"score": rate}, "by_evaluator": metric}}
+
+        # A two-proportion z-test gives p = 0.027 for 155 of 200 against 170 of 200, and 0.021 for 154.
+        self.assertTrue(compare(result(155 / 200), result(170 / 200))["indeterminate"])
+        fired = compare(result(154 / 200), result(170 / 200))
+        self.assertAlmostEqual(fired["regressions"][0]["delta_pct"], -100 * 16 / 170)
+        self.assertEqual((fired["passed"], fired["regressions"][0]["severity"]), (False, "medium"))
+        self.assertEqual(compare(result(0.60), result(0.85))["regressions"][0]["severity"], "high")
+        # And 0.032 for 182 of 200, 0.022 for 183.
+        self.assertFalse(compare(result(182 / 200), result(170 / 200))["improvements"])
+        self.assertTrue(compare(result(183 / 200), result(170 / 200))["improvements"])
+        self.assertEqual(compare(result(0.85, 90), result(0.85, 200))["metrics"]["m"]["n"], 90)
+        still = compare(result(0.8501), result(0.85))
+        self.assertEqual((still["indeterminate"], still["passed"]), ([], True))
+
+    def test_benjamini_hochberg_and_holm_on_the_example_from_the_1995_paper(self):
+        _, bh = self.load("07-cicd-integration", "release_gate", "benjamini_hochberg", ceil=ceil, sqrt=sqrt)
+        (holm,) = self.load("07-cicd-integration", "holm")
+        p = [0.0001, 0.0004, 0.0019, 0.0095, 0.0201, 0.0278, 0.0298, 0.0344,
+             0.0459, 0.3240, 0.4262, 0.5719, 0.6528, 0.7590, 1.0]
+        named = {f"h{i}": value for i, value in enumerate(p, 1)}
+        self.assertEqual(bh(named, q=0.05), ["h1", "h2", "h3", "h4"])
+        self.assertEqual(len(bh(named, q=0.10)), 9)
+        self.assertEqual(holm(named, alpha=0.05), ["h1", "h2", "h3"])
+        # The third p-value passes its limit, so it carries the first two with it.
+        self.assertEqual(bh({"a": 0.045, "b": 0.9, "c": 0.03, "d": 0.04}, q=0.06), ["c", "d", "a"])
+        self.assertEqual(bh({"a": 0.05, "b": 0.10}, q=0.10), ["a", "b"])      # equal to the limit counts
+        self.assertEqual(bh({"a": 0.5, "b": 0.9}), [])
+
+    def test_trial_trend_is_the_correlation_coefficient(self):
+        (trend,) = self.load("12-eval-training-separation", "trial_index_trend")
+
+        def rows(*pairs):
+            return [{"trial_index": x, "success": y} for x, y in pairs]
+
+        rising = rows((0, False), (1, False), (2, True), (3, True), (4, True))
+        self.assertAlmostEqual(trend(rising), sqrt(3) / 2)
+        self.assertAlmostEqual(trend(rising + rows((9, None))), sqrt(3) / 2)      # not measured: left out
+        self.assertAlmostEqual(trend(rows((5, True), (7, False))), -1.0)
+        self.assertIsNone(trend(rows((3, True), (3, False))))
+        self.assertIsNone(trend(rows((3, True))))
+
+    def test_variant_comparison_counts_each_kind_of_pair(self):
+        # 60 both correct, 20 only the original, 5 only the variant, 15 neither.
+        pairs = [(1, 1)] * 60 + [(1, 0)] * 20 + [(0, 1)] * 5 + [(0, 0)] * 15
+        runs = iter([{i: pair[side] for i, pair in enumerate(pairs)} for side in (0, 1)])
+        (compare,) = self.load("12-eval-training-separation", "compare_validated_variants",
+                               run_eval=lambda items: next(runs))
+        items = [{"id": i, "validated": True} for i in range(100)]
+        report = compare(items, items)
+        self.assertEqual((report["original_accuracy"], report["variant_accuracy"]), (0.80, 0.65))
+        self.assertEqual((report["only_original_correct"], report["only_variant_correct"]), (20, 5))
+        half = 1.96 * sqrt((0.25 - 0.15 ** 2) / 100)         # normal approximation of the interval
+        self.assertAlmostEqual(report["paired_gap_ci95"][0], 0.15 - half, delta=0.015)
+        self.assertAlmostEqual(report["paired_gap_ci95"][1], 0.15 + half, delta=0.015)
+        runs = iter([{0: 1, 1: None}, {0: 1, 1: 1}])
+        with self.assertRaisesRegex(ValueError, "Too few"):
+            compare(items[:2], items[:2])
+        runs = iter([{0: 1, 1: 0}, {0: 1, 1: 1}])
+        self.assertEqual(compare(items[:2], items[:2])["paired_gap"], -0.5)
+
+
+@unittest.skipIf(find_spec("scipy") is None, "needs numpy and scipy")
+class ResearchExperimentStatisticsTests(unittest.TestCase):
+    A = [0.90, 0.80, 0.70, 0.95, 0.60, 0.85, 0.75, 0.90, 0.65, 0.80]
+    B = [0.80, 0.75, 0.72, 0.85, 0.50, 0.80, 0.70, 0.88, 0.60, 0.70]
+
+    def analyze(self, scores_a, scores_b, ids_b=None, **settings):
+        (cls,) = load_symbols(ROOT / "13-advancing-ai-research" / "README.md", "EvalResearchExperiment")
+        experiment = cls(**settings)
+        experiment.experiment["results"] = {
+            "a": [{"item_id": i, "score": s} for i, s in enumerate(scores_a)],
+            "b": [{"item_id": i, "score": s} for i, s in zip(ids_b or range(len(scores_b)), scores_b)],
+        }
+        experiment.analyze_results()
+        return experiment.experiment["analysis"]
+
+    def test_graded_scores_match_scipy(self):
+        analysis = self.analyze(self.A, self.B)
+        self.assertAlmostEqual(analysis["a"]["ci_95"][0], 0.707743, places=5)
+        self.assertAlmostEqual(analysis["a"]["ci_95"][1], 0.872257, places=5)
+        self.assertAlmostEqual(analysis["a"]["std"], 0.114988, places=5)
+        self.assertAlmostEqual(analysis["a"]["median"], 0.8)
+        self.assertEqual((analysis["a"]["status"], analysis["a"]["n"]), ("MEASURED", 10))
+        test = analysis["hypothesis_test"]
+        self.assertIn("Paired t-test", test["test"])
+        self.assertAlmostEqual(test["p_value"], 0.001154, places=5)
+        self.assertAlmostEqual(test["mean_paired_difference"], 0.06)
+        self.assertAlmostEqual(test["standardized_paired_effect"], 1.479591, places=5)
+        self.assertEqual((test["a_higher"], test["b_higher"], test["n_pairs"]), (9, 1, 10))
+
+    def test_pass_fail_scores_use_the_exact_test(self):
+        a, b = [1] * 10 + [0] * 2 + [1] * 7 + [0], [0] * 10 + [1] * 2 + [1] * 7 + [0]
+        analysis = self.analyze(a, b)
+        self.assertAlmostEqual(analysis["hypothesis_test"]["p_value"], 0.0385742, places=6)
+        self.assertIn("McNemar", analysis["hypothesis_test"]["test"])
+        self.assertAlmostEqual(analysis["a"]["ci_95"][0], 0.639581, places=5)      # Wilson, 17 of 20
+        self.assertAlmostEqual(analysis["a"]["ci_95"][1], 0.947631, places=5)
+
+    def test_missing_and_nan_scores_lower_coverage(self):
+        nan = float("nan")
+        at_the_limit = self.analyze([1] * 19 + [nan], [1] * 10 + [0] * 10)
+        self.assertEqual(at_the_limit["a"]["coverage"], 0.95)
+        self.assertEqual(at_the_limit["hypothesis_test"]["status"], "MEASURED")
+        self.assertEqual(at_the_limit["hypothesis_test"]["dropped"], {"a": 1, "b": 0})
+        below = self.analyze([1] * 18 + [nan, None], [1] * 10 + [0] * 10)
+        self.assertEqual((below["a"]["status"], below["hypothesis_test"]["status"]), ("UNMEASURED",) * 2)
+        self.assertEqual(below["hypothesis_test"]["dropped"], {"a": 2, "b": 0})
+        # Different items in the two conditions are not pairs.
+        shifted = self.analyze([1] * 20, [0] * 20, ids_b=range(10, 30))
+        self.assertEqual(shifted["hypothesis_test"]["n_pairs"], 10)
+        self.assertAlmostEqual(shifted["hypothesis_test"]["pair_coverage"], 10 / 30)
+        one = self.analyze([0.7], [0.6])
+        self.assertEqual((one["a"]["status"], one["hypothesis_test"]["status"]),
+                         ("INSUFFICIENT_DATA", "UNMEASURED"))
+        self.assertEqual(self.analyze([None], [None])["a"]["status"], "UNMEASURED")
 
 
 if __name__ == "__main__":

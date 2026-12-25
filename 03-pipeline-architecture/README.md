@@ -1424,6 +1424,8 @@ def task(input: str) -> str:
         system=f"Answer only from this help center text:\n{HELP_CENTER}",
         messages=[{"role": "user", "content": input}],
     )
+    if r.stop_reason != "end_turn":    # refused or cut off: not an answer, so not a bad answer
+        raise RuntimeError(f"no complete answer: {r.stop_reason}")
     return r.content[0].text
 
 Eval(
@@ -1439,6 +1441,8 @@ Eval(
 )
 # Run: `bt eval pipeline.py` — produces a diffable experiment view in the web UI.
 ```
+
+When `task` raises an error, Braintrust reports the error and gives that case no score. The average then covers only the other cases. So read the number of errors before you read the score.
 
 #### Example 2 — Inspect AI task graph for a multi-evaluator pipeline
 
