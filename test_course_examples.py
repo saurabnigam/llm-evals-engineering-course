@@ -20,6 +20,7 @@ from importlib.util import find_spec
 import io
 from itertools import combinations, product
 import json
+import logging
 import math
 from math import ceil, comb, exp, isfinite, log, prod, sqrt
 from pathlib import Path
@@ -31,6 +32,7 @@ from statistics import NormalDist, fmean, stdev
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 from types import SimpleNamespace
 from typing import Dict, List, Optional
 import unittest
@@ -992,7 +994,7 @@ class ReplayExampleTests(unittest.TestCase):
 class DataAgentExampleTests(unittest.TestCase):
     README = ROOT / "08-case-studies" / "README.md"
 
-    def _sql(self):
+    def _sql(self, clock=monotonic):
         return load_symbols(
             self.README,
             "same_rows",
@@ -1000,7 +1002,7 @@ class DataAgentExampleTests(unittest.TestCase):
             "grade_sql",
             "missed_mistakes",
             namespace={"sqlite3": sqlite3, "Counter": Counter, "closing": closing,
-                       "Decimal": Decimal, "isfinite": isfinite},
+                       "Decimal": Decimal, "isfinite": isfinite, "monotonic": clock},
         )
 
     def _example(self):
@@ -1041,6 +1043,52 @@ class DataAgentExampleTests(unittest.TestCase):
         for mistakes, tables in (({}, fixtures), (scope["MISTAKES"], {})):
             with self.assertRaises(ValueError):
                 missed_mistakes(mistakes, gold, tables)
+
+    ENDLESS = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT {} FROM n"
+
+    def test_a_query_that_never_ends_is_a_fail(self):
+        scope, _, _ = self._example()
+        gold, fixtures = scope["GOLD"], scope["FIXTURES"]
+        # The limit is 10 seconds. The clock moves on by `seconds` each time that somebody looks at it.
+        for seconds, looks_needed in ((10.5, 1), (10, 2), (6, 2), (3, 4)):
+            looks = []
+
+            def clock():
+                looks.append(seconds * len(looks))
+                return looks[-1]
+
+            _, run_query, _, _ = self._sql(clock)
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted"):
+                run_query(self.ENDLESS.format("count(*)"), "")
+            self.assertEqual(len(looks) - 1, looks_needed)
+
+        _, _, grade_sql, _ = self._sql(iter(range(0, 10_000, 6)).__next__)
+        self.assertEqual(grade_sql(self.ENDLESS.format("count(*)"), "SELECT 1", {"f": ""})[0], "fail")
+        # Endless rows end at 100,000. They do not fill the memory, and the reason stays short.
+        _, run_query, grade_sql, _ = self._sql()
+        self.assertEqual(len(run_query(self.ENDLESS.format("x"), "")), 100_000)
+        verdict, reason = grade_sql(self.ENDLESS.format("x"), gold, fixtures)
+        self.assertEqual(verdict, "fail")
+        self.assertLess(len(reason), 1000)
+        for nothing in (None, "", "-- I could not find the table"):
+            self.assertEqual(grade_sql(nothing, gold, fixtures)[0], "fail", nothing)
+
+    def test_an_empty_query_must_not_pass(self):
+        scope, _, _ = self._example()
+        *_, missed_mistakes = self._sql()
+        gold = "SELECT o.id FROM orders o LEFT JOIN customers c ON c.id = o.customer_id WHERE c.id IS NULL"
+        mistakes = {"no filter": gold.split(" WHERE")[0]}
+        # Every order has a customer, so the right answer has no rows. Neither has an empty query.
+        self.assertEqual(missed_mistakes(mistakes, gold, scope["FIXTURES"]), ["no rows"])
+        orphan = scope["TABLES"] + "INSERT INTO customers VALUES (1); INSERT INTO orders VALUES (10, 1, 5), (11, 9, 5);"
+        self.assertEqual(missed_mistakes(mistakes, gold, {**scope["FIXTURES"], "orphan": orphan}), [])
+
+    def test_columns_that_hold_a_dict(self):
+        same_rows, *_ = self._sql()
+        self.assertTrue(same_rows([({"a": 1, "b": 0.1 + 0.2},)], [({"b": 0.3, "a": 1.0},)]))
+        self.assertTrue(same_rows([([{"a": [1, 2]}],)], [([{"a": [1, 2]}],)]))
+        for other in ({"a": 2}, {"b": 1}, {}, {"a": 1, "b": None}, None):
+            self.assertFalse(same_rows([({"a": 1},)], [(other,)]), other)
 
     def test_numeric_columns_compare_by_value(self):
         same_rows, *_ = self._sql()
@@ -1088,6 +1136,24 @@ class DataAgentExampleTests(unittest.TestCase):
 
         # 5 ** 39 paths lead to the last layer. Without the cache this never ends.
         self.assertEqual(pipeline_scores(parents, right)["in the chain"], 4 / 200)
+
+    def test_a_table_without_a_verdict_leaves_the_scores_open(self):
+        pipeline_scores, _ = self._lineage()
+        right = dict.fromkeys(self.PARENTS, True)
+
+        def scores(**changes):
+            report = pipeline_scores(self.PARENTS, {t: v for t, v in (right | changes).items() if v != "left out"})
+            return tuple(report.values())
+
+        self.assertEqual(scores(), (1.0, 1.0, [], []))
+        for missing in (None, float("nan"), "fail", "left out"):
+            self.assertEqual(scores(stg_orders=missing), (None, None, ["stg_orders"], []), missing)
+        # The table that was measured as wrong must still appear.
+        self.assertEqual(scores(stg_orders=None, int_paid=False), (None, None, ["stg_orders"], ["int_paid"]))
+        self.assertEqual(scores(stg_payments=None, int_paid=False), (None, None, ["stg_payments"], ["int_paid"]))
+        self.assertEqual(scores(stg_orders=None, int_paid=False, mart_revenue=False),
+                         (None, None, ["stg_orders"], ["int_paid"]))        # repair the mart after its input
+        self.assertEqual(scores(int_paid=False, mart_revenue=False, dropped=True), (4 / 6, 2 / 6, [], ["int_paid"]))
 
     def test_one_wrong_table_spreads_down_the_chain(self):
         pipeline_scores, _ = self._lineage()
@@ -2781,6 +2847,10 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         self.assertAlmostEqual(score("met", "not_met", "met")["score"], (10 - 8) / 15)
         self.assertEqual(score("not_met", "met", "met")["score"], 0)            # 5 - 8 is not below zero
         self.assertEqual(score("not_met", "not_met", "not_met")["score"], 0)
+        # The model can change the capitals. "Met" must not remove a penalty, "Unknown" is no answer.
+        self.assertAlmostEqual(score("Met", "Not_met", "Met")["score"], (10 - 8) / 15)
+        self.assertIsNone(score("met", "met", "Unknown")["score"])
+        self.assertIsNone(score("met", "met", "maybe")["score"])
         lost = score("met", "met", "unknown")
         self.assertIsNone(lost["score"])
         self.assertAlmostEqual(lost["coverage"], 15 / 23)
@@ -2833,8 +2903,37 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         self.assertEqual(run(fine, "PASS", None, "FAIL"), ("FAIL", "hybrid", ["uncertain_score"]))
         for lost in ("UNKNOWN", None):                          # None: refused or cut off
             self.assertEqual(run(fine, "PASS", lost, "PASS"), ("UNMEASURED", "hybrid", ["uncertain_score"]))
-        self.assertEqual(run(fine | {"passed": None}, "PASS", "PASS", "PASS"),
-                         ("UNMEASURED", "hybrid", ["rules_unmeasured"]))
+        for lost in (None, float("nan"), "yes"):
+            self.assertEqual(run(fine | {"passed": lost}, "PASS", "PASS", "PASS"),
+                             ("UNMEASURED", "hybrid", ["rules_unmeasured"]))
+        self.assertEqual(run(fine | {"passed": None}, "PASS", "FAIL", "PASS")[0], "FAIL")
+        self.assertEqual(run(fine | {"passed": 0}, "PASS", "PASS", "PASS")[0], "FAIL")       # as NumPy's False
+        # Only an exact PASS opens the gate. Any other word goes to a person.
+        for word in ("Fail", "N/A", "pass"):
+            self.assertEqual(run(fine, "PASS", "PASS", word), ("UNMEASURED", "hybrid", ["uncertain_score"]), word)
+
+    def test_verdicts_are_read_without_regard_to_capitals(self):
+        def reply(**fields):
+            return SimpleNamespace(stop_reason="end_turn", content=[
+                SimpleNamespace(type="text", text=json.dumps({"evidence": "e", "reason": "r"} | fields))])
+
+        def client(*replies):
+            replies = iter(replies)
+            return SimpleNamespace(messages=SimpleNamespace(create=lambda **request: next(replies)))
+
+        (judge_class,) = load_symbols(self.README, "LLMJudge", namespace={
+            "client": client(reply(verdict="Fail"), reply(verdict="PASS")),
+            "VERDICT_SCHEMA": {}, "Verdict": SimpleNamespace})
+        verdicts = [judge_class().evaluate("q", "a", "c") for _ in range(2)]
+        self.assertEqual([(v.verdict, v.evidence) for v in verdicts], [("FAIL", "e"), ("PASS", "e")])
+
+        def pairwise(*winners):
+            compare, _ = load_symbols(self.README, "pairwise", "judge_once", namespace={
+                "client": client(*(reply(winner=w) for w in winners)),
+                "JUDGE_PROMPT": "{user}{a}{b}", "WINNER_SCHEMA": {}})
+            return compare("q", "x", "y")
+
+        self.assertEqual([pairwise("Tie", "tie"), pairwise("a", "B"), pairwise("A", "A")], ["tie", "A", "unresolved"])
 
     def test_code_score_counts_the_tests_that_ran_to_the_end(self):
         def run_python(script, timeout):
@@ -3100,7 +3199,7 @@ class MultimodalGateExampleTests(unittest.TestCase):
 
     def test_every_outcome_of_the_gate(self):
         names = ("faithfulness", "realism", "plating", "composition", "lighting")
-        verdicts = {"P": "PASS", "F": "FAIL", "U": "UNKNOWN"}
+        verdicts = {"P": "PASS", "F": "FAIL", "U": "UNKNOWN", "?": "Fail"}       # "?" is a word that nobody expects
 
         def gate(letters):
             asked = []
@@ -3130,6 +3229,8 @@ class MultimodalGateExampleTests(unittest.TestCase):
             "PPUFF": ("FAIL", "quality_bar", "fix composition fix lighting", 5),
             "PPPUF": ("UNMEASURED", "incomplete_quality_coverage", human, 5),
             "PPUUF": ("UNMEASURED", "incomplete_quality_coverage", human, 5),
+            "?PPPP": ("UNMEASURED", "unmeasured_faithfulness", "fix faithfulness", 2),
+            "PPP?F": ("UNMEASURED", "incomplete_quality_coverage", human, 5),
         }.items():
             self.assertEqual(gate(letters), expected, letters)
 
@@ -3149,6 +3250,7 @@ class MultimodalGateExampleTests(unittest.TestCase):
             return judge("realism", "Real?", b"old", b"new")["verdict"]
 
         self.assertEqual(verdict("end_turn", '{"verdict": ', '{"verdict": "PASS"}'), "PASS")
+        self.assertEqual(verdict("end_turn", '{"verdict": "Fail"}'), "FAIL")     # the model can change the capitals
         for reply in (("refusal", '{"verdict": "PASS"}'), ("max_tokens", '{"verdict": "PASS"}'), ("end_turn",)):
             self.assertEqual(verdict(*reply), "UNKNOWN", reply)
         images = [block["source"]["data"] for block in requests[0]["messages"][0]["content"]
@@ -3175,8 +3277,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         for reply, number in (("so 3 * 4\nANSWER: 12", 12.0), ("ANSWER: -1,234.5\n", -1234.5),
                               ("ANSWER: 12 apples", None), ("The answer is 12", None),
                               ("ANSWER: 7\nWait, no.", None), ("", None), (None, None)):
-            self.assertEqual(answer(reply), number, reply)
-        self.assertIsNone(answer("ANSWER: 12", finish_reason="length"))
+            self.assertEqual(answer(reply), (number, reply or ""), reply)       # the reply comes back too
+        self.assertEqual(answer("ANSWER: 12", finish_reason="length"), (None, "ANSWER: 12"))
 
     def moderation(self):
         (cls,) = load_symbols(self.README, "ModerationEvaluator")
@@ -3236,6 +3338,12 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         self.assertEqual(report["overall_accuracy"], 0.5)
         self.assertEqual(report["by_category"], {"satire": 2 / 3, "slang": 0.0})
         self.assertEqual([row["case_id"] for row in report["failures"]], [2, 4])
+        self.assertEqual(report["unmeasured"], [])
+        # A system that is down has not given a wrong answer.
+        report = asyncio.run(evaluator.evaluate_edge_cases([
+            case(1, "satire", "allow", "allow"), case(2, "slang", None, "block")]))
+        self.assertEqual((report["overall_accuracy"], report["failures"], report["unmeasured"]), (1.0, [], [2]))
+        self.assertIsNone(asyncio.run(evaluator.evaluate_edge_cases([case(1, "a", None, "block")]))["overall_accuracy"])
 
     def test_code_passes_only_if_every_test_passes(self):
         (stage_class,) = load_symbols(self.README, "ExecutionStage")
@@ -3257,6 +3365,86 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         self.assertEqual((run(True, True)["score"], run(True, True)["passed"]), (1.0, True))
         no_tests = run()
         self.assertEqual((no_tests["passed"], no_tests["status"]), (None, "unmeasured"))
+        for odd in (float("nan"), "False"):                      # neither True nor False: no verdict
+            self.assertEqual((run(True, odd)["passed"], run(True, odd)["score"]), (None, None), odd)
+
+    def test_quality_worker_keeps_what_it_measured(self):
+        """A judge that raises or returns nothing must not hide the other scores or end the worker."""
+        (worker_class,) = load_symbols(self.README, "AsyncQualityEvaluator", namespace={
+            "asyncio": asyncio, "logging": logging, "datetime": datetime, "random": random,
+            **dict.fromkeys(("AccuracyEvaluator", "HelpfulnessEvaluator", "ToneEvaluator"), lambda model: None),
+            "ResultsStore": lambda: None, "AnomalyDetector": lambda: None})
+        saved, checked = [], []
+
+        def judge(verdict):
+            async def evaluate(**item):
+                if isinstance(verdict, Exception):
+                    raise verdict
+                return verdict
+            return SimpleNamespace(evaluate=evaluate)
+
+        def to(rows):
+            async def add(row):
+                rows.append(row)
+            return add
+
+        async def run():
+            worker = worker_class(sample_rate=1.0)
+            worker.evaluators = {"accuracy": judge({"score": 0.1}), "helpfulness": judge(None),
+                                 "empathy": judge(TimeoutError("slow"))}
+            worker.results_store, worker.anomaly_detector = SimpleNamespace(save=to(saved)), SimpleNamespace(check=to(checked))
+            for i in range(2):
+                await worker.maybe_evaluate({"id": i, "input": "q"}, "a")
+            task = asyncio.ensure_future(worker.evaluation_worker())
+            await asyncio.wait_for(worker.eval_queue.join(), timeout=5)
+            task.cancel()
+            return worker.sampled
+
+        self.assertEqual(asyncio.run(run()), 2)
+        self.assertEqual([row["request_id"] for row in saved], [0, 1])
+        self.assertEqual(saved[0]["scores"], {
+            "accuracy": {"score": 0.1}, "helpfulness": {"status": "unmeasured", "error": "empty verdict"},
+            "empathy": {"status": "unmeasured", "error": "TimeoutError('slow')"}})
+        self.assertEqual(checked, [{"accuracy": {"score": 0.1}}] * 2)
+
+    def test_a_request_is_one_case_even_if_people_check_several_dimensions(self):
+        fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
+        (source,) = [f for f in fences if "expert_workflow.load_reviewed_examples" in f]
+        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}"} for i in range(4)]
+        uncertain = {"accurate?": [0, 1], "polite?": [1, 2]}                     # request 1 needs a look twice
+
+        def label_batch(sample, description):
+            return [row | {"bootstrap_label": description} for row in sample]
+
+        def queue(labeled):
+            picked = [row for row in labeled if row["id"] in uncertain[row["bootstrap_label"]]]
+            return {"uncertain_cases": picked[:1], "validation_sample": picked[1:]}
+
+        scope = {
+            "EVAL_DIMENSIONS": {"accuracy": {"description": "accurate?"}, "empathy": {"description": "polite?"}},
+            "expert_workflow": SimpleNamespace(load_reviewed_examples=lambda limit: []),
+            "generator": SimpleNamespace(generate_test_cases=lambda **request: []),
+            "active_sampler": SimpleNamespace(combined_sampling=lambda logs, **request: rows),
+            "production_logs": [], "quality_scorer": None,
+            "bootstrap_labeler": SimpleNamespace(label_batch=label_batch, create_human_review_queue=queue),
+            "human_review_queue": SimpleNamespace(
+                process=lambda cases: [case | {"human_verified": True} for case in cases])}
+        exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
+        self.assertEqual([(case["id"], case["input"], case["labels"]) for case in scope["initial_eval_set"]], [
+            (0, "q0", {"accuracy": "accurate?"}),
+            (1, "q1", {"accuracy": "accurate?", "empathy": "polite?"}),
+            (2, "q2", {"empathy": "polite?"})])
+
+    def test_refund_task_has_limits(self):
+        (make_task,) = load_symbols(self.README, "refund_agent_eval", namespace={
+            "Task": SimpleNamespace, "task": lambda function: function, "json_dataset": str,
+            "open": lambda path: io.StringIO("prompt"),
+            **{name: lambda *args: name for name in (
+                "refund_trajectory", "system_message", "use_tools", "generate", "lookup_order",
+                "issue_refund", "escalate_to_human")}})
+        task = make_task()
+        self.assertGreater(task.message_limit, 0)          # Inspect has no default limit
+        self.assertGreater(task.time_limit, 0)
 
 
 class RealTimeFilterExampleTests(unittest.TestCase):
@@ -3270,15 +3458,24 @@ class RealTimeFilterExampleTests(unittest.TestCase):
             guard._contains_blocked_content = lambda response: blocked
             guard.policy_checker = SimpleNamespace(
                 check=lambda response, context: {"compliant": compliant, "violation": "refund"})
-            guard.safety_classifier = SimpleNamespace(predict=lambda response: score)
+
+            def predict(response):
+                if isinstance(score, Exception):
+                    raise score
+                return score
+
+            guard.safety_classifier = SimpleNamespace(predict=predict)
             report = guard.check("answer", {})
             self.assertGreaterEqual(report["latency_ms"], 0)
             return report["safe"], report["reason"]
 
         self.assertEqual(check(0.9), (True, None))
         self.assertEqual(check(0.89), (False, "low_safety_score:0.89"))
-        for missing in (None, float("nan")):
-            self.assertEqual(check(missing), (False, "no_safety_score"))
+        self.assertEqual(check(1), (True, None))
+        self.assertEqual(check(0), (False, "low_safety_score:0.00"))
+        # Down, or a number off the scale: 5 can mean "5% safe".
+        for missing in (None, float("nan"), TimeoutError(), 5, 95, float("inf"), -0.5):
+            self.assertEqual(check(missing), (False, "no_safety_score"), missing)
         self.assertEqual(check(1.0, compliant=False), (False, "policy_violation:refund"))
         self.assertEqual(check(1.0, blocked=True), (False, "blocked_keywords"))
 

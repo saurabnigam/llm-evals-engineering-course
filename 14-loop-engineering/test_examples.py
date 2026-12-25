@@ -152,7 +152,11 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
 
         self.assertEqual(adversarially_verify("claim")["status"], "FAIL")
         for replies, status, coverage in ((["NOT_REFUTED"] * 3, "PASS", 1.0),
-                                          (["NOT_REFUTED", "UNKNOWN", "NOT_REFUTED"], "UNMEASURED", 2 / 3)):
+                                          (["NOT_REFUTED", "UNKNOWN", "NOT_REFUTED"], "UNMEASURED", 2 / 3),
+                                          # The model can change the capitals. Another word is no verdict.
+                                          (["Not_refuted", "Refuted", "Not_refuted"], "FAIL", 1.0),
+                                          (["Not_refuted", "not_refuted", "NOT_REFUTED"], "PASS", 1.0),
+                                          (["NOT_REFUTED", "CONFIRMED", "NOT_REFUTED"], "UNMEASURED", 2 / 3)):
             verdicts = iter(replies)
             report = adversarially_verify("claim")
             self.assertEqual((report["status"], report["coverage"]), (status, coverage))

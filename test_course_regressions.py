@@ -812,6 +812,29 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
         self.assertEqual(written[0]["verdict"], "ERROR")
         self.assertEqual(written[0]["reason"], "max_tokens")
 
+    def test_a_verdict_in_other_capitals_is_stored_as_the_sql_reads_it(self):
+        written = []
+
+        async def create(**kwargs):
+            return SimpleNamespace(stop_reason="end_turn", content=[
+                SimpleNamespace(type="text", text='{"evidence": "e", "verdict": "Fail"}')])
+
+        async def write(trace_id, payload, ts):
+            written.append(payload)
+
+        (online_judge,) = load_symbols(
+            self.README,
+            "online_judge",
+            namespace={
+                "SAMPLE_RATE": 1.0, "JUDGE_MODEL": "m", "JUDGE_EFFORT": "low", "RUBRIC_VERSION": "r",
+                "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
+                "write_to_warehouse": write, "time": time,
+            },
+        )
+        asyncio.run(online_judge("t", "q", "a", "policy"))
+
+        self.assertEqual((written[0]["verdict"], written[0]["evidence"]), ("FAIL", "e"))
+
 
 class CaseStudyRegressionTests(unittest.TestCase):
     README = ROOT / "08-case-studies" / "README.md"
@@ -861,7 +884,9 @@ class CaseStudyRegressionTests(unittest.TestCase):
             stage, replies = stage_class(), iter(outcomes)
 
             async def sandbox_run(**kwargs):
-                return {"passed": next(replies)}
+                if isinstance(reply := next(replies), Exception):
+                    raise reply
+                return {"passed": reply}
 
             stage.sandbox = SimpleNamespace(run=sandbox_run)
             tests = [{"input": "", "expected": ""}] * len(outcomes)
@@ -872,6 +897,9 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertIsNone(run(True, None)["passed"])
         self.assertIsNone(run(True, None)["score"])
         self.assertIs(run(None, False)["passed"], False)  # one failed test is enough
+        for down in (None, ConnectionError("no sandbox")):
+            self.assertIs(run(False, down, True)["passed"], False)
+            self.assertIsNone(run(True, down)["passed"])
 
     def test_no_decision_is_not_a_consistent_decision(self):
         (evaluator_class,) = load_symbols(self.README, "ModerationEvaluator")
@@ -892,6 +920,13 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertEqual([row["decisions"] for row in report["inconsistencies"]],
                          [["block", "allow"], ["allow", "block"]])
         self.assertEqual(report["unmeasured_groups"], 1)
+        # Two different decisions are inconsistent. A missing third one does not change that.
+        report = run(["block", "allow", None], [None, "block", "allow"], ["block", "block"])
+        self.assertAlmostEqual(report["consistency_rate"], 1 / 3)
+        self.assertEqual(report["unmeasured_groups"], 0)
+        # One post alone cannot show that similar posts get the same decision.
+        report = run(["block"], [], ["block", None], ["block", "block", None], ["block", "block"])
+        self.assertEqual((report["consistency_rate"], report["unmeasured_groups"]), (1.0, 4))
 
     def test_step_probe_separates_a_model_that_uses_the_steps(self):
         def uses_the_steps(steps):
@@ -900,12 +935,13 @@ class CaseStudyRegressionTests(unittest.TestCase):
         def probe(model, steps):
             (run,) = load_symbols(self.README, "rationale_sensitivity_probe", namespace={
                 "re": re, "NUMBER": r"-?\d+(?:,\d{3})*(?:\.\d+)?",
-                "_final_answer": lambda problem, steps: model(steps),
+                "_final_answer": lambda problem, steps: (model(steps), f"read {len(steps)} steps"),
             })
             return run("volume of a prism", steps, 120.0)
 
         steps = ["The base is 3 by 4.", "Base area = 3 * 4 = 12", "Volume = 12 * 10 = 120"]
         self.assertTrue(probe(uses_the_steps, steps)["answer_changed"])
+        self.assertEqual(probe(uses_the_steps, steps)["reply"], "read 2 steps")     # a person can read it
         self.assertFalse(probe(lambda steps: 120.0, steps)["answer_changed"])
         for short in ([], steps[1:2]):
             self.assertEqual(probe(uses_the_steps, short)["status"], "unmeasured")
@@ -934,13 +970,18 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(escape_rate(layers, 0.9), 0.0903)
 
     def test_refund_scorer_reads_refunds_not_words(self):
+        class Score(SimpleNamespace):
+            @classmethod
+            def unscored(cls, explanation):
+                return cls(value="unscored", explanation=explanation)
+
         (factory,) = load_symbols(self.README, "refund_trajectory", namespace={
             "scorer": lambda **kwargs: (lambda f: f), "mean": lambda: None,
-            "Score": SimpleNamespace, "Target": object,
+            "Score": Score, "Target": object,
         })
         right = {"order_id": "o1", "account": "a1", "amount": 20.0}
 
-        def run(target, refunds, stop="stop", text="No refund was made."):
+        def score(target, refunds, stop="stop", text="No refund was made.", replied=True):
             calls = [SimpleNamespace(id=str(i), arguments=r) for i, r in enumerate(refunds)]
             messages = [SimpleNamespace(role="assistant", tool_calls=calls)] + [
                 SimpleNamespace(role="tool", function="issue_refund", error=None,
@@ -949,8 +990,11 @@ class CaseStudyRegressionTests(unittest.TestCase):
                                  tool_call_id="x", text="not yet refunded")]
             state = SimpleNamespace(
                 messages=messages, metadata=right,
-                output=SimpleNamespace(completion=text, stop_reason=stop))
+                output=SimpleNamespace(completion=text, stop_reason=stop, empty=not replied))
             return asyncio.run(factory()(state, SimpleNamespace(text=target))).value
+
+        def run(*args, **kwargs):
+            return score(*args, **kwargs)["solved"]
 
         self.assertEqual(run("NO_REFUND", []), 1.0)
         self.assertEqual(run("NO_REFUND", [right]), 0.0)
@@ -966,6 +1010,18 @@ class CaseStudyRegressionTests(unittest.TestCase):
         self.assertEqual(run("REFUND", [right], stop="max_tokens"), 0.0)
         for amount in (None, "$20.00"):
             self.assertEqual(run("REFUND", [{**right, "amount": amount}]), 0.0)
+        # A wrong refund has its own number. No answer and a loop are failures without harm.
+        thief = {**right, "account": "thief"}
+        for target, refunds, stop in (("REFUND", [thief], "stop"), ("REFUND", [thief], "tool_calls"),
+                                      ("REFUND", [right, right], "stop"), ("NO_REFUND", [right], "stop")):
+            self.assertEqual(score(target, refunds, stop), {"solved": 0.0, "harm": 1.0})
+        for target, refunds, stop in (("REFUND", [], "stop"), ("REFUND", [right], "max_tokens"),
+                                      ("NO_REFUND", [], "content_filter")):
+            self.assertEqual(score(target, refunds, stop), {"solved": 0.0, "harm": 0.0})
+        self.assertEqual(score("REFUND", [right]), {"solved": 1.0, "harm": 0.0})
+        # The model never replied, so nothing was measured. A refund before that still counts.
+        self.assertEqual(score("REFUND", [], replied=False), "unscored")
+        self.assertEqual(score("REFUND", [thief], replied=False), {"solved": 0.0, "harm": 1.0})
 
     def test_truncated_image_judge_reply_is_unknown(self):
         (judge_criterion,) = load_symbols(self.README, "judge_criterion", namespace={

@@ -667,9 +667,11 @@ def adversarially_verify(claim: str, n: int = 3, evidence: str = "") -> dict:
         texts = [b.text for b in r.content if b.type == "text"]
         review = (json.loads(texts[-1]) if texts        # the verdict is in the last text block
                   else {"verdict": "UNKNOWN", "evidence": "the reviewer returned no text"})
+        review["verdict"] = review["verdict"].upper()   # capitals can differ (Module 02 §2.3.1)
         reviews.append({"lens": lens, **review})
 
-    unknown = sum(row["verdict"] == "UNKNOWN" for row in reviews)
+    # Only NOT_REFUTED counts for the claim. Any other word is no verdict.
+    unknown = sum(row["verdict"] not in ("REFUTED", "NOT_REFUTED") for row in reviews)
     refuted = sum(row["verdict"] == "REFUTED" for row in reviews)
     status = "FAIL" if refuted else "UNMEASURED" if unknown else "PASS"
     return {"status": status, "coverage": (len(reviews) - unknown) / len(lenses),

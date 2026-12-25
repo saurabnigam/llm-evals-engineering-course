@@ -438,7 +438,8 @@ class LLMJudge:
         texts = [b.text for b in r.content if b.type == "text"]
         if r.stop_reason != "end_turn" or not texts:   # refusal, max_tokens, schema failure
             return None       # UNMEASURED — not a FAIL. See Module 15 §15.4
-        return Verdict(**json.loads(texts[-1]))        # an earlier block can hold unfinished JSON
+        found = json.loads(texts[-1])                  # an earlier block can hold unfinished JSON
+        return Verdict(evidence=found["evidence"], verdict=found["verdict"].upper())
 
 
 # Example usage — note one call per criterion, not one call for all of them
@@ -458,11 +459,12 @@ for criterion in [
         print(f"            evidence: {v.evidence}")
 ```
 
-Three details in there are the whole lesson:
+Four details in there are the whole lesson:
 
 1. **`evidence` is declared before `verdict` in the schema.** Structured outputs are generated in field order, so the intended sequence is evidence first, decision second. Treat this as a prompt-design choice to validate on human labels—not as proof that the resulting verdict is correct.
 2. **The prompt permits PASS and UNKNOWN explicitly.** That reduces two prompt asymmetries: inventing a flaw because the judge expects one, and forcing a decision when the supplied evidence is insufficient. Measure both false positives and `UNKNOWN` coverage on a human-labeled calibration set.
 3. **A refusal or a truncated reply returns `None`, not `FAIL`.** Scoring a refusal as a failure invents a measurement nobody made, and refusals cluster by topic — so it depresses scores in precisely the categories you are trying to assess.
+4. **The verdict is put in capitals before anything reads it.** Claude 5.5 and earlier models can change the capitals of an `enum` value, so `FAIL` can arrive as `Fail` ([docs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/earlier-models#enum-value-casing)). There is no error. A gate that stops only on `FAIL` then lets a bad answer pass. So write every gate the other way round: only an exact `PASS` opens it.
 
 `LLMJudge` also passes `effort` explicitly (`effort: str = "high"`, not left to the API default) — worth doing on principle even against `claude-opus-5`, because on `claude-opus-5-5` the API default is `medium`, not `high`. An unpinned judge silently changes measurement conditions the day you swap models.
 
@@ -857,12 +859,13 @@ def grade(conversation: str, response: str) -> dict:
                 criterion=c["text"], conversation=conversation,
                 response=response)}])
         texts = [b.text for b in msg.content if b.type == "text"]
-        results[c["id"]] = (
+        result = (
             json.loads(texts[-1])                 # the last block holds the finished JSON
             if msg.stop_reason == "end_turn" and texts      # else refused or cut off
             else {"evidence": "", "met": "unknown"})
+        results[c["id"]] = {**result, "met": result["met"].lower()}   # capitals can differ (§2.3.1)
 
-    graded  = [c for c in criteria if results[c["id"]]["met"] != "unknown"]
+    graded  = [c for c in criteria if results[c["id"]]["met"] in ("met", "not_met")]
     coverage = (sum(abs(c["weight"]) for c in graded)
                 / sum(abs(c["weight"]) for c in criteria))
     earned  = sum(c["weight"] for c in graded if results[c["id"]]["met"] == "met")
@@ -1445,7 +1448,8 @@ class HybridEvaluator:
         results['llm_based'] = llm_results
         
         # Stage 3: Route to human if uncertain, or if the rules could not run
-        rules_unmeasured = rule_results['passed'] is None
+        rules_passed = rule_results['passed']
+        rules_unmeasured = rules_passed not in (True, False)
         if rules_unmeasured or self._needs_human_review(llm_results):
             self.human_queue.append({
                 'sample': sample,
@@ -1454,25 +1458,24 @@ class HybridEvaluator:
             })
             results['needs_human_review'] = True
         
+        # Look for failures first. After that, only a PASS from every check is a PASS.
+        verdicts = [v.verdict if v is not None else None for v in llm_results.values()]
+        if (not rules_unmeasured and not rules_passed) or 'FAIL' in verdicts:
+            final_verdict = 'FAIL'
+        elif rules_unmeasured or any(v != 'PASS' for v in verdicts):
+            final_verdict = 'UNMEASURED'
+        else:
+            final_verdict = 'PASS'
+        
         return {
-            'final_verdict': (
-                'FAIL' if rule_results['passed'] is False or any(
-                    v is not None and v.verdict == 'FAIL'
-                    for v in llm_results.values()
-                )
-                else 'UNMEASURED' if rule_results['passed'] is None or any(
-                    v is None or v.verdict == 'UNKNOWN'
-                    for v in llm_results.values()
-                )
-                else 'PASS'
-            ),
+            'final_verdict': final_verdict,
             'method': 'hybrid',
             'details': results
         }
     
     def _needs_human_review(self, llm_results) -> bool:
         return any(
-            v is None or v.verdict == 'UNKNOWN'
+            v is None or v.verdict not in ('PASS', 'FAIL')
             for v in llm_results.values()
         )
 ```
@@ -2006,7 +2009,8 @@ def judge_once(user, a, b):
     texts = [b.text for b in msg.content if b.type == "text"]
     if msg.stop_reason != "end_turn" or not texts:
         return None                               # refused or cut off
-    return json.loads(texts[-1])["winner"]        # the last block holds the finished JSON
+    winner = json.loads(texts[-1])["winner"]      # the last block holds the finished JSON
+    return "tie" if winner.lower() == "tie" else winner.upper()   # capitals can differ (§2.3.1)
 
 def pairwise(user, a, b):
     """Run BOTH orderings; only count agreements as a real win."""
