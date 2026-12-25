@@ -216,7 +216,7 @@ Many of these errors were not in the November edition. Earlier drafts of this ed
 | 14 quality rule | One missing score turned the answer into PASS | A PASS needs every score. Otherwise the answer is "unmeasured" |
 | 15 cheaper effort level | Missing answers were dropped before the comparison | The cheaper level must also hold if every missing answer is counted as wrong |
 
-After round 5, we read 20 more Anthropic posts. The course had used only one of them, in the README. Nine of twelve proposed additions were kept. Three reviewers read these additions and gave 34 findings, 25 without duplicates. One was serious: the new safety rate in Module 10 left out a harmful run if the grader could not say whether the model had noticed the test.
+After round 5, we read 20 more Anthropic posts. The course had used only one of them, in the README. Nine of twelve proposed additions were kept. Three reviewers read these additions, and a fourth checked what they had found. Together they gave 36 findings, 27 without duplicates. One was serious: the new safety rate in Module 10 left out a harmful run if the grader could not say whether the model had noticed the test.
 
 This work also showed two errors that were still in the course after five rounds. November has both:
 
@@ -271,7 +271,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 457 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 457 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass. We ran them on Python 3.11, 3.12 and 3.13.
 - All 97 tests in `test_course_regressions.py` fail on the November edition.
 - 3,088 errors were planted in 184 published functions, one at a time (for example `<` for `<=`, or another number). The tests notice 2,571 of them. In the first run, before most of the tests were written, they noticed 859 of 2,018 in 125 functions. Some planted changes do not change any result, so no test can notice them.
 - Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.

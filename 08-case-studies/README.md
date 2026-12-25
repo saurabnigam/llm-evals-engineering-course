@@ -199,7 +199,7 @@ for name, dimension in EVAL_DIMENSIONS.items():
     random_rows = [row for row in labeled if row['stratum'] == 'random']
     for row in queue['uncertain_cases'] + queue['validation_sample'] + random_rows:
         case = to_review.setdefault(row['id'], {
-            'id': row['id'], 'input': row['input'], 'output': row['output'],
+            'id': row['id'], 'input': row['input'], 'output': row.get('output'),
             'dimensions': []})              # what the person must judge
         if name not in case['dimensions']:  # a row can be in the queue and in the random slice
             case['dimensions'].append(name)

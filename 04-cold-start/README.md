@@ -828,7 +828,8 @@ class BootstrapLabeler:
                    evaluation_criteria: str) -> List[dict]:
         """Collect repeated verdicts; route unstable/unknown rows to humans.
 
-        Each sample needs its own `id`, an `input` and an `output`.
+        Each sample needs its own `id` and an `input`. A sample without an
+        `output` gets no verdict, so it goes to a human.
         """
         if self.num_runs < 1:
             raise ValueError("num_labeling_runs must be positive")

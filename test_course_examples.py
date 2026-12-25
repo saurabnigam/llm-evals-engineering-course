@@ -3805,6 +3805,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         (source,) = [f for f in fences if "expert_workflow.load_reviewed_examples" in f]
         strata = ("edge", "random", "edge", "random", "edge")
         rows = [{"id": i, "input": f"q{i}", "output": f"a{i}", "stratum": s} for i, s in enumerate(strata)]
+        del rows[2]["output"]                                                    # the agent crashed
         uncertain = {"accurate?": [0, 1], "polite?": [1, 2]}                     # request 1 needs a look twice
 
         def label_batch(sample, description):
@@ -3844,7 +3845,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             {"id": -2}, {"id": -1},
             {"id": 0, "input": "q0", "output": "a0", "stratum": "edge", "dimensions": ["accuracy"]},
             {"id": 1, "input": "q1", "output": "a1", "stratum": "random", "dimensions": both},
-            {"id": 2, "input": "q2", "output": "a2", "stratum": "edge", "dimensions": ["empathy"]},
+            {"id": 2, "input": "q2", "output": None, "stratum": "edge", "dimensions": ["empathy"]},
             {"id": 3, "input": "q3", "output": "a3", "stratum": "random", "dimensions": both}])
         self.assertEqual(scope["judge_labels"], {
             (0, "accuracy"): "accurate?", (1, "accuracy"): "accurate?", (3, "accuracy"): "accurate?",
