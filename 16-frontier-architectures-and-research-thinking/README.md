@@ -131,7 +131,7 @@ GPT-5.6 above told you about market positioning from a closed release. GPT-6 Ast
 
 Two labs shipped on the same calendar day. Treat that as a scheduling coincidence, not evidence either release responds to the other — no primary source claims a causal link, and this module does not either.
 
-**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List prices fell by 20% for input and output (input $5→$4/MTok, output $25→$20/MTok) and by 60% for cache reads ($0.50→$0.20/MTok). The page says that cache reads make up most of the cost of agentic and coding work, and that the model uses fewer tokens per task. So your saving depends on your caching. By our arithmetic, the new prices alone save 20% without caching, and 40% if cache reads were half of your Opus 5 bill (Module 05 §5.2.1). The lower default effort described at the end of this paragraph can lower the cost further. Four API changes can break code that ran on Opus 5: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); thinking blocks are now bound to both the producing model and an unedited conversation prefix; and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview)). A fifth change, which raises no error, matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example).
+**Claude Opus 5.5** (Anthropic, model ID `claude-opus-5-5`) is framed by its own card as "an upgrade to Claude Opus 5," not a new tier: "On many evaluations, it matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1." The launch page: "It performs at the level of Claude Fable 5.1 on most work" and calls it "the new leading model," at "40% less" cost than Opus 5 "on typical workloads." List prices fell by 20% for input and output (input $5→$4/MTok, output $25→$20/MTok) and by 60% for cache reads ($0.50→$0.20/MTok). The page says that cache reads make up most of the cost of agentic and coding work, and that the model uses fewer tokens per task. So your saving depends on your caching. By our arithmetic, the new prices alone save 20% without caching, and 40% if cache reads were half of your Opus 5 bill (Module 05 §5.2.1). The lower default effort described at the end of this paragraph can lower the cost further. Four API changes can break code that ran on Opus 5: thinking can no longer be disabled at any effort; forced `tool_choice` is rejected with a `400` (the same restriction Fable 5.1 already had); thinking blocks work only behind an unedited conversation prefix, and only some other models can read them (Opus 5.6, Sonnet 5.6, and Fable and Mythos 5.1 and 5.2) ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)); and the older `computer_20251124` tool type is rejected on the Claude API and Google Cloud ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview)). A fifth change, which raises no error, matters most for cost tracking: **default effort dropped from `high` to `medium`.** A harness that measures cost-per-task without pinning `effort` explicitly is now silently comparing two different operating points, not two model generations (Module 15 §15.3 has the full worked example).
 
 **GPT-6 Sol and GPT-6 Luna** (OpenAI) are cheaper, faster siblings built on GPT-6 Astra's training recipe [press-sourced, not an OpenAI primary statement: TechCrunch, MacRumors], at roughly half the price of their GPT-5.6 namesakes — Sol $2/$10 per MTok (was $4/$20), Luna $0.10/$0.50 (was $0.20/$1.20) — both at 1.05M context / 128K max output. Positioned down-market from GPT-6 Astra, the same way Opus 5.5 was positioned at launch as the recommended default (Opus 5.6 took that place on December 21, 2026). Both labs led that day with lower prices, but the releases differ on capability: Opus 5.5 was also reported as more capable than Opus 5, while GPT-6 Sol and Luna sit below GPT-6 Astra.
 
@@ -221,23 +221,24 @@ Everything in Module 12 (contamination) and Module 08 (case studies) applies to 
    questions rather than numerical guesses.
 5. **Is the delta above run-to-run noise?** Single-run pass rates for
    coding agents move by several points between identical runs, so a one-run
-   comparison is not evidence — demand k runs and per-task deltas.
-   A companion generalizability-theory decomposition across three agent-trace
-   benchmarks found the "which agent you used" main effect explains **under 3%**
-   of total variance, while agent-by-task interaction explains **7.5–12.5%** in
-   the results table ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323); the
-   abstract says 7–23%). The agent effect is
-   small beside the agent-by-task interaction, so a ranking depends heavily on
-   which tasks were chosen. Demand *k* runs, per-task deltas, and an interval
-   that resamples tasks as well as runs, not a single-run headline.
+   comparison is not evidence. Demand *k* runs, per-task deltas, and an interval
+   that resamples tasks as well as runs.
+   The order of the agents also depends on which tasks were chosen. Measure this
+   on your own data: draw the tasks again with replacement, and count how often
+   the order changes. One preprint tried to measure it on public agent traces
+   ([arXiv:2608.11323](https://arxiv.org/abs/2608.11323)). Do not use its numbers,
+   because they contradict each other. For the same benchmark, one section gives
+   the agent less than 0.1% of the agent-related variance, and a later section
+   gives it 38%.
 6. **Is the suite saturated, or just at an instrument's ceiling?** Terminal-Bench
    2.1's leaderboard had clustered in the high 70s/low 80s (Fable 5 highest
    at 83.8%), with the maintainers themselves noting "leaderboard entries are
    condensed into a narrow range" — before Terminal-Bench 3.0 dropped the
    best score to roughly 34% ([tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0));
-   METR's time-horizon page has not been updated since May 8, 2026 and states
-   its own instrument is unreliable above roughly 16 hours
-   ([metr.org/time-horizons](https://metr.org/time-horizons/)); GPQA Diamond was
+   on Sept 23, 2026, METR's time-horizon page still showed its data of May 8 and
+   said that its own instrument is unreliable above roughly 16 hours
+   ([metr.org/time-horizons](https://metr.org/time-horizons/); METR has published
+   a newer update since, see Module 10 §10.13); GPQA Diamond was
    dropped from the Artificial Analysis index as saturated; Anthropic's own
    task-based AI-R&D suite saturated too, per its August 2026 Risk Report, which
    replaced it with the harder 449-problem CoBench ([anthropic.com/aug-2026-risk-report](https://www.anthropic.com/aug-2026-risk-report)).
@@ -424,7 +425,7 @@ Three rules for any eval that can reach the web:
 
 1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
 2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does.
-3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says. It does not stop an attack or a data leak through a URL, so log every request and read the log.
+3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says, but only if it is the only way out. So block every other connection from the sandbox with a firewall rule. A proxy that is only set as an environment variable is not a limit, because the agent can ignore it (we tested this too). A proxy does not stop an attack or a data leak through a URL, so log every request and read the log.
 
 ### The evaluation lesson underneath the security lesson
 
@@ -561,7 +562,7 @@ Pick a single ablation row from either open report. Design the smallest equivale
 - METR time horizons — [metr.org/time-horizons](https://metr.org/time-horizons/)
 - Anthropic August 2026 Risk Report — [anthropic.com/aug-2026-risk-report](https://www.anthropic.com/aug-2026-risk-report)
 - CAISI independent evaluation of DeepSeek V4 Pro — [nist.gov](https://www.nist.gov/news-events/news/2026/05/caisi-evaluation-deepseek-v4-pro)
-- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (generalizability-theory sizing, verified: agent main effect <3%, agent×task interaction 7.5–12.5% in Table 1, 7–23% in the abstract)
+- Run-to-run reliability — [arXiv:2608.11323](https://arxiv.org/abs/2608.11323) (its numbers contradict each other, see question 5 of the list above)
 - Benchmarks that understate competence — [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 > **Note on sourcing:** architecture claims here are taken from the papers' own

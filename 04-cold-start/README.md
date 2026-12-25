@@ -597,8 +597,9 @@ def squad_row(item):
     return f"{item['context']}\n\nQuestion: {item['question']}", item['answers']['text'][0]
 
 # GSM8K keeps the whole worked solution in `answer`. The result comes after ####.
+# Some results have a thousands separator ("2,125"), so remove it for an exact match.
 def gsm8k_row(item):
-    return item['question'], item['answer'].split('####')[-1].strip()
+    return item['question'], item['answer'].split('####')[-1].strip().replace(',', '')
 
 qa_samples = transfer.load_benchmark(
     'squad', squad_row, num_samples=50, split='validation',
@@ -1303,6 +1304,10 @@ for flag, rows in strata.items():
 review.to_csv("week2_key.csv", index=False)       # not for the reviewers; join by id later
 # Do not show the judge's verdict to the reviewers. It pulls their labels toward the
 # judge, and these labels are later the truth that you test the judge against.
+# Use only the is_random rows for the judge's TPR and TNR too. The other rows were
+# picked with the help of its verdict, so on them both numbers are wrong. If 10% of
+# the outputs are bad, 60 random rows hold only about 6 bad ones. Add random rows
+# until you have enough human FAILs for a TPR (Module 02 §2.3.6).
 to_label = review[["id", "input", "output"]].sample(frac=1, random_state=45)
 to_label.to_csv("week2_to_label.csv", index=False)
 print(f"{len(to_label)} items queued for human labeling — keep both verified passes and failures.")

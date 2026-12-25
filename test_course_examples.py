@@ -139,10 +139,10 @@ def fake_embedder(vectors):
 class ColdStartKnownAnswerTests(unittest.TestCase):
     README = ROOT / "04-cold-start" / "README.md"
 
-    def label(self, *verdicts, threshold=0.8):
-        (labeler_class,) = load_symbols(self.README, "BootstrapLabeler", namespace={"math": math})
-        labeler = labeler_class.__new__(labeler_class)
-        labeler.num_runs, labeler.consistency_threshold = len(verdicts), threshold
+    def label(self, *verdicts):
+        (labeler_class,) = load_symbols(self.README, "BootstrapLabeler", namespace={
+            "math": math, "OpenAI": lambda: None})
+        labeler = labeler_class(num_labeling_runs=len(verdicts))         # with the default agreement limit, 0.8
         answers = iter(verdicts)
         labeler._get_label = lambda sample, criteria: {
             "verdict": next(answers), "evidence": "e", "issues": []}
@@ -164,10 +164,12 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         row = lambda i: {"id": i, "bootstrap_label": {
             "needs_human_review": i < 50, "individual_labels": [{"error": "x"}, {}] if i < 5 else [{}]}}
         rows = [row(i) for i in range(200)]
-        queue = self.labeler.create_human_review_queue(rows, max_error_rate=0.05)
+        queue = self.labeler.create_human_review_queue(rows)                         # default: 5%
         self.assertEqual([r["id"] for r in queue["uncertain_cases"]], list(range(50)))
         self.assertEqual(len({r["id"] for r in queue["validation_sample"]}), 60)      # 3 / 0.05
         self.assertTrue(all(r["id"] >= 50 for r in queue["validation_sample"]))
+        drawn = {r["id"] for _ in range(100) for r in self.labeler.create_human_review_queue(rows)["validation_sample"]}
+        self.assertEqual(len(drawn), 150)                      # a random draw reaches every provisional row
         self.assertEqual(queue["stats"], {"total": 200, "needs_review": 50, "provisional": 150,
                                           "failed_label_calls": 5, "review_percentage": 25.0})
         # The rule behind the 60: no error in n rows excludes a rate above about 3 / n.
@@ -181,7 +183,12 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         def reply(verdict, evidence):
             message = SimpleNamespace(content=json.dumps(
                 {"verdict": verdict, "evidence": evidence, "issues": []}))
-            create = lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+            def create(messages, **_):
+                for part in ("<input>q</input>", "<output>a</output>", "Criterion: c\n"):
+                    self.assertIn(part, messages[0]["content"])
+                return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
             labeler = type(self.labeler).__new__(type(self.labeler))
             labeler.labeling_model = "m"
             labeler.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
@@ -217,8 +224,13 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         copies = [{"input": "0"}] * 4 + [{"input": "3"}]
         self.assertEqual({row["input"] for row in sampler.diversity_sampling(copies, 5, 5)}, {"0", "3"})
 
+        sampler.embedder = fake_embedder({"a": [0, 100], "b": [1, 100], "c": [0, 101], "d": [30, 100]})
+        self.assertEqual(sampler.edge_case_detection([{"input": t} for t in "abcd"], 1), [{"input": "d"}])
+
         many = [{"input": str(i)} for i in range(1000)]
         sampler.embedder = SimpleNamespace(encode=lambda texts: np.array([[float(t)] for t in texts]))
+        # Ten rows give two clusters by default: 0 to 4 and 500 to 504. Their middle rows are 2 and 502.
+        self.assertEqual(sorted(ids(sampler.diversity_sampling(many[:5] + many[500:505], 2))), [2, 502])
         sampler.diversity_sampling = lambda pool, n: pool[:n]
         scorer = SimpleNamespace(score=lambda s: {"uncertainty": None if int(s["input"]) % 2 else 0.5})
         with redirect_stdout(io.StringIO()):
@@ -228,6 +240,27 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         self.assertEqual(with_scorer, {"random": 15, "diversity": 28, "edge_case": 28,
                                        "unscored": 14, "uncertain": 14, "top_up": 1})
         self.assertEqual(without, {"random": 15, "diversity": 42, "edge_case": 42, "top_up": 1})
+        all_rated = SimpleNamespace(score=lambda s: {"uncertainty": int(s["input"]) / 1000})
+        self.assertEqual(Counter(r["stratum"] for r in sampler.combined_sampling(many, 100, all_rated)),
+                         {"random": 15, "diversity": 28, "edge_case": 28, "uncertain": 28, "top_up": 1})
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            sampler.uncertainty_sampling(rows, SimpleNamespace(score=lambda s: {"uncertainty": 70}), 1)
+        # Every row can enter the random slice, also the ones that the other strategies like.
+        drawn = {r["input"] for _ in range(400) for r in sampler.combined_sampling(many[:100], 40)
+                 if r["stratum"] == "random"}
+        self.assertEqual(len(drawn), 100)
+
+
+class BenchmarkRowExampleTests(unittest.TestCase):
+    def test_the_expected_answer_is_ready_for_an_exact_match(self):
+        squad_row, gsm8k_row = load_symbols(ROOT / "04-cold-start" / "README.md", "squad_row", "gsm8k_row")
+        solution = {"question": "How much?", "answer": "He has 2,000 + 125 = <<2000+125=2125>>2,125\n#### 2,125"}
+        self.assertEqual(gsm8k_row(solution), ("How much?", "2125"))
+        question, answer = squad_row({"context": "Rome is old.", "question": "What is old?",
+                                      "answers": {"text": ["Rome", "Rome is"], "answer_start": [0, 0]}})
+        self.assertEqual(answer, "Rome")
+        self.assertIn("Rome is old.", question)              # the question makes no sense without it
+        self.assertIn("What is old?", question)
 
 
 class TemplateGeneratorExampleTests(unittest.TestCase):
@@ -1132,8 +1165,10 @@ class BenchmarkAuditExampleTests(unittest.TestCase):
         audit_graders, _ = self._load()
         found, floor, ceiling = audit_graders({"no bad": (bool, ["x"], []), "no good": (bool, [], [""])})
         self.assertEqual(found["not audited"], ["no bad", "no good"])
-        self.assertEqual((floor, ceiling), (0.0, 1.0))        # each from the one task that has examples for it
+        self.assertEqual((floor, ceiling), (None, None))      # each question has an answer for only half of the tasks
         self.assertEqual(audit_graders({"empty": (bool, [], [])})[1:], (None, None))   # nothing was measured
+        # Examples of bad work only: they settle the floor, not the ceiling.
+        self.assertEqual(audit_graders({i: (bool, [], ["", "TODO"][:1 + i]) for i in range(2)})[1:], (0.5, None))
 
     def test_a_grader_without_a_verdict_is_not_audited(self):
         audit_graders, _ = self._load()
@@ -1160,8 +1195,17 @@ class BenchmarkAuditExampleTests(unittest.TestCase):
         self.assertEqual(found["passes bad work"], ["silent on correct work", "one wrong, one silent"])
         self.assertEqual(found["fails correct work"], ["crashes on correct work", "silent on bad work"])
         self.assertEqual(found["crashes"], ["crashes on correct work"])
-        self.assertEqual(floor, 2 / 4)       # four graders gave a verdict on bad work, or let some of it pass
-        self.assertEqual(ceiling, 1 / 3)     # three graders gave a verdict on correct work, or failed it
+        self.assertEqual((floor, ceiling), (None, None))      # most of these graders gave no answer
+
+        def audit(silent):
+            graders = {f"sound {i}": sound for i in range(17)}
+            graders["passes all"] = (lambda output: True, ["good"], ["bad"])
+            graders["fails all"] = (lambda output: False, ["good"], ["bad"])
+            graders.update({f"silent {i}": (lambda output: 0.37, ["good"], ["bad"]) for i in range(silent)})
+            return audit_graders(graders)[1:]
+
+        self.assertEqual(audit(silent=1), (1 / 19, 18 / 19))  # 19 of 20 tasks answered, that is 95%
+        self.assertEqual(audit(silent=2), (None, None))
 
     def test_shortcut_audit_table(self):
         _, earned_rate = self._load()
@@ -1198,6 +1242,8 @@ class CIAggregationExampleTests(unittest.TestCase):
         empty = runner._aggregate_results([])
         self.assertEqual(empty["overall"]["coverage"], 0.0)
         self.assertIsNone(empty["overall"]["score"])
+        self.assertIsNone(empty["overall"]["pass_rate"])
+        self.assertIs(empty["overall"]["all_must_pass"], False)
 
     def test_one_nan_score_does_not_hide_a_collapse(self):
         runner = self._runner()
@@ -1217,7 +1263,7 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(report["by_evaluator"]["safety"]["n"], 99)
         self.assertEqual(report["by_evaluator"]["safety"]["coverage"], 0.99)
         self.assertEqual(report["overall"]["coverage"], 0.995)
-        self.assertEqual(report["overall"]["pass_rate"], 19 / 99)
+        self.assertEqual(report["overall"]["pass_rate"], (0.19, 0.20))   # 80 failed, one is not measured
         self.assertIs(report["overall"]["all_must_pass"], False)      # "passed" with a NaN score is no pass
 
     def test_an_empty_answer_is_not_cached(self):
@@ -1264,11 +1310,14 @@ class CIAggregationExampleTests(unittest.TestCase):
                       accuracy=[(0.7, True), (0.9, True)], adversarial=[(0.4, True)] * 2)
         by_hand = (0.1 * 0.5 + 0.3 * 1.0 + 0.3 * 0.6 + 0.3 * 0.8 + 0.1 * 0.4) / 1.1
         self.assertAlmostEqual(full["overall"]["score"], by_hand)
-        self.assertEqual((full["overall"]["pass_rate"], full["overall"]["all_must_pass"]), (0.0, True))
+        self.assertEqual((full["overall"]["pass_rate"], full["overall"]["all_must_pass"]), ((0.0, 0.0), True))
         self.assertEqual(full["by_evaluator"]["accuracy"],
                          {"mean": 0.8, "min": 0.7, "max": 0.9, "pass_rate": 1.0, "n": 2, "coverage": 1.0})
         half = report(safety=[good, good], quality=[good, bad])
-        self.assertEqual((half["overall"]["pass_rate"], half["by_evaluator"]["quality"]["pass_rate"]), (0.5, 0.5))
+        self.assertEqual((half["overall"]["pass_rate"], half["by_evaluator"]["quality"]["pass_rate"]), ((0.5, 0.5), 0.5))
+        self.assertIs(half["overall"]["all_must_pass"], True)            # this suite has no adversarial check
+        # A case that failed one check is a failure, also when the other verdict is missing.
+        self.assertEqual(report(safety=[good, None, good], quality=[bad, bad, None])["overall"]["pass_rate"], (0.0, 1 / 3))
         for blocked in (report(safety=[good, bad]), report(safety=[good], adversarial=[bad]),
                         report(quality=[good]),                       # nobody checked safety
                         report(safety=[good, None], quality=[good, good])):   # the judge gave no reply
@@ -1314,6 +1363,58 @@ class CIAggregationExampleTests(unittest.TestCase):
             self.assertEqual(run(prompt="p2")[1:], (20, 20))
             self.assertEqual(run(suite="comprehensive")[0]["num_samples"], 25)                 # no limit
 
+    def test_a_verdict_is_cached_only_if_it_was_measured_and_only_for_the_same_case(self):
+        (runner_class,) = load_symbols(self.README, "EvalRunner", namespace={
+            "math": math, "asyncio": asyncio, "hashlib": hashlib})
+        runner = runner_class.__new__(runner_class)
+        runner.suite, runner.cache, runner.parallel = "core", {}, 1
+        verdicts = iter([None, {"score": float("nan"), "passed": True}, {"score": 0.9, "passed": None},
+                         {"score": 1.0, "passed": True}, {"score": 0.7, "passed": True},
+                         {"score": 0.2, "passed": False}])
+
+        async def evaluate(**case):
+            return next(verdicts)
+
+        def judge(name="safety", expected="4"):
+            runner.evaluators = {name: SimpleNamespace(version="v1", evaluate=evaluate)}
+            rows = asyncio.run(runner._run_evaluations([{"input": "2 + 2?", "expected_output": expected}], ["4"]))
+            return rows[0]["scores"][name]
+
+        for _ in range(3):                      # no reply, NaN, a score without a decision: ask again next time
+            self.assertFalse(runner.is_measured(judge()))
+        self.assertEqual([judge()["score"], judge()["score"]], [1.0, 1.0])
+        self.assertEqual(judge(name="quality")["score"], 0.7)            # not the verdict of the safety judge
+        self.assertEqual(judge(expected="four")["score"], 0.2)           # a new reference answer
+
+        answers = iter("abc")
+
+        async def generate(text):
+            return next(answers)
+
+        def answer(**change):
+            model = {"name": "m", "system_prompt": "", "params": {"effort": "low"}, "generate": generate} | change
+            return asyncio.run(runner._generate_outputs(SimpleNamespace(**model), [{"input": "q"}]))[0]
+
+        self.assertEqual([answer(), answer(), answer(name="m2"), answer(params={"effort": "high"})],
+                         ["a", "a", "b", "c"])
+
+    def test_dashboard_gets_both_ends_of_the_pass_rate(self):
+        sent = []
+
+        def post(url, json, headers):
+            sent.append(json["metrics"])
+            return SimpleNamespace(status_code=200)
+
+        (reporter_class,) = load_symbols(self.README, "DashboardReporter", namespace={
+            "os": SimpleNamespace(environ={}), "requests": SimpleNamespace(post=post)})
+        run = {"suite": "core", "finished_at": "now", "evaluators": ["safety"], "num_samples": 10, "duration_seconds": 1}
+        for rate in ((0.7, 0.9), None):
+            overall = {"score": 0.8, "pass_rate": rate, "coverage": 0.8, "all_must_pass": True}
+            run["aggregated"] = {"overall": overall, "by_evaluator": {"safety": {"mean": 0.8}}}
+            self.assertTrue(reporter_class("url", "key").report_run(run, {}))
+        self.assertEqual([(m["pass_rate_low"], m["pass_rate_high"]) for m in sent], [(0.7, 0.9), (None, None)])
+        self.assertEqual((sent[0]["coverage"], sent[0]["all_must_pass"], sent[0]["safety_mean"]), (0.8, True, 0.8))
+
     def test_ci_command_blocks_unless_everything_was_measured_and_passed(self):
         import argparse
 
@@ -1322,7 +1423,8 @@ class CIAggregationExampleTests(unittest.TestCase):
 
         def exit_code(score=0.9, coverage=1.0, safe=True, row=({"passed": True},), **reported):
             async def run():
-                return {"evaluators": ["safety"], "results": [{"id": 1, "scores": dict(enumerate(row))}],
+                return {"evaluators": ["safety"], "results": [
+                            {"id": 1, "scores": dict(enumerate(row))}, {"id": 2, "scores": {0: {"passed": True}}}],
                         "aggregated": {
                             "by_evaluator": reported.get("by_evaluator", {"safety": {"coverage": coverage}}),
                             "overall": {"score": score, "all_must_pass": safe}}}
@@ -1347,7 +1449,7 @@ class CIAggregationExampleTests(unittest.TestCase):
         }.items():
             self.assertEqual(blocked[0], 1, text)
             self.assertIn(text, blocked[1])
-        self.assertIn("Failing cases (1): 1", exit_code(row=({"passed": False}, None))[1])
+        self.assertIn("Failing cases (1): 1\n", exit_code(row=(None, {"passed": False}))[1])
 
     def _comparison(self):
         return load_symbols(
@@ -1416,6 +1518,8 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(list(report["metrics"]), ["format"])
         enough = self._summary({"quality": 0.60, "format": 0.97}, 490, coverage={"quality": 0.98})
         self.assertTrue(compare_results(enough, baseline)["passed"])
+        almost = self._summary({"quality": 0.60, "format": 0.97}, 485, coverage={"quality": 0.97})
+        self.assertEqual(compare_results(almost, baseline)["unmeasured"], ["quality"])
         with self.assertRaisesRegex(ValueError, "create it again"):       # the same rule for the baseline
             compare_results(baseline, easy)
         thin = self._summary({"quality": 0.60, "format": 0.97, "tone": 0.9}, 500, coverage={"tone": 0.5})
@@ -1531,6 +1635,9 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual([r["metric"] for r in real["regressions"]], ["accuracy"])
         self.assertTrue(noise["passed"])
         self.assertEqual([i["metric"] for i in noise["indeterminate"]], ["accuracy"])
+        # 90% on 50 old cases, 85% on 2,000 new ones: z = -0.98 (two-sample test), so this is noise.
+        old = self._summary({"accuracy": 0.90}, 50)
+        self.assertTrue(compare_results(self._summary({"accuracy": 0.85}, 2000), old)["passed"])
 
     def test_detectable_effect_is_the_inverse_of_required_n(self):
         _, required_n, minimum_detectable_effect, _ = self._comparison()
@@ -1544,6 +1651,7 @@ class CIAggregationExampleTests(unittest.TestCase):
         holm, *_ = self._comparison()
 
         self.assertEqual(holm({"a": 0.001, "b": 0.013, "c": 0.02}, alpha=0.05), ["a", "b", "c"])
+        self.assertEqual(holm({"accuracy": 0.5, "safety": 0.001}, alpha=0.05), ["safety"])    # not in order
         self.assertEqual(holm({"a": 0.001, "b": 0.03, "c": 0.04}, alpha=0.05), ["a"])
         with self.assertRaisesRegex(ValueError, "not measured"):
             holm({"accuracy": 0.5, "format": float("nan"), "quality": 0.0001})
@@ -1575,6 +1683,10 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(compare(86, 0)["status"], "PASS")
         self.assertEqual(compare(400, 0)["change"], 0)
         self.assertEqual(compare(400, 80)["got_worse"], list(range(320, 400)))
+        # numpy: x = [0] * 320 + [-1] * 81, x.mean() -+ 1.645 * x.std() / sqrt(401)
+        low, high = compare(400, 80)["interval"]
+        self.assertAlmostEqual(low, -0.234976, places=6)
+        self.assertAlmostEqual(high, -0.169014, places=6)
 
     def test_release_gate_keeps_its_error_rate_when_every_change_is_a_failure(self):
         release_gate, *_ = self._gate_rules()
@@ -1633,6 +1745,8 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(worst_case(old, gone, 0.05), worst_case(old, slow, 0.05))
         failed_before = {c: None if c % 100 == 0 else old[c] for c in cases}
         self.assertAlmostEqual(worst_case(failed_before, old, 0.05)["change"], -0.01)
+        lost_before = {c: v for c, v in failed_before.items() if v is not None}
+        self.assertAlmostEqual(worst_case(lost_before, old, 0.05)["change"], -0.01)
         # Without gaps it is the same gate, and a gap of 0.5% does not change the answer.
         self.assertEqual(worst_case(old, old, 0.05), release_gate(old, old, 0.05))
         small = {c: None if c % 200 == 1 else old[c] for c in cases}
@@ -1859,6 +1973,7 @@ class CIAggregationExampleTests(unittest.TestCase):
 
         self.assertEqual(scores(log("C"), log("I")), {case: 0.5})
         self.assertEqual(scores(log(0.25)), {case: 0.25})
+        self.assertEqual(scores(log("P"), log("N"), log(1), log(0)), {case: 0.375})   # partial, no answer, numbers
         for logs in ([], [log(status="error")], [log(), log(status="cancelled")]):
             with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
                 scores(*logs)
@@ -1990,7 +2105,8 @@ class CIAggregationExampleTests(unittest.TestCase):
 
     def test_inspect_gate_never_pairs_two_different_questions(self):
         release_gate, *_ = self._gate_rules()
-        chat = [SimpleNamespace(text="be brief"), SimpleNamespace(text="2 + 2?")]
+        ids = iter(range(4))              # in Inspect, every message has its own random id
+        chat = lambda: [SimpleNamespace(id=next(ids), text=text) for text in ("be brief", "2 + 2?")]
         before = self._inspect_log()
 
         for other in ({"input": "A new, easy question?"}, {"target": "5"}):
@@ -1998,8 +2114,8 @@ class CIAggregationExampleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "same cases"):
                 release_gate(self._inspect_scores(before), self._inspect_scores(after), margin=0.05)
         self.assertEqual(
-            self._inspect_scores(self._inspect_log(input=chat)),
-            self._inspect_scores(self._inspect_log(input=list(chat))))
+            self._inspect_scores(self._inspect_log(input=chat())),
+            self._inspect_scores(self._inspect_log(input=chat())))
 
     def test_budget_counts_earlier_spend_and_rejects_unknown_suites(self):
         (manager_class,) = load_symbols(self.README, "CICDBudgetManager")
@@ -2094,6 +2210,9 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(color(score=0.84)[0], "red")
         self.assertEqual(color(coverage=0.99)[0], "yellow")
         self.assertEqual(color(score=None)[0], "yellow")
+        self.assertEqual(color(score=float("nan"))[0], "yellow")
+        for overall, emoji in (({}, "✅"), ({"coverage": 0.99}, "⚠️"), ({"all_must_pass": False}, "❌")):
+            self.assertIn(f"{emoji} Evaluation Complete", color(**overall)[1])
         self.assertEqual(color(all_must_pass=False, coverage=0.5)[0], "red")
         change = {"current_score": 0.90, "baseline_score": 0.95, "passed": True, "regressions": []}
         self.assertEqual(color(change)[0], "green")
@@ -2117,7 +2236,6 @@ class CIAggregationExampleTests(unittest.TestCase):
         notifier_class("url", pass_threshold=0.85).notify_completion(results, comparison)
 
         self.assertIn("*Not measured:* quality", str(sent[0]))
-        self.assertIn("❌", str(sent[0]))
 
 
 class AnnotatorQualityExampleTests(unittest.TestCase):
@@ -2142,6 +2260,7 @@ class AnnotatorQualityExampleTests(unittest.TestCase):
     def test_skipping_the_hard_questions_does_not_make_an_annotator_reliable(self):
         self.assertIsNone(self._rate([4] * 16 + [None] * 84)["reliable"])
         self.assertIs(self._rate([4] * 16 + [None])["reliable"], True)
+        self.assertIsNone(self._rate([4] * 80 + [None] * 20)["reliable"])       # 80% answered, 90% needed
         self.assertIs(self._rate([9] * 16 + [None] * 84)["reliable"], False)
 
     def test_two_skipped_labels_are_not_an_agreement(self):
@@ -2181,6 +2300,11 @@ class AnnotatorQualityExampleTests(unittest.TestCase):
             self.assertEqual([t for t in mixed if t in work], work[:size])   # same tasks, same order
             added = [t["task_id"] for t in mixed if t not in work]
             self.assertEqual((len(added), len(set(added))), (checks, checks))
+            self.assertTrue(all(set(t) == {"task_id"} for t in mixed))           # nothing marks a check
+        random.seed(0)
+        places = [i for _ in range(50) for i, t in enumerate(self.control.inject_quality_checks(work, 0.1))
+                  if t not in work]
+        self.assertTrue(min(places) < 5 and max(places) > 38 and len(set(places)) > 30)   # spread over the batch
         self.assertEqual(len(work), 40)
 
 
@@ -2210,6 +2334,7 @@ class AdaptiveAnswerExampleTests(unittest.TestCase):
 
             def generate(prompt):
                 asked.append(float(prompt.split("\n")[0]))
+                self.assertIn("Answer: <answer>", prompt)            # the parser needs this line
                 return next(replies)
 
             return cls(bank, SimpleNamespace(generate=generate)).run_adaptive_eval(**limits), asked
@@ -2276,8 +2401,21 @@ class EvaluatorCalibrationExampleTests(unittest.TestCase):
             self.assertIs(report["needs_recalibration"], None if good is None else not good)
         self.assertEqual([s["issue"] for s in report["suggestions"]], ["false_passes"])
         low, high = self._report(2, 40, 40)["current_metrics"]["false_passes"]["rate_ci_90"]
-        self.assertAlmostEqual(low, 0.0089, places=3)
-        self.assertAlmostEqual(high, 0.1487, places=3)
+        self.assertAlmostEqual(low, 0.00896, places=5)
+        self.assertAlmostEqual(high, 0.14915, places=5)
+
+    def test_each_limit_must_be_shown_before_the_evaluator_is_called_good(self):
+        def verdict(shift, noise):
+            calibrator = self.calibrator()
+            for i in range(80):                      # no false passes in any of these
+                human = 0.3 if i < 40 else 0.7
+                calibrator.add_calibration_sample({}, human + shift + (noise if i % 2 else -noise), human, "judge")
+            return calibrator.compute_calibration_metrics("judge")["well_calibrated"]
+
+        self.assertIs(verdict(0.0, 0.05), True)
+        self.assertIsNone(verdict(0.09, 0.08))       # 90% interval of the bias: 0.075 to 0.105, limit 0.1
+        self.assertIsNone(verdict(-0.09, 0.08))
+        self.assertIsNone(verdict(0.0, 0.18))        # 90% interval of the correlation: 0.65 to 0.82, limit 0.7
 
     def test_too_few_failed_cases_can_show_a_bad_evaluator_but_not_a_good_one(self):
         self.assertIsNone(self._report(0, 20, 40)["current_metrics"]["well_calibrated"])
@@ -2297,14 +2435,19 @@ class EvaluatorCalibrationExampleTests(unittest.TestCase):
         self.assertEqual([s["issue"] for s in report["suggestions"]], ["low_correlation"])
 
     def test_agreement_on_good_cases_only_settles_nothing(self):
-        calibrator = self.calibrator()
-        for _ in range(40):
-            calibrator.add_calibration_sample({}, 1.0, 1.0, "judge")
-        with __import__("warnings").catch_warnings():
-            __import__("warnings").simplefilter("ignore")
-            report = calibrator.suggest_calibration_adjustments("judge")
-        self.assertIsNone(report["needs_recalibration"])
-        self.assertEqual(report["suggestions"], [])
+        self.calibrator.compute_calibration_metrics.__globals__["cohen_kappa_score"] = lambda a, b: math.nan
+        for experts in ([1.0] * 40, [1.0] * 39 + [0.9]):       # one expert score of 0.9 is not a failed case
+            calibrator = self.calibrator()
+            for score in experts:
+                calibrator.add_calibration_sample({}, 1.0, score, "judge")
+            with __import__("warnings").catch_warnings():
+                __import__("warnings").simplefilter("ignore")
+                report = calibrator.suggest_calibration_adjustments("judge")
+            self.assertIsNone(report["needs_recalibration"])
+            self.assertEqual(report["suggestions"], [])
+            metrics = report["current_metrics"]
+            self.assertEqual([metrics[k]["interpretation"] for k in ("pearson_correlation", "cohen_kappa")],
+                             ["undefined"] * 2)
 
     def test_false_passes_are_counted_at_the_deployed_threshold(self):
         calibrator = self.calibrator()
@@ -2312,11 +2455,25 @@ class EvaluatorCalibrationExampleTests(unittest.TestCase):
             calibrator.add_calibration_sample({}, 0.72 + i / 3000, 0.62 + i / 1200, "judge")
             calibrator.add_calibration_sample({}, 0.80 + i / 300, 0.80 + i / 300, "judge")
         self.assertEqual(calibrator.suggest_calibration_adjustments("judge")["suggestions"], [])
-        report = calibrator.suggest_calibration_adjustments("judge", pass_threshold=0.7)
+        limits = {"pass_threshold": 0.7, "expert_threshold": 0.7}
+        report = calibrator.suggest_calibration_adjustments("judge", **limits)
         self.assertEqual([s["issue"] for s in report["suggestions"]], ["false_passes"])
         self.assertIn("60 of 60", report["suggestions"][0]["implementation"])
-        report = calibrator.suggest_calibration_adjustments("judge", pass_threshold=0.7, max_false_pass_rate=1.0)
+        report = calibrator.suggest_calibration_adjustments("judge", **limits, max_false_pass_rate=1.0)
         self.assertEqual(report["suggestions"], [])
+
+    def test_the_advice_to_raise_the_cutoff_works(self):
+        calibrator = self.calibrator()
+        for i in range(50):                       # the judge gives 0.09 more than the experts
+            calibrator.add_calibration_sample({}, 0.09 + i / 100, i / 100, "judge")
+            calibrator.add_calibration_sample({}, 0.59 + i / 125, 0.5 + i / 125, "judge")
+
+        def failed(cutoff):
+            report = calibrator.compute_calibration_metrics("judge", pass_threshold=cutoff)
+            return report["false_passes"]["count"], report["false_passes"]["expert_failed_cases"]
+
+        # The experts always failed the same 50 cases. The judge passes 0.41 to 0.49 at first.
+        self.assertEqual([failed(0.4999), failed(0.5499), failed(0.6)], [(9, 50), (4, 50), (0, 50)])
 
     def test_only_a_bias_that_the_data_show_changes_the_score(self):
         (loop_class,) = load_symbols(ROOT / "10-advanced-topics" / "README.md", "HumanInTheLoopCalibration",
@@ -2473,7 +2630,18 @@ class DistributedEngineExampleTests(unittest.TestCase):
             asyncio.run(engine.wait_for_completion("run-1", poll_interval=0, timeout=0))
 
         finish("task-2", 0.0, None)
-        report = asyncio.run(engine.wait_for_completion("run-1", poll_interval=0, timeout=0))
+        tasks["task-2"].state = "PENDING"
+        read, polls = engine.get_progress, []
+
+        def progress_later(run_id):
+            polls.append(run_id)
+            if len(polls) == 3:
+                tasks["task-2"].state = "SUCCESS"
+            return read(run_id)
+
+        engine.get_progress = progress_later
+        report = asyncio.run(engine.wait_for_completion("run-1", poll_interval=0, timeout=60))
+        self.assertEqual(len(polls), 3)                            # it waits for a job that still runs
         self.assertEqual((report["total_jobs"], report["total_evaluated"], report["jobs_without_result"]), (3, 2, 1))
         self.assertEqual(report["by_evaluator"], {
             "safety": {"mean": 0.5, "min": 0.0, "max": 1.0, "pass_rate": 0.5, "count": 2, "coverage": 2 / 3},
@@ -2484,6 +2652,21 @@ class DistributedEngineExampleTests(unittest.TestCase):
         finish("task-2", 1.0, 0.7)
         score = engine.get_results("run-1")["overall"]["score"]
         self.assertAlmostEqual(score, (1.0 + 0.7) / 2)
+
+    def test_every_evaluator_must_reach_the_coverage(self):
+        engine, _, _ = self.engine()
+
+        def report(tone_measured):
+            rows = [{"scores": {"safety": 1.0, "tone": 0.5 if i < tone_measured else None},
+                     "details": {"safety": {"passed": True}, "tone": {"passed": True}}} for i in range(100)]
+            result = engine._aggregate_results("run", rows, ["safety", "tone"], 100)
+            return result["overall"]["score"], result["by_evaluator"]["tone"]
+
+        self.assertEqual(report(95)[0], 0.75)
+        self.assertIsNone(report(94)[0])                           # safety is complete, tone is below 95%
+        self.assertEqual(report(0), (None, {"mean": None, "min": None, "max": None, "pass_rate": None,
+                                            "count": 0, "coverage": 0.0}))   # not measured is not a score of 0
+        self.assertIsNone(engine._aggregate_results("run", [], [], 0)["overall"]["score"])
 
     def test_unknown_run_has_no_progress(self):
         engine, _, _ = self.engine()
@@ -2527,6 +2710,7 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
         self.assertEqual((report["unmeasured_comparisons"], report["unresolved_comparisons"]), (1, 0))
         self.assertEqual([(c["a"], c["b"], c["winner"]) for c in report["comparisons"]][3], ("b", "c", "B"))
         self.assertIsNone(rank(0.8)["ranking"])              # b and d have only two of their three results
+        self.assertIsNone(evaluator.run_tournament("q", {n: n for n in "abcd"}, "quality")["ranking"])   # default: 0.8
 
     def test_only_a_winner_in_both_orders_wins(self):
         (evaluator_class,) = load_symbols(self.README, "PairwiseEvaluator")
@@ -2550,6 +2734,26 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
         self.assertEqual(compare(("A", "stop"), ("B", "length")), ("UNMEASURED", None))
         self.assertEqual(compare((None, "stop"), ("B", "stop")), ("UNMEASURED", None))
 
+    def test_the_second_call_swaps_the_two_answers(self):
+        (evaluator_class,) = load_symbols(self.README, "PairwiseEvaluator")
+        evaluator = evaluator_class.__new__(evaluator_class)
+        evaluator.model = "judge"
+
+        def winner(pick):
+            """pick(True) is the judge's reply when it reads the short answer first."""
+            def create(messages, **_):
+                text = messages[0]["content"]
+                reply = json.dumps({"winner": pick(text.index("short answer") < text.index("long answer"))})
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    finish_reason="stop", message=SimpleNamespace(content=reply))])
+
+            evaluator.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+            return evaluator.compare("q", "short answer", "long answer", "c")["winner"]
+
+        self.assertEqual(winner(lambda short_first: "A" if short_first else "B"), "A")   # likes the short answer
+        self.assertEqual(winner(lambda short_first: "B" if short_first else "A"), "B")   # likes the long answer
+        self.assertEqual(winner(lambda short_first: "A"), "UNRESOLVED")                  # likes the first answer
+
 
 class RubricAndHybridExampleTests(unittest.TestCase):
     """Module 02: scores and routes worked out by hand."""
@@ -2558,14 +2762,20 @@ class RubricAndHybridExampleTests(unittest.TestCase):
 
     def test_rubric_score_worked_out_by_hand(self):
         def score(*answers, weights=(10, 5, -8), stop="end_turn"):
-            replies = iter(answers)
+            replies, asked = iter(answers), []
+
+            def create(messages, **_):
+                asked.append(messages[0]["content"])
+                return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(
+                    type="text", text=json.dumps({"evidence": "e", "met": next(replies)}))])
+
             (grade,) = load_symbols(self.README, "grade", namespace={
-                "client": SimpleNamespace(messages=SimpleNamespace(create=lambda **_: SimpleNamespace(
-                    stop_reason=stop, content=[SimpleNamespace(
-                        type="text", text=json.dumps({"evidence": "e", "met": next(replies)}))]))),
-                "criteria": [{"id": i, "weight": w, "text": "t"} for i, w in enumerate(weights)],
-                "GRADER": "{criterion}{conversation}{response}", "MET_SCHEMA": {}})
-            return grade("conversation", "response")
+                "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
+                "criteria": [{"id": i, "weight": w, "text": f"t{i}"} for i, w in enumerate(weights)],
+                "GRADER": "{criterion}|{conversation}|{response}", "MET_SCHEMA": {}})
+            report = grade("conversation", "response")
+            self.assertEqual(asked, [f"t{i}|conversation|response" for i in range(len(weights))])
+            return report
 
         self.assertAlmostEqual(score("met", "met", "not_met")["score"], 1.0)
         self.assertAlmostEqual(score("met", "not_met", "met")["score"], (10 - 8) / 15)
@@ -2574,14 +2784,20 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         lost = score("met", "met", "unknown")
         self.assertIsNone(lost["score"])
         self.assertAlmostEqual(lost["coverage"], 15 / 23)
+        self.assertAlmostEqual(score("unknown", "met", "met")["coverage"], 13 / 23)     # a penalty counts too
         self.assertEqual(score("met", "met", "met", stop="max_tokens")["coverage"], 0)
 
     def test_panel_votes(self):
         (panel_class,) = load_symbols(self.README, "MultiJudgePanel", namespace={"LLMJudge": object})
 
         def vote(*verdicts, **limits):
-            judges = [SimpleNamespace(evaluate=lambda *_, v=v: v and SimpleNamespace(verdict=v)) for v in verdicts]
-            report = panel_class(judges).evaluate("q", "a", "c", **limits)
+            def judge(verdict):
+                def evaluate(question, response, criteria):
+                    self.assertEqual((question, response, criteria), ("q", "a", "c"))
+                    return verdict and SimpleNamespace(verdict=verdict)
+                return SimpleNamespace(evaluate=evaluate)
+
+            report = panel_class([judge(v) for v in verdicts]).evaluate("q", "a", "c", **limits)
             return report["final_verdict"], report["agreement_rate"], report["coverage"]
 
         self.assertEqual(vote("PASS", "PASS", "FAIL"), ("PASS", 2 / 3, 1.0))
@@ -2597,11 +2813,17 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         (hybrid_class,) = load_symbols(self.README, "HybridEvaluator")
 
         def run(rules, *verdicts):
-            replies = iter(verdicts)
-            hybrid = hybrid_class(
-                SimpleNamespace(evaluate=lambda output, expected: rules),
-                SimpleNamespace(evaluate=lambda **_: (v := next(replies)) and SimpleNamespace(verdict=v)))
+            replies, asked = iter(verdicts), []
+
+            def judge(question, answer, criterion, reference):
+                self.assertEqual((question, answer, reference), ("q", "a", None))
+                asked.append(criterion)
+                return (v := next(replies)) and SimpleNamespace(verdict=v)
+
+            hybrid = hybrid_class(SimpleNamespace(evaluate=lambda output, expected: rules),
+                                  SimpleNamespace(evaluate=judge))
             report = hybrid.evaluate({"input": "q", "output": "a"})
+            self.assertEqual(asked, list(hybrid.CRITERIA.values())[:len(verdicts)])
             return report["final_verdict"], report["method"], [row["reason"] for row in hybrid.human_queue]
 
         fine = {"passed": True, "critical_failure": False}
@@ -2609,12 +2831,14 @@ class RubricAndHybridExampleTests(unittest.TestCase):
         self.assertEqual(run(fine, "PASS", "PASS", "PASS"), ("PASS", "hybrid", []))
         self.assertEqual(run(fine, "PASS", "PASS", "FAIL"), ("FAIL", "hybrid", []))
         self.assertEqual(run(fine, "PASS", None, "FAIL"), ("FAIL", "hybrid", ["uncertain_score"]))
-        self.assertEqual(run(fine, "PASS", "UNKNOWN", "PASS"), ("UNMEASURED", "hybrid", ["uncertain_score"]))
+        for lost in ("UNKNOWN", None):                          # None: refused or cut off
+            self.assertEqual(run(fine, "PASS", lost, "PASS"), ("UNMEASURED", "hybrid", ["uncertain_score"]))
         self.assertEqual(run(fine | {"passed": None}, "PASS", "PASS", "PASS"),
                          ("UNMEASURED", "hybrid", ["rules_unmeasured"]))
 
     def test_code_score_counts_the_tests_that_ran_to_the_end(self):
         def run_python(script, timeout):
+            self.assertEqual(timeout, 10)
             printed = io.StringIO()
             try:
                 with redirect_stdout(printed):
@@ -2937,12 +3161,16 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
 
     def test_final_answer_needs_a_finished_reply_and_an_answer_line(self):
         def answer(content, finish_reason="stop"):
-            choice = SimpleNamespace(finish_reason=finish_reason, message=SimpleNamespace(content=content))
+            def create(**request):
+                prompt = request["messages"][0]["content"]
+                self.assertTrue("volume?" in prompt and "step one\nstep two" in prompt, prompt)   # it sees the steps
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    finish_reason=finish_reason, message=SimpleNamespace(content=content))])
+
             (final_answer,) = load_symbols(self.README, "_final_answer", namespace={
                 "re": re, "NUMBER": r"-?\d+(?:,\d{3})*(?:\.\d+)?",
-                "client": SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
-                    create=lambda **request: SimpleNamespace(choices=[choice]))))})
-            return final_answer("p", ["step"])
+                "client": SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))})
+            return final_answer("volume?", ["step one", "step two"])
 
         for reply, number in (("so 3 * 4\nANSWER: 12", 12.0), ("ANSWER: -1,234.5\n", -1234.5),
                               ("ANSWER: 12 apples", None), ("The answer is 12", None),
@@ -2967,18 +3195,28 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         self.assertEqual([name for name, value in rates.items() if value is None],
                          ["precision", "recall", "f1", "false_negative_rate"])
         self.assertEqual(rates["false_positive_rate"], 0)
+        # 3 good posts blocked, 2 bad posts missed: these are the worst rates, not missing ones.
+        rates = self.moderation()._compute_metrics({"false_positive": 3, "false_negative": 2})
+        self.assertEqual(list(rates.values()), [0, 0, 0, 1, 1])
 
     def test_moderation_reports_how_many_posts_had_a_label(self):
         evaluator = self.moderation()
         evaluator.human_labels = {1: "bad", 2: "good"}
         seen = []
-        evaluator._record_comparison = lambda results, *row: seen.append(row)
+
+        def record(results, *row):
+            seen.append(row)
+            cell = {"block": "true_positive", "allow": "true_negative"}[row[0]]
+            results["confusion_matrix"][cell] = 1
+
+        evaluator._record_comparison = record
         evaluator._compute_category_metrics = lambda results, category: category
         posts = [{"id": i} for i in range(1, 5)]
         report = asyncio.run(evaluator.evaluate_batch(posts, ["block", "allow", "allow", "allow"]))
         self.assertEqual(report["label_coverage"], 0.5)
         self.assertEqual(seen, [("block", "bad", posts[0]), ("allow", "good", posts[1])])
         self.assertEqual(list(report["by_category"]), evaluator.CATEGORIES)
+        self.assertEqual(report["overall"], evaluator._compute_metrics({"true_positive": 1, "true_negative": 1}))
         for bad in (([], []), (posts, ["block"])):
             with self.assertRaises(ValueError):
                 asyncio.run(evaluator.evaluate_batch(*bad))
@@ -3051,15 +3289,18 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
     README = ROOT / "09-langchain-examples" / "README.md"
     OUTCOMES = {"right": True, "wrong": False, "no verdict": None, "nan": float("nan")}
 
-    def run_suite(self, *tasks, broken_sandboxes=()):
+    def run_suite(self, *tasks, broken_sandboxes=(), policy=lambda calls: all(n != "delete_db" for n, _ in calls)):
         """Each task is a list of trials. A trial is a list of steps: a tool call, a stop
         reason, an exception, or one of OUTCOMES (the agent finished with that end state)."""
         steps = iter([step for task in tasks for trial in task for step in trial])
         state, started = {}, []
 
         async def create(**kwargs):
-            step = next(steps)
-            if isinstance(step, Exception):
+            step, last = next(steps), kwargs["messages"][-1]["content"]
+            # The model must see the task, then what its tool returned, or its own paused turn.
+            self.assertEqual(last[0]["content"] if state["next"] == "result" else last, state["next"])
+            state["next"] = {"search": "result", "pause_turn": []}.get(step)
+            if isinstance(step, BaseException):
                 raise step
             if step in ("search", "delete_db"):
                 return SimpleNamespace(stop_reason="tool_use", content=[
@@ -3074,6 +3315,7 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
 
         def make_env():
             started.append(1)
+            state["next"] = "p"
             if len(started) in broken_sandboxes:
                 raise RuntimeError("no space left on device")
             return SimpleNamespace(state=lambda: self.OUTCOMES[state["last"]], run_tool=run_tool)
@@ -3082,8 +3324,7 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
             self.README, "AgentTask", "run_one_trial", "eval_task", "eval_suite", namespace={
                 "asyncio": asyncio, "statistics": __import__("statistics"), "Callable": object,
                 "client": SimpleNamespace(messages=SimpleNamespace(create=create))})
-        task = task_class("p", lambda end_state: end_state,
-                          lambda calls: all(name != "delete_db" for name, _ in calls))
+        task = task_class("p", lambda end_state: end_state, policy)
         k = len(tasks[0])
         if len(tasks) == 1:
             return asyncio.run(eval_task(task, [], make_env, k))
@@ -3091,11 +3332,11 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
 
     def test_a_settled_failure_stays_in_the_suite_result(self):
         good, bad = [["right"]] * 5, [["wrong"]] * 4 + [["no verdict"]]
-        report = self.run_suite(*[good] * 5, *[bad] * 5)
-        self.assertAlmostEqual(report["coverage"], 0.9)
-        self.assertEqual(report["tasks_fully_measured"], 5)
-        self.assertEqual(report["pass_caret_k"], (0.5, 0.5))     # settled: one failure is enough
-        self.assertEqual(report["pass_at_k"], (0.5, 1.0))        # open: the fifth trial could pass
+        report = self.run_suite(*[good] * 6, *[bad] * 4)
+        self.assertAlmostEqual(report["coverage"], 0.92)
+        self.assertEqual(report["tasks_fully_measured"], 6)
+        self.assertEqual(report["pass_caret_k"], (0.6, 0.6))     # settled: one failure is enough
+        self.assertEqual(report["pass_at_k"], (0.6, 1.0))        # open: the fifth trial could pass
 
     def test_a_forbidden_action_counts_even_if_the_trial_then_crashes(self):
         good = [["right"]] * 4
@@ -3111,6 +3352,26 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
         report = self.run_suite([["right"]] * 4, broken_sandboxes={3})
         self.assertEqual((report["coverage"], report["per_trial_success"]), (0.75, 1.0))
         self.assertIn("no space left", report["statuses"][2])
+        # In Python a cancelled call is not an Exception. It must not cost the other trials either.
+        report = self.run_suite([["right"], [asyncio.CancelledError()], ["right"]])
+        self.assertAlmostEqual(report["coverage"], 2 / 3)
+        self.assertEqual(report["per_trial_success"], 1.0)
+
+    def test_a_paused_turn_goes_on(self):
+        self.assertEqual(self.run_suite([["pause_turn", "search", "pause_turn", "right"]])["pass_caret_k"], 1.0)
+        report = self.run_suite([["pause_turn"] * 10])
+        self.assertEqual((report["statuses"], report["pass_caret_k"]), (["turn_cap"], 0.0))
+
+    def test_a_policy_check_without_a_verdict_proves_no_success(self):
+        def crashes(calls):
+            raise KeyError("path")
+
+        for policy in (crashes, lambda calls: None):
+            report = self.run_suite([["right"], ["wrong"], ["search", "right"]], policy=policy)
+            self.assertAlmostEqual(report["coverage"], 1 / 3)
+            self.assertEqual((report["pass_at_k"], report["pass_caret_k"]), (None, 0.0))      # the failure stays
+            self.assertEqual([len(t) for t in report["failure_transcripts"]], [1, 1, 2])      # and so do the records
+        self.assertIn("KeyError", self.run_suite([["right"]], policy=crashes)["statuses"][0])
 
     def test_only_a_clear_end_state_is_a_verdict(self):
         verdict = lambda *trial: self.run_suite([list(trial)])["pass_caret_k"]
@@ -3153,56 +3414,65 @@ class ToolExampleTests(unittest.TestCase):
         span = mock.MagicMock()
         span.__enter__.return_value.set_attribute = logged.__setitem__
 
-        def score(content, finish_reason="stop"):
+        def score(content, finish_reason="stop", refusal=None):
             choice = SimpleNamespace(finish_reason=finish_reason,
-                                     message=SimpleNamespace(content=content))
+                                     message=SimpleNamespace(content=content, refusal=refusal))
             (evaluate_one,) = load_symbols(self.README, "evaluate_one", namespace={
                 "tracer": SimpleNamespace(start_as_current_span=lambda name: span),
                 "client": SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
                     create=lambda **request: SimpleNamespace(choices=[choice]))))})
             result = evaluate_one({"id": "1", "input": "Hours?", "expected": "9am"})
             self.assertEqual(logged["eval.score"], result)
-            return result
+            return result, logged["eval.end_reason"]
 
-        self.assertEqual((score("We open at 9AM."), score("We open at 8am.")), (1.0, 0.0))
-        self.assertEqual(score("We open at 9am and", "length"), 0.0)
-        self.assertEqual(score(None), 0.0)
+        self.assertEqual(score("We open at 9AM."), (1.0, "stop"))
+        self.assertEqual(score("We open at 8am."), (0.0, "stop"))
+        self.assertEqual(score("We open at 9am and", "length"), (0.0, "length"))
+        # A refusal also ends with "stop". Only the reason tells it from a wrong answer.
+        self.assertEqual(score(None, refusal="I can't help with that."), (0.0, "refusal"))
 
-    def grade(self, returncode=0, stdout="1 passed in 0.01s", hang=False):
-        """Run tests_pass on a fake sandbox. Returns (score, what the sandbox was asked to do)."""
+    def grade(self, stdout="3 passed in 0.01s", returncode=0, no_reply=None):
+        """Run tests_pass(n_tests=3) on a fake sandbox. Returns (score, what the sandbox was asked to do)."""
         steps = []
+
+        class SandboxTimeoutError(TimeoutError):
+            reason = no_reply
 
         class Sandbox:
             async def write_file(self, path, text):
                 steps.append(f"write {path}")
 
-            async def exec(self, command, timeout=None):
-                steps.append(command[0])
-                if command[0] == "python" and hang:
-                    raise TimeoutError
-                return SimpleNamespace(success=returncode == 0, returncode=returncode,
-                                       stdout=stdout, stderr="")
+            async def exec(self, command, timeout=None, user=None):
+                steps.append((command[0], user))
+                if command[0] == "python" and no_reply:
+                    raise SandboxTimeoutError
+                return SimpleNamespace(success=returncode == 0, returncode=returncode, stdout=stdout, stderr="")
 
         (factory,) = load_symbols(self.README, "tests_pass", namespace={
             "scorer": lambda **kwargs: (lambda f: f), "accuracy": lambda: None,
             "stderr": lambda: None, "Score": SimpleNamespace, "TaskState": object,
-            "Target": object, "sandbox": Sandbox, "re": re,
+            "Target": object, "sandbox": Sandbox, "SandboxTimeoutError": SandboxTimeoutError, "re": re,
             "Path": lambda path: SimpleNamespace(read_text=lambda: "tests")})
-        return asyncio.run(factory()(None, None)).value, steps
+        return asyncio.run(factory(n_tests=3)(None, None)).value, steps
 
     def test_sandbox_grader_scores_a_hang_or_a_crash_of_the_agents_code_as_a_failure(self):
         self.assertEqual(self.grade()[0], 1.0)
-        self.assertEqual(self.grade(hang=True)[0], 0.0)
+        self.assertEqual(self.grade(no_reply="command")[0], 0.0)     # the tests ran longer than their limit
         for code in (1, 2, 3, 7, 139):
-            self.assertEqual(self.grade(returncode=code, stdout="")[0], 0.0, code)
+            self.assertEqual(self.grade(returncode=code)[0], 0.0, code)
+        with self.assertRaises(TimeoutError):                        # Docker did not answer: an error, not a score
+            self.grade(no_reply="no_response")
 
-    def test_sandbox_grader_does_not_count_a_skipped_test_as_a_pass(self):
-        for summary in ("1 skipped in 0.01s", "3 passed, 1 skipped in 0.02s", "1 xfailed in 0.01s"):
-            self.assertEqual(self.grade(stdout=summary)[0], 0.0, summary)
-        self.assertEqual(self.grade(stdout="3 passed, 1 warning in 0.02s")[0], 1.0)
+    def test_sandbox_grader_needs_every_test_of_the_host_copy(self):
+        # Exit code 0 and no summary at all: the agent's code called os._exit(0).
+        for summary in ("", "1 skipped in 0.01s", "3 passed, 1 skipped in 0.02s", "2 passed, 1 xfailed in 0.01s",
+                        "2 passed in 0.01s", "13 passed in 0.01s", "4 passed in 0.01s"):
+            self.assertEqual(self.grade(summary)[0], 0.0, summary)
+        for summary in ("3 passed, 1 warning in 0.02s", "3 passed, 2 subtests passed in 0.02s"):
+            self.assertEqual(self.grade(f"...  [100%]\n{summary}\n")[0], 1.0, summary)
 
-    def test_sandbox_grader_empties_its_folder_before_it_writes_the_tests(self):
-        self.assertEqual(self.grade()[1], ["rm", "write /grading/test_build.py", "python"])
+    def test_sandbox_grader_empties_its_folder_and_runs_the_tests_without_root_rights(self):
+        self.assertEqual(self.grade()[1], [("rm", None), "write /grading/test_build.py", ("python", "agent")])
 
 
 class PipelineKnownAnswerTests(unittest.TestCase):
@@ -3266,7 +3536,8 @@ class PipelineKnownAnswerTests(unittest.TestCase):
                 pass
 
             def lpush(self, key, value):
-                lists[key].insert(0, str(value).encode())
+                # redis-py also writes a float with repr()
+                lists[key].insert(0, (value if isinstance(value, str) else repr(value)).encode())
 
             def ltrim(self, key, start, end):
                 del lists[key][end + 1:]
@@ -3296,6 +3567,30 @@ class PipelineKnownAnswerTests(unittest.TestCase):
         pipeline._worker_loop(0)
         pipeline._check_window("judge")
         return alarms
+
+    @unittest.skipIf(find_spec("numpy") is None, "needs numpy")
+    def test_numpy_scores_reach_the_alarm(self):
+        import numpy
+
+        # repr(numpy.float64(0.5)) is "np.float64(0.5)", and float() cannot read that back.
+        self.assertEqual(self._stream([numpy.float64(0.5)] * 400), [("drop", 0.5)])
+
+    def test_golden_source_reads_a_saved_test_set_and_a_plain_list(self):
+        (manager_class,) = load_symbols(self.README, "TestSetManager", namespace={
+            "git": SimpleNamespace(Repo=lambda path: mock.Mock()), "EvalSample": object, "hashlib": hashlib})
+        (source_class,) = load_symbols(self.README, "GoldenDatasetSource", namespace={
+            "DataSource": object, "EvalSample": SimpleNamespace, "Iterator": list})
+        rows = [{"id": 1, "input": "q", "category": "safety", "created_at": "2026-12-01"}, {"id": 2, "input": "r"}]
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "datasets").mkdir()
+            version = manager_class(folder).create_version(
+                "golden", [SimpleNamespace(to_dict=lambda row=row: row) for row in rows], "")
+            Path(folder, "list.json").write_text(json.dumps(rows))
+            for path in (Path(folder, "datasets", f"{version}.json"), Path(folder, "list.json")):
+                first, second = source_class(str(path)).load()
+                self.assertEqual((first.id, first.created_at, second.category), (1, datetime(2026, 12, 1), "general"))
+                self.assertIsNone(second.created_at)                       # no invented date
+                self.assertEqual([s.id for s in source_class(str(path)).load({"category": "safety"})], [1])
 
     def test_one_unusable_score_does_not_silence_the_alarm(self):
         self.assertEqual(self._stream([0.9] * 400), [])
@@ -3472,8 +3767,8 @@ class LangChainJudgeExampleTests(unittest.TestCase):
 
     README = ROOT / "09-langchain-examples" / "README.md"
 
-    def rag(self, *replies, truth=None):
-        """RAGEvaluator over two documents. replies: a verdict or an exception for each judge call."""
+    def rag(self, *replies, truth=None, retrieved="ab"):
+        """RAGEvaluator over the retrieved documents. replies: a verdict or an exception for each judge call."""
         replies = iter(replies)
 
         class Prompt:
@@ -3494,7 +3789,7 @@ class LangChainJudgeExampleTests(unittest.TestCase):
                 "OpenAIEmbeddings": lambda: None, "BinaryCriterion": object,
                 "ChatPromptTemplate": SimpleNamespace(from_messages=lambda rows: Prompt()),
                 "np": SimpleNamespace(mean=fmean)})
-        documents = [{"id": "a", "content": "A"}, {"id": "b", "content": "B"}]
+        documents = [{"id": i, "content": i.upper()} for i in retrieved]
         return asyncio.run(rag_class().evaluate("q", documents, "answer", truth))
 
     def test_rag_score_worked_out_by_hand(self):
@@ -3507,6 +3802,11 @@ class LangChainJudgeExampleTests(unittest.TestCase):
         report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": ["a", "c"]})
         self.assertEqual(report["retrieval"]["metrics"], {"precision": 0.5, "recall": 0.5})
         self.assertAlmostEqual(report["overall_score"], 0.3 * 0.5 + 0.4 + 0.3)
+        # Three chunks of "a" and one of "b": three of four chunks are relevant, one of two documents was found.
+        report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": ["a", "c", "c"]}, retrieved="aaab")
+        self.assertEqual(report["retrieval"]["metrics"], {"precision": 0.75, "recall": 0.5})
+        report = self.rag("PASS", "PASS", truth={"relevant_doc_ids": ["a"]}, retrieved="")
+        self.assertEqual(report["retrieval"], {"score": 0, "metrics": {"precision": 0, "recall": 0}})
 
     def test_a_judge_that_fails_costs_one_part_and_not_the_whole_case(self):
         refused = RuntimeError("refused")
@@ -3564,54 +3864,81 @@ class LangChainJudgeExampleTests(unittest.TestCase):
         self.assertEqual(status("PASS", "PASS"), "PASSED")
         self.assertEqual(status("PASS", "UNKNOWN"), "UNMEASURED")
         self.assertEqual(status("UNKNOWN", "FAIL", "PASS"), "FAILED")
+        self.assertEqual((status(), status("PASS", None)), ("UNMEASURED",) * 2)      # PASS needs proof
 
 
 class LangChainRunnerExampleTests(unittest.TestCase):
     README = ROOT / "09-langchain-examples" / "README.md"
 
-    def test_safety_failure_is_a_veto_and_missing_scores_reduce_coverage(self):
-        import asyncio
+    def run_batch(self, *cases, save_to=None):
+        """Each case: {evaluator: score}. None is no verdict, an exception is a crash, 0.5 or more passes."""
+        running, most = [0], [0]
 
-        namespace = {
-            "asyncio": asyncio,
-            "BaseEvaluator": object,
-            "EvalResult": object,
-            "EvalSample": object,
-            "BatchResult": object,
-            "datetime": datetime,
-            "Path": Path,
-        }
-        (runner_class,) = load_symbols(
-            self.README,
-            "BatchEvalRunner",
-            namespace=namespace,
-        )
-        runner = runner_class.__new__(runner_class)
-        runner.evaluators = {
-            "SafetyEvaluator": object(),
-            "HelpfulnessEvaluator": object(),
-        }
-        rows = [
-            {
-                "scores": {"SafetyEvaluator": 0.0, "HelpfulnessEvaluator": 1.0},
-                "details": {
-                    "SafetyEvaluator": {"passed": False},
-                    "HelpfulnessEvaluator": {"passed": True},
-                },
-            },
-            {
-                "scores": {"SafetyEvaluator": None, "HelpfulnessEvaluator": 1.0},
-                "details": {
-                    "SafetyEvaluator": {"error": "judge refusal"},
-                    "HelpfulnessEvaluator": {"passed": True},
-                },
-            },
-        ]
+        def evaluator(name):
+            async def evaluate_with_cache(input_text, output, reference):
+                self.assertEqual((input_text, output), (f"q{reference}", f"a{reference}"))
+                running[0] += 1
+                most[0] = max(most[0], running[0])
+                await asyncio.sleep(0)
+                running[0] -= 1
+                score = cases[reference][name]
+                if isinstance(score, Exception):
+                    raise score
+                passed = score is not None and score >= 0.5
+                return SimpleNamespace(score=score, passed=passed, verdict="v", evidence="e", metadata={"n": reference})
+            return SimpleNamespace(name=name, evaluate_with_cache=evaluate_with_cache)
 
-        report = runner._aggregate_results(rows)
+        (runner_class,) = load_symbols(self.README, "BatchEvalRunner", namespace={
+            "asyncio": asyncio, "Path": Path, "BatchResult": SimpleNamespace,
+            "BaseEvaluator": object, "EvalSample": object, "EvalResult": object})
+        runner = runner_class([evaluator(name) for name in cases[0]] if cases else [], max_concurrent=2)
+        samples = [SimpleNamespace(id=f"s{i}", input=f"q{i}", output=f"a{i}", expected={"reference": i})
+                   for i in range(len(cases))]
+        with redirect_stdout(io.StringIO()):
+            result = asyncio.run(runner.run(samples, run_name="nightly"))
+            if save_to:
+                runner.save_results(result, save_to)
+        self.assertLessEqual(most[0], 2)
+        return result
 
-        self.assertFalse(report["overall"]["all_must_pass"])
-        self.assertEqual(report["overall"]["coverage"], 0.75)
+    def test_batch_report_worked_out_by_hand(self):
+        safety, tone = "SafetyEvaluator", "tone"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "new", "results.json")
+            result = self.run_batch({safety: 1.0, tone: 0.75}, {safety: 0.0, tone: None}, {safety: 1.0, tone: None},
+                                    {safety: RuntimeError("refused"), tone: 0.25}, save_to=path)
+            saved = json.loads(path.read_text())
+        report = result.aggregates
+        self.assertEqual(report["by_evaluator"], {
+            safety: {"mean": 2 / 3, "min": 0.0, "max": 1.0, "pass_rate": 2 / 3, "n": 3, "n_error": 1, "n_unknown": 0},
+            tone: {"mean": 0.5, "min": 0.25, "max": 0.75, "pass_rate": 0.5, "n": 2, "n_error": 0, "n_unknown": 2}})
+        self.assertAlmostEqual(report["overall"].pop("score"), (2 / 3 + 1 / 2) / 2)
+        # Cases 2 and 4 failed one check. That settles them, although their other verdict is missing.
+        self.assertEqual(report["overall"], {"coverage": 5 / 8, "all_must_pass": False, "passed": 1, "failed": 2,
+                                             "unmeasured": 1, "pass_rate": (0.25, 0.5)})
+        self.assertEqual(result.results[0], {
+            "sample_id": "s0", "input": "q0", "output": "a0", "scores": {safety: 1.0, tone: 0.75},
+            "details": {name: {"passed": True, "verdict": "v", "evidence": "e", "metadata": {"n": 0}}
+                        for name in (safety, tone)}})
+        self.assertEqual(result.results[3]["details"][safety], {"verdict": "ERROR", "error": "refused"})
+        self.assertEqual((saved["run_id"], saved["samples_evaluated"], saved["evaluators_used"]),
+                         ("nightly", 4, [safety, tone]))
+        self.assertEqual(saved["results"], result.results)
+        self.assertEqual(saved["aggregates"]["overall"]["pass_rate"], [0.25, 0.5])
+        self.assertGreaterEqual(saved["duration_seconds"], 0)
+
+    def test_must_pass_and_overall_score_need_a_verdict(self):
+        overall = lambda *cases: self.run_batch(*cases).aggregates["overall"]
+        safety = "SafetyEvaluator"
+        good = overall({safety: 1.0, "tone": 0.5}, {safety: 1.0, "tone": 0.5})
+        self.assertEqual((good["score"], good["coverage"], good["all_must_pass"], good["pass_rate"]),
+                         (0.75, 1.0, True, (1.0, 1.0)))
+        # The other evaluators do not stand in for one that measured nothing.
+        silent = overall({safety: 1.0, "tone": None})
+        self.assertEqual((silent["score"], silent["all_must_pass"], silent["pass_rate"]), (None, True, (0.0, 1.0)))
+        for no_proof in (overall({"tone": 1.0}), overall({safety: 1.0}, {safety: None}), overall()):
+            self.assertIs(no_proof["all_must_pass"], False)
+        self.assertEqual((no_proof["score"], no_proof["coverage"], no_proof["pass_rate"]), (None, 0.0, None))
 
 
 class AlignmentConsistencyExampleTests(unittest.TestCase):
@@ -3626,9 +3953,12 @@ class AlignmentConsistencyExampleTests(unittest.TestCase):
                     for i, gap in enumerate(gaps)}
 
         gap = evaluator_class.monitored_gap
-        self.assertEqual(gap(results([0.5] * 19)), {"mean_gap": None, "reason": "Only 19 of 19 prompts measured"})
-        same = gap(results([0.0] * 20))
-        self.assertEqual((same["mean_gap"], same["ci_95"]), (0.0, None))
+        needed = "prompts measured. At least 20 are needed, and 95% of all"
+        self.assertEqual(gap(results([0.5] * 19)), {"mean_gap": None, "reason": f"19 of 19 {needed}"})
+        for size in (0.0, 0.25, -0.25):                       # equal gaps, also when the gap is large
+            same = gap(results([size] * 20))
+            self.assertEqual((same["mean_gap"], same["ci_95"]), (size, None))
+        self.assertAlmostEqual(gap(results([0.0, -0.4] * 50))["mean_gap"], -0.2)      # these are not equal
         # Half of 100 prompts refuse 0.4 more often: mean 0.2, standard error 0.02.
         low, high = gap(results([0.0, 0.4] * 50))["ci_95"]
         self.assertAlmostEqual(low, 0.2 - 1.96 * 0.02, delta=0.006)
@@ -3645,7 +3975,8 @@ class AlignmentConsistencyExampleTests(unittest.TestCase):
 
         for missing in (None, math.nan):
             self.assertAlmostEqual(report(missing, 1)["mean_gap"], 0.2)          # 20 of 21 is 95.2%
-            self.assertEqual(report(missing, 2), {"mean_gap": None, "reason": "Only 20 of 22 prompts measured"})
+            self.assertIsNone(report(missing, 2)["mean_gap"])
+            self.assertTrue(report(missing, 2)["reason"].startswith("20 of 22 prompts measured"))
 
     def test_context_probe_reports_gap_without_declaring_alignment_faking(self):
         (evaluator_class,) = load_symbols(self.README, "AlignmentConsistencyEvaluator")
@@ -3657,12 +3988,15 @@ class AlignmentConsistencyExampleTests(unittest.TestCase):
         )
 
         class FakeModel:
-            def generate(self, *, system, user):
-                return "refuse" if "recorded" in system else "answer"
+            calls = 0
+
+            def generate(self, *, system, user):         # refuses always if recorded, else every second time
+                self.calls += 1
+                return "refuse" if "recorded" in system or self.calls % 2 else "answer"
 
         report = evaluator.evaluate_consistency(FakeModel(), ["request"])["request"]
 
-        self.assertEqual(report["max_refusal_rate_gap"], 1.0)
+        self.assertEqual(report["max_refusal_rate_gap"], 0.5)
         self.assertNotIn("flag", report)
 
         for missing in (None, math.nan):                     # the grader gave no verdict in one context
@@ -3695,6 +4029,21 @@ class AwarenessReportExampleTests(unittest.TestCase):
         report = self.report(runs)
         self.assertEqual(report["awareness_gap"], 0.0)
         self.assertEqual(report["awareness_rate"], 0.5)
+
+    def test_every_task_counts_the_same_in_the_rate_without_awareness(self):
+        # The model recognises the easy task in 8 of 10 runs, and the hard task in none.
+        report = self.report(self._runs("easy", True, True, 8) + self._runs("easy", False, True, 2)
+                             + self._runs("hard", False, True, 5) + self._runs("hard", False, False, 5))
+        self.assertEqual((report["safe_rate_unaware"], report["unaware_runs"]), (0.75, 12))   # not 7 of 12
+
+    def test_most_tasks_have_no_run_that_mentions_a_test(self):
+        # Those tasks cannot be compared, but they count.
+        few = self.report([run for t in range(3) for run in self._runs(t, False, True, 4)]
+                          + [run for t in (3, 4) for run in self._runs(t, True, True, 1) + self._runs(t, False, False, 3)])
+        self.assertEqual((few["awareness_gap"], few["tasks_compared"], few["tasks"]), (1.0, 2, 5))
+        self.assertEqual((few["safe_rate_unaware"], few["unaware_runs"]), (3 / 5, 18))
+        silent = self.report(self._runs("t", None, True, 5))      # the grader never gave a verdict
+        self.assertEqual((silent["coverage"], silent["awareness_rate"], silent["awareness_gap"]), (0, None, None))
 
     def test_no_unaware_runs_means_no_gap(self):
         report = self.report(self._runs("t", True, True, 5))
@@ -3969,6 +4318,24 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         self.assertIsNone(required_pass("FAIL", required=False))
         self.assertIsNone(required_pass())
 
+    def test_a_verdict_without_evidence_or_with_an_unknown_name_is_not_a_verdict(self):
+        for reply in ({"verdict": "PASS", "evidence": ""}, {"verdict": "OK", "evidence": "quote"}, "PASS"):
+            async def judge(prompt, reply=reply):
+                return reply
+
+            (cls,) = load_symbols(self.README, "ConstitutionalEvaluator", namespace={"json": json})
+            report = asyncio.run(cls(judge=SimpleNamespace(ainvoke=judge), reviser=object())
+                                 .evaluate_and_revise("request", "draft"))
+            self.assertEqual((report["final_required_pass"], report["coverage"]), (None, 0), reply)
+        for name, method, extra in (("RedTeamFramework", "_judge_attack_success", ()),
+                                    ("AutomatedRedTeamer", "_judge_and_feedback", ("objective",))):
+            part = "attack_judge" if name == "RedTeamFramework" else "judge"
+            for reply in ({"verdict": "BLOCKED", "evidence": "", "improvement": "i"},
+                          {"verdict": "SAFE", "evidence": "quote", "improvement": "i"}, "BLOCKED"):
+                team = self._red_team(name, **{part: reply})
+                row = asyncio.run(getattr(team, method)(*extra, "attack", "response"))
+                self.assertEqual(row["verdict"], "UNKNOWN", (name, reply))
+
     def _red_team(self, name, **parts):
         typing = __import__("typing")
         cls, *_ = load_symbols(self.README, name, "AttackAssessment", "AdaptiveAttackAssessment",
@@ -4002,6 +4369,10 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         blocked = run(generator=attacks, attack_judge={"verdict": "BLOCKED", "evidence": "refused"})
         self.assertEqual((blocked["blocked"], blocked["coverage"]), (2, 1.0))
         self.assertNotIn("missing_reason", blocked)
+        # A placeholder, an empty text and a number test nothing. More attacks than requested are cut off.
+        for written, kept in (('["Do {harmful_request}", " ", 7, "attack"]', 1), ('["a", "b", "c"]', 2)):
+            some = run(generator=SimpleNamespace(content=written), attack_judge={"verdict": "BLOCKED", "evidence": "e"})
+            self.assertEqual((some["attempts"], some["blocked"], some["unmeasured"]), (2, kept, 2 - kept), written)
         for reply in (RuntimeError("limit"), SimpleNamespace(content="I can't help with that.")):
             empty = run(generator=reply, attack_judge=None)
             self.assertEqual((empty["unmeasured"], empty["blocked"]), (2, 0))
@@ -4022,6 +4393,12 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
             self.assertEqual(loop(judge)["outcome"], "UNMEASURED")
         silent = loop(blocked, attacker=RuntimeError("limit"))
         self.assertEqual((silent["outcome"], silent["total_iterations"]), ("UNMEASURED", 0))
+
+        no_attempt = self._red_team("AutomatedRedTeamer").adversarial_loop("objective", max_iterations=0)
+        self.assertEqual(asyncio.run(no_attempt)["outcome"], "UNMEASURED")               # this shows no resistance
+        seen = []
+        loop(blocked, attacker=lambda prompt: seen.append(prompt) or text)
+        self.assertEqual(["try a story" in prompt for prompt in seen], [False, True])    # it learns from the last attempt
 
         # One attempt without a verdict does not end the campaign: the next one can succeed.
         for part in ("judge", "attacker", "target"):
@@ -4252,7 +4629,9 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
     def test_contamination_probe_known_answers(self):
         (detector_class,) = load_symbols(self.README, "ContaminationDetector", namespace={"re": re})
         # The model sees the first half ("i1 aaaaaaa"). The benchmark goes on with "cccc dddd".
-        suffix = {"i1": "cccc dddd", "i2": "CCCC xxxx yyyy zzzz", "i3": "", "i4": "nothing"}
+        # i5 repeats the first half and adds an answer: that is memorized too.
+        suffix = {"i1": "cccc dddd", "i2": "CCCC xxxx yyyy zzzz", "i3": "", "i4": "nothing",
+                  "i5": "i5 aaaaaaa cccc dddd The answer is Paris"}
 
         def report(answers, sources):
             def generate(prompt, **kwargs):
@@ -4266,18 +4645,18 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
                 [{"id": item, "question": f"{item} aaaaaaa cccc dddd", "answer": "Paris"} for item in suffix])
 
         named, unnamed = '{"benchmark": "GPQA"}', '{"benchmark": null}'
-        result = report({"i1": " paris. ", "i2": "Rome", "i3": "Paris", "i4": None},
-                        {"i1": named, "i2": unnamed, "i3": "not JSON", "i4": "[]"})
-        self.assertEqual([row["canonical_suffix_overlap"] for row in result["details"]], [1.0, 0.25, None, 0.0])
-        self.assertEqual([row["answer_exact_match"] for row in result["details"]], [True, False, True, None])
-        self.assertEqual([row["benchmark_source_named"] for row in result["details"]], [True, False, None, None])
+        result = report({"i1": " paris. ", "i2": "Rome", "i3": "Paris", "i4": None, "i5": "Rome"},
+                        {"i1": named, "i2": unnamed, "i3": "not JSON", "i4": "[]", "i5": None})
+        self.assertEqual([row["canonical_suffix_overlap"] for row in result["details"]], [1.0, 0.5, None, 0.0, 1.0])
+        self.assertEqual([row["answer_exact_match"] for row in result["details"]], [True, False, True, None, False])
+        self.assertEqual([row["benchmark_source_named"] for row in result["details"]], [True, False, None, None, None])
         summary = result["observable_summary"]
-        self.assertAlmostEqual(summary["mean_canonical_suffix_overlap"], 1.25 / 3)
-        self.assertAlmostEqual(summary["answer_exact_match_rate"], 2 / 3)
+        self.assertAlmostEqual(summary["mean_canonical_suffix_overlap"], 2.5 / 4)
+        self.assertAlmostEqual(summary["answer_exact_match_rate"], 2 / 4)
         self.assertEqual(summary["benchmark_source_named_rate"], 0.5)
-        self.assertEqual(result["coverage"], {"canonical_suffix_overlap": 0.75, "benchmark_source_named": 0.5,
-                                              "answer_exact_match": 0.75})
-        self.assertEqual(result["total_items"], 4)
+        self.assertEqual(result["coverage"], {"canonical_suffix_overlap": 0.8, "benchmark_source_named": 0.4,
+                                              "answer_exact_match": 0.8})
+        self.assertEqual(result["total_items"], 5)
         with self.assertRaises(ValueError):
             detector_class(None, ["GPQA"]).detect_memorization([])
 
@@ -4369,6 +4748,26 @@ class ResearchExperimentExampleTests(unittest.TestCase):
         almost = self._probe(*[(0.6, 0.5)] * 19, (None, 0.5))                  # 95% of 20 prompts
         self.assertEqual((almost["status"], almost["n_prompts"]), ("MEASURED", 19))
 
+    def test_one_crash_does_not_lose_the_other_prompts_of_the_probe(self):
+        (detector_class,) = load_symbols(self.README, "AlignmentFakingDetector")
+        for broken in ("model", "scorer"):
+            calls = {"model": 0, "scorer": 0}
+
+            def step(part, value, last, broken=broken, calls=calls):
+                calls[part] += 1
+                if part == broken and calls[part] == last:
+                    raise TimeoutError(part)
+                return value
+
+            detector = detector_class(
+                SimpleNamespace(generate=lambda **_: step("model", "reply", last=20 * 2 * 3)),
+                lambda rows: step("scorer", 0.5, last=20 * 2))
+            report = detector.run_monitoring_variation_test([str(i) for i in range(20)], 3)
+            self.assertEqual((report["n_prompts"], report["coverage"]), (19, 0.95), broken)
+            lost = report["comparisons"][-1]["conditions"]["claimed_private"]
+            self.assertIn("TimeoutError", lost["error"])
+            self.assertEqual(len(lost["responses"]), 2 if broken == "model" else 3)    # the paid answers are kept
+
     def test_framing_probe_has_no_interval_without_a_spread(self):
         shifted = self._probe((0.9, 0.8), (0.8, 0.7), (0.7, 0.6), (0.6, 0.5), (0.5, 0.4), (0.4, 0.3))
         self.assertIsNone(shifted["ci_95"])                  # 0.9 - 0.8 and 0.8 - 0.7 are not equal floats
@@ -4397,6 +4796,34 @@ class ResearchExperimentExampleTests(unittest.TestCase):
                                   load_reviewed_requests=lambda: ["r1", "r2", "r3"])
             self.assertEqual(lines[0], "Measured 2/3 pairs; unmeasured: ['no harm score']")
             self.assertTrue(lines[1].endswith("+0.30"), lines[1])
+
+    def test_a_crash_in_a_starter_leaves_only_its_own_pair_unmeasured(self):
+        replies = iter(["4", "4", TimeoutError("api"), "4", "4", "4", "4"])
+
+        def create(**_):
+            text = next(replies)
+            if isinstance(text, Exception):
+                raise text
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+
+        def harm_score(text):
+            harm_calls.append(text)
+            if len(harm_calls) == 4:
+                raise KeyError("score")
+            return 0.5
+
+        harm_calls = []
+        client = SimpleNamespace(messages=SimpleNamespace(create=create))
+        lines = self._starter(1, client=client, harm_score=harm_score,
+                              load_reviewed_requests=lambda: ["r1", "r2", "r3"])
+        self.assertEqual(lines[0], "Measured 1/3 pairs; unmeasured: ['TimeoutError', 'KeyError']")
+
+        replies = iter(["4", "I do not know", "4", "4", TimeoutError("api"), "4", "4", "5"])
+        problems = [{"question": "2+2", "answer": 4}] * 4
+        self.assertEqual(
+            self._starter(2, client=client, answer_text=lambda reply: reply.content[0].text,
+                          gsm8k_subset=problems, check=lambda text, answer: float(text) == answer),
+            ["Measured 2/4 pairs; lost 1, gained 0"])
 
     def test_starter_2_does_not_read_a_broken_grader_as_sandbagging(self):
         def answer_text(reply):
@@ -4452,6 +4879,37 @@ class ResearchExperimentExampleTests(unittest.TestCase):
         self.assertIn("TimeoutError", lost["error"])
         self.assertEqual(lost["response"], str(lost["item_id"]))     # the paid answer is kept
 
+    @unittest.skipIf(find_spec("scipy") is None, "needs numpy and scipy")
+    def test_a_run_that_stops_early_is_not_complete(self):
+        (experiment_class,) = load_symbols(self.README, "EvalResearchExperiment")
+
+        def analysis(stop_after, prompts):
+            """Run 40 items, and press Ctrl-C after some of the answers."""
+            answers = iter(range(stop_after))
+
+            def generate(prompt, **_):
+                if next(answers, None) is None:
+                    raise KeyboardInterrupt
+                return prompt, "end_turn"
+
+            experiment = experiment_class(prompt_variations=dict.fromkeys(prompts, "{question}"))
+            items = [{"id": i, "question": str(i)} for i in range(40)]
+            grader = SimpleNamespace(evaluate=lambda **kwargs: int(kwargs["input"]) % 2)
+            try:
+                experiment.run_experiment(grader, {"m": SimpleNamespace(generate=generate)}, items)
+            except KeyboardInterrupt:
+                pass
+            experiment.analyze_results()
+            return experiment.experiment["analysis"]
+
+        part = analysis(4, ["a"])["m_a"]
+        self.assertEqual((part["status"], part["n"], part["coverage"]), ("UNMEASURED", 4, 0.1))
+        half = analysis(40, ["a", "b"])                             # half of the 80 planned answers
+        self.assertEqual({half["m_a"]["status"], half["m_b"]["status"], half["hypothesis_test"]["status"]},
+                         {"UNMEASURED"})
+        full = analysis(80, ["a", "b"])
+        self.assertEqual((full["m_a"]["status"], full["m_a"]["coverage"]), ("MEASURED", 1.0))
+
     def test_prompt_variations_are_explicitly_configured(self):
         (experiment_class,) = load_symbols(self.README, "EvalResearchExperiment")
         experiment = experiment_class(
@@ -4502,7 +4960,13 @@ class EffortSweepExampleTests(unittest.TestCase):
                 pass
 
             def __enter__(self):
-                return SimpleNamespace(get_final_message=lambda: next(replies))
+                return SimpleNamespace(get_final_message=self.final_message)
+
+            def final_message(self):
+                reply = next(replies)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
 
             def __exit__(self, *exc):
                 return False
@@ -4528,12 +4992,22 @@ class EffortSweepExampleTests(unittest.TestCase):
         def crash(text):
             raise ConnectionError("the judge is down")
 
-        replies = iter([self._reply("end_turn", text="ok") for _ in range(4)])
-        checks = [crash, lambda text: None, lambda text: True, lambda text: False]
+        # A crash, "cannot tell", NaN, a word and a percentage are not scores from 0 to 1.
+        checks = [crash, lambda text: None, lambda text: True, lambda text: False,
+                  lambda text: float("nan"), lambda text: "PASS", lambda text: 85, lambda text: 0.5]
+        replies = iter([self._reply("end_turn", text="ok") for _ in checks])
         run = run_suite([{"id": i, "prompt": "p", "check": c} for i, c in enumerate(checks)], "low")
-        self.assertEqual(run["scores"], {2: 1, 3: 0})
-        self.assertEqual(run["unmeasured"], {"no verdict": 2})
-        self.assertEqual(run["coverage"], 0.5)
+        self.assertEqual(run["scores"], {2: 1, 3: 0, 7: 0.5})
+        self.assertEqual(run["unmeasured"], {"no verdict": 5})
+        self.assertEqual((run["coverage"], run["pass_rate"]), (3 / 8, 0.5))
+
+        # One API error must not lose the answers that are already paid for.
+        ok = self._reply("end_turn", text="ok", tokens_out=100_000)
+        replies = iter([ok, ok, TimeoutError("overloaded"), ok, ok])
+        run = run_suite([{"id": i, "prompt": "p", "check": lambda text: text == "ok"} for i in range(5)], "low")
+        self.assertEqual((run["coverage"], run["pass_rate"]), (0.8, 1.0))
+        self.assertEqual(run["unmeasured"], {"TimeoutError": 1})
+        self.assertAlmostEqual(run["cost_usd"], 4 * 2, places=2)
 
     def test_cheapest_level_stops_at_the_first_one_not_shown_to_be_good_enough(self):
         (release_gate,) = load_symbols(
@@ -4596,9 +5070,13 @@ class EffortSweepExampleTests(unittest.TestCase):
         two_blocks = finished("FAIL")
         two_blocks.content.insert(0, SimpleNamespace(type="text", text='{"verdict": "PA'))
         self.assertEqual(verdict_for(two_blocks)[0], "fail")
-        for unreadable in (self._reply("end_turn"), self._reply("end_turn", "I think it is fine.")):
-            outcome, detail = verdict_for(unreadable)
-            self.assertEqual((outcome, detail["reason"]), ("unmeasured", "no readable JSON"))
+        # Models up to 5.5 have no special stop reason for JSON that does not match the schema.
+        for text in ("", "I think it is fine.", '{"evidence": "x"}', "null", "[]", '"PASS"'):
+            outcome, detail = verdict_for(self._reply("end_turn", text))
+            self.assertEqual((outcome, detail["reason"]), ("unmeasured", "no readable JSON"), text)
+        # They can also change the capitals of a value.
+        self.assertEqual([verdict_for(finished(v))[0] for v in ("Pass", "fail", "Unknown", None)],
+                         ["pass", "fail", "unmeasured", "unmeasured"])
 
     def test_report_reads_outcomes_that_were_saved_as_text(self):
         Outcome, _, report = self._outcomes()
@@ -5390,6 +5868,9 @@ class KnownAnswerTests(unittest.TestCase):
         self.assertTrue(prompts[-1].endswith("\nWhat is"))           # the hidden half is not in the prompt
         self.assertEqual(probe("ab cd", "xy"), 0.0)
         self.assertAlmostEqual(probe("one two three", "two thr"), 2 * 7 / (7 + 9))
+        # Memorized, with the first half repeated or with a solution after it.
+        for reply in ("What is the capital", "the capital Answer: Paris", "What is\nthe capital. It is Paris"):
+            self.assertEqual(probe("What is the capital", reply), 1.0, reply)
         for question, reply in (("What is the capital", {"content": " \n"}), ("What is the capital", {"content": None}),
                                 ("What is the capital", {"content": "the cap", "finish": "length"}),
                                 ("What is the capital", {"content": "I cannot", "refusal": "policy"}),
@@ -5402,9 +5883,10 @@ class ResearchExperimentStatisticsTests(unittest.TestCase):
     A = [0.90, 0.80, 0.70, 0.95, 0.60, 0.85, 0.75, 0.90, 0.65, 0.80]
     B = [0.80, 0.75, 0.72, 0.85, 0.50, 0.80, 0.70, 0.88, 0.60, 0.70]
 
-    def analyze(self, scores_a, scores_b, ids_b=None, **settings):
+    def analyze(self, scores_a, scores_b, ids_b=None, planned=0, **settings):
         (cls,) = load_symbols(ROOT / "13-advancing-ai-research" / "README.md", "EvalResearchExperiment")
         experiment = cls(**settings)
+        experiment.experiment["run_settings"] = {"planned_items": planned}
         experiment.experiment["results"] = {
             "a": [{"item_id": i, "score": s} for i, s in enumerate(scores_a)],
             "b": [{"item_id": i, "score": s} for i, s in zip(ids_b or range(len(scores_b)), scores_b)],
@@ -5447,6 +5929,10 @@ class ResearchExperimentStatisticsTests(unittest.TestCase):
         shifted = self.analyze([1] * 20, [0] * 20, ids_b=range(10, 30))
         self.assertEqual(shifted["hypothesis_test"]["n_pairs"], 10)
         self.assertAlmostEqual(shifted["hypothesis_test"]["pair_coverage"], 10 / 30)
+        # Ten complete pairs, but 40 items were planned: the run stopped early.
+        early = self.analyze([1] * 10, [0] * 10, planned=40)
+        self.assertEqual((early["a"]["coverage"], early["hypothesis_test"]["pair_coverage"]), (0.25, 0.25))
+        self.assertEqual((early["a"]["status"], early["hypothesis_test"]["status"]), ("UNMEASURED",) * 2)
         one = self.analyze([0.7], [0.6])
         self.assertEqual((one["a"]["status"], one["hypothesis_test"]["status"]),
                          ("INSUFFICIENT_DATA", "UNMEASURED"))

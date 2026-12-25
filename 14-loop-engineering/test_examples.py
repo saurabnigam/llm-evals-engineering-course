@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from dataclasses import dataclass, field
+from fractions import Fraction
 import hashlib
 import json
 from math import log
@@ -392,6 +393,27 @@ class LoopOutcomeExampleTests(unittest.TestCase):
         outputs = iter(["one", "two", "three"])
         return run_loop("r", lambda critique: (next(outputs), 1_000, 0, 0, 0, 100), verify)
 
+    def test_a_cost_that_is_not_an_amount_cannot_switch_the_ceiling_off(self):
+        for cost in (float("nan"), float("inf"), -0.01, "0.05"):
+            run = self.run_with(lambda output, cost=cost: {"passed": True, "cost_usd": cost})
+            self.assertEqual((run.outcome, len(run.attempts)), ("error", 1), cost)
+            self.assertAlmostEqual(run.cost_usd, 0.0075)
+        run = self.run_with(lambda output: {"passed": True, "cost_usd": None})      # no model was called
+        self.assertEqual((run.outcome, run.cost_usd), ("accepted", 0.0075))
+
+    def test_a_rejection_from_numpy_needs_a_reason_too(self):
+        class NumpyFalse:                            # np.False_ equals False, but it is another object
+            def __eq__(self, other):
+                return other is False
+
+            def __bool__(self):
+                return False
+
+        with self.assertRaisesRegex(ValueError, "blocked_by"):
+            self.run_with(lambda output: {"passed": NumpyFalse()})
+        run = self.run_with(lambda output: {"passed": NumpyFalse(), "blocked_by": "tone"})
+        self.assertEqual((run.outcome, len(run.attempts)), ("no_progress", 2))
+
     def test_unmeasured_verdict_stops_the_loop_without_a_rejection(self):
         result = self.run_with(lambda o: {"passed": None, "blocked_by": "unmeasured_faithfulness"})
 
@@ -488,6 +510,25 @@ class LayerCorrelationExampleTests(unittest.TestCase):
 
 
 class StandaloneExampleTests(unittest.TestCase):
+    def test_the_veto_rule_passes_only_what_was_measured(self):
+        """The rule is a short snippet in the text, so read it from there."""
+        text = (Path(__file__).parent / "README.md").read_text(encoding="utf-8")
+        (rule,) = re.findall(r"^status = \(.*?\)  .*?no exchange rate exists$", text, re.S | re.M)
+
+        def status(vetoes, scored, bar=0.7):
+            scope = {"vetoes": vetoes, "scored": scored, "bar": bar}
+            exec(rule, scope)
+            return scope["status"]
+
+        nan = float("nan")
+        self.assertEqual(status(["PASS", "PASS"], [0.4, 0.3]), "PASS")
+        for vetoes, scored in ((["PASS", "FAIL"], [0.4, 0.4]), (["PASS"], [0.3, 0.3]),
+                               (["FAIL", "UNKNOWN"], [nan]), (["UNKNOWN"], [0.1])):
+            self.assertEqual(status(vetoes, scored), "FAIL", (vetoes, scored))
+        for vetoes, scored in ((["PASS"], [0.4, nan]), (["PASS", "UNKNOWN"], [0.9]), (["UNMEASURED"], [0.9]),
+                               (["PASS", None], [0.9]), ([], [0.9])):
+            self.assertEqual(status(vetoes, scored), "UNMEASURED", (vetoes, scored))
+
     def test_cheap_gate_labels_rejections_and_passes_valid_output(self):
         cheap_gate = load_example_function("cheap_gate")
 
@@ -515,12 +556,11 @@ class PromotionGateExampleTests(unittest.TestCase):
         candidate = {
             "holdout_score": 0.82,
             "holdout_delta_ci_low": -0.01,
-            "minimum_effect": 0.01,
             "cost_per_accepted": 0.10,
         }
         baseline = {"holdout_score": 0.80, "cost_per_accepted": 0.10}
 
-        promoted, reason = can_promote(candidate, baseline, guardrails={})
+        promoted, reason = can_promote(candidate, baseline, guardrails={}, policy={"minimum_effect": 0.01})
 
         self.assertFalse(promoted)
         self.assertIn("uncertain", reason)
@@ -531,13 +571,12 @@ class PromotionGateExampleTests(unittest.TestCase):
         candidate = {
             "holdout_score": 0.84,
             "holdout_delta_ci_low": 0.02,
-            "minimum_effect": 0.01,
             "cost_per_accepted": 1.21,
-            "max_cost_multiplier": 1.10,
         }
         baseline = {"holdout_score": 0.80, "cost_per_accepted": 1.00}
+        policy = {"minimum_effect": 0.01, "max_cost_multiplier": 1.10}
 
-        promoted, reason = can_promote(candidate, baseline, guardrails={})
+        promoted, reason = can_promote(candidate, baseline, guardrails={}, policy=policy)
 
         self.assertFalse(promoted)
         self.assertIn("cost regression", reason)
@@ -547,13 +586,16 @@ class PromotionGateExampleTests(unittest.TestCase):
         baseline = {"holdout_score": 0.80, "cost_per_accepted": 1.0}
 
         def run(guardrails, **changes):
-            candidate = {
-                "holdout_score": 0.85, "holdout_delta_ci_low": 0.02,
-                "minimum_effect": 0.01, "cost_per_accepted": 1.0,
-                "max_cost_multiplier": 1.1, "required_guardrails": ["complaints"],
-                "holdout_coverage": 1.0, "minimum_coverage": 0.95, **changes,
-            }
-            return can_promote(candidate, baseline, guardrails)[0]
+            candidate = {"holdout_score": 0.85, "holdout_delta_ci_low": 0.02, "cost_per_accepted": 1.0,
+                         "holdout_coverage": 1.0, "holdout_cases": 200}
+            policy = {"minimum_effect": 0.01, "max_cost_multiplier": 1.1, "required_guardrails": ["complaints"],
+                      "minimum_coverage": 0.95, "minimum_cases": 100}
+            for name, value in changes.items():
+                (candidate if name in candidate else policy)[name] = value
+            # Limits that the candidate brings in its own record count for nothing.
+            own = {"minimum_effect": -1, "max_cost_multiplier": 100, "required_guardrails": [],
+                   "minimum_coverage": 0, "minimum_cases": 0}
+            return can_promote(candidate | own, baseline, guardrails, policy)[0]
 
         nan = float("nan")
         good = {"complaints": (0.005, 0.01, "max")}
@@ -576,12 +618,17 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run(good, cost_per_accepted=1.11))
         self.assertTrue(run(good, holdout_coverage=0.95))
         self.assertFalse(run(good, holdout_coverage=0.94))
+        self.assertTrue(run(good, holdout_cases=100))
+        for cases in (99, 3, nan):                               # 3 of 3 cases is also a coverage of 100%
+            self.assertFalse(run(good, holdout_cases=cases))
         self.assertTrue(run({"complaints": (0.01, 0.01, "max")}))
         self.assertTrue(run(good | {"diversity": (0.7, 0.7, "min")}))
         self.assertFalse(run(good | {"diversity": (0.69, 0.7, "min")}))
         self.assertFalse(run({"diversity": (0.9, 0.7, "min")}))  # the required guardrail is missing
         with self.assertRaisesRegex(ValueError, "direction"):
             run({"complaints": (0.0, 0.01, "low")})
+        self.assertTrue(run(good, holdout_score=Fraction(85, 100)))         # any real number, also NumPy's
+        self.assertFalse(run(good, holdout_score="0.85"))
 
     def test_team_scaling_factor(self):
         factor = load_example_function("team_scaling_factor")

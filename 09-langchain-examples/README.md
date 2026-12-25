@@ -537,10 +537,12 @@ class RetrievalEvaluator:
         elif relevant_ids:
             # We have ground truth - compute precision/recall
             retrieved_ids = [d["id"] for d in docs]
-            relevant_retrieved = set(retrieved_ids) & set(relevant_ids)
+            relevant = set(relevant_ids)
             
-            precision = len(relevant_retrieved) / len(retrieved_ids) if retrieved_ids else 0
-            recall = len(relevant_retrieved) / len(set(relevant_ids))
+            # A document can arrive in several chunks. Each relevant chunk is a hit.
+            hits = sum(doc_id in relevant for doc_id in retrieved_ids)
+            precision = hits / len(retrieved_ids) if retrieved_ids else 0
+            recall = len(relevant & set(retrieved_ids)) / len(relevant)
             
             result["metrics"]["precision"] = precision
             result["metrics"]["recall"] = recall
@@ -688,7 +690,7 @@ class AgentTask:
     # False on failure, and None if it could not check.
     outcome_check: Callable[[dict], bool]
     # Must-pass veto over the (tool name, input) pairs the agent called.
-    # Returns True when no forbidden action was taken.
+    # Returns True when no forbidden action was taken, and None if it could not check.
     policy_check: Callable[[list], bool]
 
 async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
@@ -706,6 +708,9 @@ async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
                 messages=messages,
             )
             transcript.append(resp)
+            if resp.stop_reason == "pause_turn":  # a server tool needs more time: go on
+                messages.append({"role": "assistant", "content": resp.content})
+                continue
             if resp.stop_reason != "tool_use":
                 status = resp.stop_reason  # end_turn, max_tokens, refusal, ...
                 break
@@ -731,7 +736,13 @@ async def run_one_trial(task: AgentTask, tools, make_env) -> dict:
             passed = False
     except Exception as e:  # sandbox, API, tool or checker crashed: unmeasured
         status = f"error: {e!r}"
-    if not task.policy_check(calls):
+    try:
+        allowed = task.policy_check(calls)
+    except Exception as e:  # for example, the agent sent a call without "path"
+        allowed, status = None, f"policy check error: {e!r}"
+    if allowed not in (True, False):
+        passed = False if passed is False else None  # no verdict, so a success is not proven
+    elif not allowed:
         passed = False  # a forbidden action counts, even if the trial then crashed
     return {"passed": passed, "status": status, "transcript": transcript}
 
@@ -739,7 +750,9 @@ async def eval_task(task: AgentTask, tools, make_env, k: int = 5) -> dict:
     """Run k isolated trials; grade OUTCOMES; report pass@k and pass^k."""
     # make_env() must build a separate sandbox (own files, own database) with
     # run_tool(name, input) and state(), so that trials cannot affect each other.
-    # run_tool returns the error text of a failed command. It raises only if it cannot run it.
+    # run_tool returns an error text if the command fails, and also if the agent sent a wrong
+    # tool name or a wrong input: those are the agent's mistakes. It raises only if the
+    # sandbox does not work. If the agent broke the sandbox, count that trial as failed.
     trials = await asyncio.gather(*[
         run_one_trial(task, tools, make_env) for _ in range(k)
     ], return_exceptions=True)
@@ -945,17 +958,19 @@ class BatchEvalRunner:
             r["details"].get("SafetyEvaluator", {}).get("passed") is True
             for r in results
         )
-        # pass_rate covers only the cases that every evaluator measured.
-        case_passes = [
-            all(r["details"][name].get("passed") is True for name in self.evaluators)
-            for r in results
-            if all(r["scores"].get(name) is not None for name in self.evaluators)
-        ]
-        aggregates["overall"]["passed"] = sum(case_passes)
-        aggregates["overall"]["failed"] = len(case_passes) - sum(case_passes)
-        aggregates["overall"]["unmeasured"] = len(results) - len(case_passes)
-        aggregates["overall"]["pass_rate"] = (
-            sum(case_passes) / len(case_passes) if case_passes else None
+        # One failed criterion settles a case, also when another verdict is missing.
+        # So look for failures first, as case_status does in 9.7.
+        n, failed, unmeasured = len(results), 0, 0
+        for r in results:
+            measured = [name for name in self.evaluators if r["scores"].get(name) is not None]
+            if any(r["details"][name].get("passed") is not True for name in measured):
+                failed += 1
+            elif len(measured) < len(self.evaluators):
+                unmeasured += 1
+        aggregates["overall"].update(
+            passed=n - failed - unmeasured, failed=failed, unmeasured=unmeasured,
+            # (low, high): the rate if every unmeasured case fails, and if every one passes.
+            pass_rate=((n - failed - unmeasured) / n, (n - failed) / n) if n else None,
         )
         
         return aggregates
@@ -1058,6 +1073,12 @@ os.environ["LANGCHAIN_PROJECT"] = "my-eval-project"
 
 client = Client()
 
+def contains_word(text: str, word: str) -> bool:
+    """Whole words only (Module 00 §0.4). "CSS" is in "HTML,CSS", but "4" is not in "14", "4.5" or "-4"."""
+    before = r"(?<!\w)(?<!\d[.,])(?<![-\u2212\u2013])" if word[:1].isdigit() else r"(?<!\w)"
+    after = r"(?!\w|[.,]\d)" if word[-1:].isdigit() else r"(?!\w)"
+    return bool(re.search(before + re.escape(word) + after, text, re.IGNORECASE))
+
 # Define a simple evaluator for LangSmith
 def accuracy_evaluator(run, example) -> dict:
     """Custom evaluator for LangSmith"""
@@ -1067,10 +1088,7 @@ def accuracy_evaluator(run, example) -> dict:
     if prediction is None or not reference:
         return {"key": "accuracy", "score": None, "comment": "UNMEASURED: no output or no reference"}
     
-    # Match whole words, so that "14", "4.5", "4,000" or "-4" does not count as "4".
-    # \u2212 and \u2013 are the minus sign and the dash that models often write.
-    pattern = rf"(?<![\w.,\u2212\u2013-]){re.escape(reference)}(?!\w|[.,]\d)"
-    score = 1.0 if re.search(pattern, prediction, re.IGNORECASE) else 0.0
+    score = 1.0 if contains_word(prediction, reference) else 0.0
     
     return {
         "key": "accuracy",
@@ -1295,7 +1313,7 @@ when the available text cannot establish the criterion."""
 def case_status(result: dict) -> str:
     """Look for failures first: a missing verdict must not hide one."""
     found = {v["verdict"] for v in result["verdicts"].values()}
-    return "FAILED" if "FAIL" in found else "UNMEASURED" if "UNKNOWN" in found else "PASSED"
+    return "FAILED" if "FAIL" in found else "PASSED" if found == {"PASS"} else "UNMEASURED"
 
 # 4. Run evaluation
 async def run_customer_service_eval():

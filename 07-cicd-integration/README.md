@@ -611,13 +611,18 @@ class EvalRunner:
         aggregated['overall']['score'] = (
             weighted_sum / total_weight if total_weight and all_reported else None
         )
-        case_verdicts = []
+        # One failed criterion settles a case, also when another verdict is missing.
+        n, failed, unmeasured = len(results), 0, 0
         for row in results:
-            expected = [row['scores'].get(name) for name in self.evaluators]
-            if all(map(self.is_measured, expected)):
-                case_verdicts.append(all(item['passed'] is True for item in expected))
+            verdicts = [row['scores'].get(name) for name in self.evaluators]
+            answered = [v for v in verdicts if self.is_measured(v)]
+            if any(v['passed'] is not True for v in answered):
+                failed += 1
+            elif len(answered) < len(verdicts):
+                unmeasured += 1
+        # (low, high): the rate if every unmeasured case fails, and if every one passes.
         aggregated['overall']['pass_rate'] = (
-            sum(case_verdicts) / len(case_verdicts) if case_verdicts else None
+            ((n - failed - unmeasured) / n, (n - failed) / n) if n else None
         )
         expected_measurements = len(results) * len(self.evaluators)
         measured = sum(self.is_measured(score) for r in results for score in r['scores'].values())
@@ -1524,6 +1529,7 @@ class DashboardReporter:
     
     def report_run(self, results: dict, metadata: dict):
         """Report evaluation run to dashboard"""
+        low, high = results['aggregated']['overall']['pass_rate'] or (None, None)
         
         payload = {
             'run_id': metadata.get('run_id'),
@@ -1533,7 +1539,8 @@ class DashboardReporter:
             'timestamp': results['finished_at'],
             'metrics': {
                 'overall_score': results['aggregated']['overall']['score'],
-                'pass_rate': results['aggregated']['overall']['pass_rate'],
+                'pass_rate_low': low,      # every unmeasured case fails
+                'pass_rate_high': high,    # every unmeasured case passes
                 # Without these, a run where a judge vanished charts as normal.
                 'coverage': results['aggregated']['overall']['coverage'],
                 'all_must_pass': results['aggregated']['overall']['all_must_pass'],

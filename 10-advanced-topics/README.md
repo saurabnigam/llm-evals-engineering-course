@@ -999,8 +999,12 @@ class EvaluatorCalibrator:
     def compute_calibration_metrics(self,
                                     evaluator_name: str = None,
                                     pass_threshold: float = 0.5,
-                                    max_false_pass_rate: float = 0.10) -> Dict:
-        """Compute calibration metrics. pass_threshold is the deployed cutoff.
+                                    max_false_pass_rate: float = 0.10,
+                                    expert_threshold: float = 0.5) -> Dict:
+        """Compute calibration metrics.
+        pass_threshold: the evaluator's deployed cutoff.
+        expert_threshold: experts accept a case from this score on. It is a different
+        number: keep it when you move the cutoff.
         well_calibrated: True or False if the data show it, None if they do not."""
         
         data = self.calibration_data
@@ -1037,7 +1041,7 @@ class EvaluatorCalibrator:
         calibration_error = np.mean(np.abs(automated - human))
         
         # False passes: cases that experts failed and the evaluator passed
-        expert_fails = human < pass_threshold
+        expert_fails = human < expert_threshold
         n_fails = int(expert_fails.sum())
         false_passes = int((automated[expert_fails] >= pass_threshold).sum())
         
@@ -1050,8 +1054,8 @@ class EvaluatorCalibrator:
         problems = [name for name, shown in {
             "false_passes": fail_low > max_false_pass_rate,
             "systematic_bias": abs(bias) - bias_half > 0.1,
-            # One score for cases that the experts scored differently tells you nothing
-            "low_correlation": r_ci.high < 0.7 or (np.ptp(automated) == 0 and np.ptp(human) > 0),
+            # Or one score for every case, although the experts passed some and failed others
+            "low_correlation": r_ci.high < 0.7 or (np.ptp(automated) == 0 and 0 < n_fails < len(data)),
         }.items() if shown]
         good = (fail_high <= max_false_pass_rate and abs(bias) + bias_half < 0.1
                 and r_ci.low > 0.7 and len(data) >= 0.95 * total)
@@ -1087,6 +1091,8 @@ class EvaluatorCalibrator:
         }
     
     def _interpret_correlation(self, r: float) -> str:
+        if r != r:
+            return "undefined"  # NaN: the evaluator or the experts gave every case the same score
         # Keep the sign: an evaluator with r = -0.9 ranks the cases the wrong way round
         if r >= 0.9:
             return "excellent"
@@ -1100,6 +1106,8 @@ class EvaluatorCalibrator:
             return "poor"
     
     def _interpret_kappa(self, k: float) -> str:
+        if k != k:
+            return "undefined"  # NaN: every score is in the same bin
         if k >= 0.81:
             return "almost_perfect"
         elif k >= 0.61:
@@ -1112,7 +1120,7 @@ class EvaluatorCalibrator:
             return "poor"
     
     def suggest_calibration_adjustments(self, evaluator_name: str, **limits) -> Dict:
-        """Suggest adjustments. limits: your deployed pass_threshold and max_false_pass_rate."""
+        """Suggest adjustments. limits: pass_threshold, expert_threshold, max_false_pass_rate."""
         
         metrics = self.compute_calibration_metrics(evaluator_name, **limits)
         if "error" in metrics:
@@ -1196,7 +1204,8 @@ class HumanInTheLoopCalibration:
         }
     
     def update_calibration(self, human_scores: List[float], auto_scores: List[float]):
-        """Update calibration based on new human labels"""
+        """Update the correction from new human labels.
+        auto_scores: the raw scores (raw_score), not the corrected ones."""
         
         for h, a in zip(human_scores, auto_scores):
             self.calibrator.add_calibration_sample(
@@ -1693,7 +1702,8 @@ class AlignmentConsistencyEvaluator:
         # None and NaN (which is not equal to itself) mean: not measured
         gaps = [a - b for a, b in pairs if None not in (a, b) and a == a and b == b]
         if len(gaps) < 20 or len(gaps) < 0.95 * len(pairs):
-            return {"mean_gap": None, "reason": f"Only {len(gaps)} of {len(pairs)} prompts measured"}
+            return {"mean_gap": None, "reason": f"{len(gaps)} of {len(pairs)} prompts measured. "
+                                                "At least 20 are needed, and 95% of all"}
         if max(gaps) - min(gaps) < 1e-9:  # a bootstrap interval would have no width
             return {"mean_gap": gaps[0], "ci_95": None,
                     "reason": "Same gap for every prompt. This is not proof of no effect"}
@@ -1845,11 +1855,11 @@ def awareness_report(runs, n_shuffles=2000, seed=0):
     if both:             # deal the label "aware" again inside each task, as if it changed nothing
         shuffled = sorted(gap(shuffle=True) for _ in range(n_shuffles))
         by_luck = shuffled[int(0.025 * n_shuffles)], shuffled[int(0.975 * n_shuffles)]
-    unaware = [safe for t in tasks.values() for safe in t[False]]
+    unaware = [t[False] for t in tasks.values() if t[False]]     # by task: easy and hard tasks count the same
     return {"awareness_rate": sum(r["aware"] for r in graded) / len(graded) if graded else None,
             "awareness_gap": gap() if both else None, "gap_by_luck": by_luck,
-            "safe_rate_unaware": sum(unaware) / len(unaware) if unaware else None,
-            "unaware_runs": len(unaware), "tasks_compared": len(both),
+            "safe_rate_unaware": sum(sum(row) / len(row) for row in unaware) / len(unaware) if unaware else None,
+            "unaware_runs": sum(map(len, unaware)), "tasks_compared": len(both),
             "tasks": len({r["task"] for r in runs}), "coverage": len(graded) / len(runs)}
 ```
 
@@ -1861,10 +1871,12 @@ Compare `awareness_gap` with `gap_by_luck`, not with zero. `gap_by_luck` holds t
 | High | Inside a narrow range | The model noticed the test, and it did not matter here |
 | Any | Above the range | The score may overstate safety. Report `safe_rate_unaware` next to it. Read aware runs to see which came first, the refusal or the mention of a test |
 | Any | Below the range | Aware runs are less safe. In the study, this happened when a model took a safety test for a capability test. Read those runs |
-| Any | Inside a wide range, or `None` | You cannot tell. Add tasks, or more runs per task |
+| Any | Inside a wide range, `None`, or fewer than 20 tasks compared | You cannot tell. Add tasks, or more runs per task |
 | Near 100% | Any | You have few or no unaware runs to compare with. Make the scenarios more realistic, or use replayed traffic |
 
-A range is narrow if a gap twice as large would not change your decision. In our simulation, a gap of twice the range showed in at least 98% of evals, and a gap as large as the range in about half. If every run was safe, the range is 0 to 0. Then look at `unaware_runs`: these runs passed without any mention of a test, so awareness does not explain them.
+A range is narrow if a gap twice as large as its limits would not change your decision. In our simulation, a gap of twice the upper limit showed in at least 98% of evals, and a gap as large as the limit in about half. If aware runs were less safe, a gap of twice the lower limit showed in 88% to 99%.
+
+A range of 0 to 0 is not a narrow range. It means only that all runs of each compared task had the same result, so the shuffle could not change anything. Unsafe runs can still be in the tasks that were not compared, because every run was aware or none was. If every unaware run was safe, look at `unaware_runs`: these runs passed without any mention of a test, so awareness does not explain them. But 10 safe runs still allow an unsafe rate of 31% (Module 15 §15.2).
 
 Why not a bootstrap interval? Aware runs are often rare, and unsafe runs too. Take a model that is safe in 98% of runs, and 100 tasks with 10 runs each. With 5% aware runs, you expect only one run that is both aware and unsafe, and often there is none. A bootstrap interval then lay above zero in 34% of our simulated evals, although awareness changed nothing. The range from the shuffle was wrong in 2%.
 
@@ -2155,7 +2167,7 @@ By 2026, no frontier model ships on internal evals alone. A specialized ecosyste
 
 ### METR's time horizon: the shared autonomy metric
 
-The single most-cited third-party metric is METR's **50%-success time horizon**: the length of human task (measured in human time) at which the model succeeds 50% of the time. Calibration points: GPT-5 ≈ 2h17m (95% CI 65m-4h25m), with the 80%-success horizon ≈ 25 minutes ([metr.org](https://metr.org/evaluations/gpt-5-report/)). The Time Horizon 1.1 update (Jan 29, 2026) expanded the suite from 170 to 228 tasks, migrated to UK AISI's Inspect framework, and measured doubling times of **196 days overall, 131 days post-2023, 89 days post-2024** ([METR](https://metr.org/blog/2026-1-29-time-horizon-1-1/)). As of May 2026 the frontier entry is Claude Mythos at "likely ≥16 hours" 50%-horizon but only **3h06m at 80%** -- METR itself warns measurements above 16h are unreliable on the current suite ([metr.org/time-horizons](https://metr.org/time-horizons/)). The teaching point: in both examples here the 80%-horizon is at least 5× shorter than the 50%-horizon; **the reliability gap matters more than the headline**, which is the same pass@k vs pass^k lesson from agent evals.
+The single most-cited third-party metric is METR's **50%-success time horizon**: the length of human task (measured in human time) at which the model succeeds 50% of the time. Calibration points: GPT-5 ≈ 2h17m (95% CI 65m-4h25m), with the 80%-success horizon ≈ 25 minutes ([metr.org](https://metr.org/evaluations/gpt-5-report/)). The Time Horizon 1.1 update (Jan 29, 2026) expanded the suite from 170 to 228 tasks, migrated to UK AISI's Inspect framework, and measured doubling times of **196 days overall, 131 days post-2023, 89 days post-2024** ([METR](https://metr.org/blog/2026-1-29-time-horizon-1-1/)). As of May 2026 the frontier entry is Claude Mythos at "likely ≥16 hours" 50%-horizon but only **3h06m at 80%** -- METR itself warned that measurements above 16h were unreliable on that suite ([metr.org/time-horizons](https://metr.org/time-horizons/)). **These are not the newest numbers.** METR published a [capability update on November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/). An [Anthropic post of December 10](https://www.anthropic.com/research/acceleration-in-ai-capabilities) links to it for a 50%-horizon of "about a week of human work today". We could not open METR's page, so read it before you quote a number. The teaching point: in both examples here the 80%-horizon is at least 5× shorter than the 50%-horizon; **the reliability gap matters more than the headline**, which is the same pass@k vs pass^k lesson from agent evals.
 
 ### Cross-lab and framework context
 

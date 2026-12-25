@@ -81,12 +81,12 @@ Facts that change harness design, not just the model string:
 
 ### What changes on Opus 5.5 (Sept 22, 2026)
 
-The first items below can break code that ran on Claude Opus 5 ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview), [prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). The others raise no error, but they change what your harness measures or pays.
+Four of the items below can return an error in code that ran on Claude Opus 5: thinking off, forced tool use, edited history, and the old computer tool ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview), [prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). The others raise no error, but they change what your harness measures or pays.
 
 - **Thinking cannot be disabled, at any effort.** `thinking: {"type": "disabled"}` and `thinking: {"type": "enabled", "budget_tokens": N}` both 400 with `invalid_request_error`, but with two different error strings: `"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.` for the former, `"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.` for the latter — the only lever left is `output_config.effort`. *Why a harness cares:* any thinking-off ablation, or any judge that disabled thinking to save cost, needs a different model (Opus 5) or a different mechanism (lower `effort`).
 - **Forced tool use is rejected.** `tool_choice: {"type": "any"}` / `{"type": "tool", ...}` → 400, text: `tool_choice: type "tool" and "any" are not supported for this model.` The same validation applies to the token-counting endpoint (`count_tokens`). *Why a harness cares:* a judge or grader that force-calls a `record_verdict` tool must move to `tool_choice: {"type": "auto"}` + `strict: true`, or to `output_config.format` structured outputs — the same migration Fable 5.1/Mythos 5.1 already forced (§15.1, §15.4).
 - **Default effort is now `medium`, not `high`.** *Why a harness cares:* this is the change most likely to go unnoticed — see the silent re-baseline in §15.3.
-- **Thinking blocks are bound to model and to an unedited conversation prefix.** Opus 5.5 does not read Fable or Mythos blocks. Its own blocks can be read by Fable 5.1, Fable 5.2, Opus 5.6 and Sonnet 5.6 ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)). If the system prompt, the tools or an earlier message changed, a replay can return a 400, or it can succeed without any error ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). *Why a harness cares:* see §15.6.
+- **Thinking blocks are bound to model and to an unedited conversation prefix.** Opus 5.5 does not read Fable or Mythos blocks. Its own blocks can be read by Fable and Mythos 5.1 and 5.2, Opus 5.6 and Sonnet 5.6 ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)). If the system prompt, the tools or an earlier message changed, a replay can return a 400, or it can succeed without any error ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). *Why a harness cares:* see §15.6.
 - **`computer_20251124` is rejected** on the Claude API and Google Cloud (Bedrock still accepts it); use `computer_toolset_20260801`. *Why a harness cares:* a computer-use eval suite still pinned to the old tool schema needs updating before it runs on Opus 5.5.
 - **Text between tool calls now arrives as `thinking` blocks**, empty by default under `display: "omitted"`. *Why a harness cares:* a trajectory judge or UI that reads inter-tool narration as `text` goes silent — see §15.6/§15.8.
 - **Two new refusal categories, `bio` and `reasoning_extraction`**, beyond `cyber`. *Why a harness cares:* an eval or judge that asks the model to reproduce its own reasoning in the answer can now be declined — record it as unmeasured, not failed (§15.4).
@@ -96,7 +96,7 @@ The first items below can break code that ran on Claude Opus 5 ([release notes f
 
 **September 2026 additions (Fable 5.1 / Mythos 5.1 and platform-wide), all per the [Claude Platform release notes](https://platform.claude.com/docs/en/release-notes/overview):**
 
-- **Fable 5.1 / Mythos 5.1 reject forced tool calls.** Every larger model released after them does too: Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.2 and Mythos 5.2 ([list](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use)). Haiku 5.5, Opus 5 and Sonnet 5 still accept them. `tool_choice: {"type": "any"}` and `{"type": "tool", ...}` now return **HTTP 400** — only `auto` and `none` remain. Any harness that force-calls a grader or JSON-extraction tool on these models must migrate to [strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use) or [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) (see below, and §15.4).
+- **Fable 5.1 / Mythos 5.1 reject forced tool calls.** Every larger model released after them does too: Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable 5.2 and Mythos 5.2 ([list](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use)). Haiku 5.5, Opus 5 and Sonnet 5 still accept them, but a forced call [skips thinking](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use#tool-choice) at every effort level. `tool_choice: {"type": "any"}` and `{"type": "tool", ...}` now return **HTTP 400** — only `auto` and `none` remain. Any harness that force-calls a grader or JSON-extraction tool on these models must migrate to [strict tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use) or [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) (see below, and §15.4).
 - **Per-message `effort` (beta, header `mid-conversation-output-config-2026-07-01`).** `output_config.effort` can now change mid-conversation via a `role: "system"` message **without invalidating the prompt cache** — the pattern this enables is cheap-effort exploration turns followed by a single high-effort judge turn, in one cached session, instead of two separate calls.
 - **Thinking-block replay got stricter.** If the system prompt, the tools or an earlier message changed, replaying a thinking block can now return a **400**. It can also succeed, and then the model works from reasoning about content that has changed ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). The classic harness bug is to change prompts between runs and reuse a thinking trace from an earlier run.
 - **Messages API compaction (beta `compact-2026-09-04`).** A new *on-demand* request — separate from your conversation turns, so it can run in the background — returns a signed summary block covering everything you send it; swap that block in for those messages on your next call. Unlike the threshold-triggered compaction in §15.6, on-demand compaction summarizes the whole request you send it, not just an older portion — there is no automatic "keep the last N turns verbatim" split, so decide what to include before calling it.
@@ -129,7 +129,7 @@ Nov 11, 2026 update. Sources: the [Claude Platform release notes](https://platfo
 - **Haiku 5.5 thinks by default, at `medium` effort.** Thinking is adaptive and on by default, and it is the first Haiku with effort levels. `budget_tokens`, sampling parameters and assistant prefill can each return 400. Thinking tokens bill as output tokens. *Why a harness cares:* a Haiku screen that ran without thinking now spends output tokens on thinking, and a prefill-based parser breaks. Set effort on purpose and check `max_tokens` (§15.3).
 - **Fable 5.2 checks thinking-block prefixes on every account.** If you edit `system`, `tools` or earlier messages and resend a 5.2 thinking block, the request returns 400 unless you set the beta header `thinking-binding-controls-2026-08-01` with `prefix_mismatch_behavior: "drop_block"`. The old account-age limit no longer applies. *Why a harness cares:* a harness that edits history between turns, or replays stored transcripts with edits, now gets a 400 (§15.6).
 - **Few models read 5.2 thinking blocks.** Only Fable 5.2, Mythos 5.2 and, since December 21, Opus 5.6 can. Any other model, including a fallback model, drops them silently ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)). *Why a harness cares:* a cross-model replay or a fallback run sees a transcript without the reasoning, so the two runs are not the same test.
-- **Refusals can cost money.** Since Sept 24, 2026, a refusal that arrives before any output is billed when its category is `bio`, `frontier_llm` or `reasoning_extraction`. Sonnet 5.5 and Haiku 5.5 also carry safety classifiers that can decline. *Why a harness cares:* eval prompts about model training or reasoning dumps can fail and still bill. Log refusals with their category (§15.4).
+- **Refusals can cost money.** A refusal that comes partway through the answer is billed in every category: the input, and the output so far. A refusal before any output is billed since Sept 24, 2026 if its category is `bio`, `frontier_llm` or `reasoning_extraction`. It is free if the category is `cyber`, `cryptanalysis`, `general_harms` or empty. An answer from a fallback model is a second charge, at that model's price ([pricing of refusals](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing)). Sonnet 5.5 and Haiku 5.5 also carry safety classifiers that can decline. *Why a harness cares:* eval prompts about model training or reasoning dumps can fail and still bill. Log refusals with their category (§15.4).
 - **API version 2026-10-21 removes sampling parameters on every model.** It shipped on Oct 21, 2026 with new SDK majors (Python 2.0.0, TypeScript 1.0.0, Go 2.0.0, Java 3.0.0, Ruby 2.0.0). On this version `temperature`, `top_p` and `top_k` return 400 on every model. *Why a harness cares:* a pinned-sampling harness breaks on upgrade, and the SDK majors carry breaking changes of their own. Pin the SDK and the API version together.
 
 ### What changes on Opus 5.6 and Sonnet 5.6 (Dec 21, 2026)
@@ -138,7 +138,7 @@ Sources: the what's new pages for [Opus 5.6](https://platform.claude.com/docs/en
 
 **These can change a score without an error:**
 
-- **More refusals in science, maths and cryptography.** Both models decline more biology requests than the 5.5 models. Both can also decline research in cryptography, number theory, complexity theory and quantum algorithms, including harmless work. Opus 5.6 also declines more questions about LLM pretraining. *Why a harness cares:* on these topics, expect lower coverage, and do not read a refusal as lower capability (§15.4). LLM pretraining is a special case. Anthropic says that both models were also trained to know less about it, so a low score on the answered cases can be real (Module 11 §11.9).
+- **More refusals in science, maths and cryptography.** Both models decline more biology requests than the 5.5 models. Both can also decline research in cryptography, number theory, complexity theory and quantum algorithms, including harmless work (category `cryptanalysis`). Opus 5.6 also declines more questions about LLM pretraining. *Why a harness cares:* on these topics, expect lower coverage, and do not read a refusal as lower capability (§15.4). LLM pretraining is a special case. Anthropic says that both models were also trained to know less about it, so a low score on the answered cases can be real (Module 11 §11.9).
 - **Another model may answer.** If you set `fallbacks`, a refused request can go to an older model. *Why a harness cares:* the score then belongs to two models (§15.4).
 - **Sonnet 5.6 defaults to `medium` effort. Sonnet 5.5 defaulted to `high`.** A level also does not mean the same amount of thinking as on 5.5. *Why a harness cares:* the silent re-baseline of §15.3 happens again.
 - **An agent gets no warning before context editing clears old tool results.** The 5.5 models get one. *Why a harness cares:* an agent that saved its notes when warned can lose them, and a long run can score lower for that reason alone (§15.6).
@@ -160,9 +160,7 @@ Sources: the what's new pages for [Opus 5.6](https://platform.claude.com/docs/en
 
 ## 15.2 Why One Run Is Not Evidence
 
-For years, the first line of every eval harness was `temperature=0`, and the second was a comment claiming this made runs reproducible. Both are now gone: **`temperature`, `top_p`, and `top_k` are rejected with a 400** on Opus 5, Opus 4.8/4.7, Fable 5, and (for non-default values) Sonnet 5.
-
-Nov 11, 2026 update: Sonnet 5.5, Haiku 5.5 and Fable 5.2 reject the three parameters too, and on API version 2026-10-21 they are rejected on every model ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Opus 5.6 and Sonnet 5.6 reject them as well.
+For years, the first line of every eval harness was `temperature=0`, and the second was a comment claiming this made runs reproducible. Both are now gone. On Claude 4.7 and later models, the API **rejects with a 400** any `temperature` other than 1, any `top_p` other than 0.99, and any `top_k` ([sampling parameters](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration#sampling-parameters)). On API version 2026-10-21 it rejects all three with any value, on every model ([release notes](https://platform.claude.com/docs/en/release-notes/overview)).
 
 This is less of a loss than it looks, because `temperature=0` never guaranteed
 identical outputs; it reduced variance without eliminating it. It did not make
@@ -262,29 +260,38 @@ import anthropic, time
 client = anthropic.Anthropic()
 
 def run_suite(cases, effort: str, model: str = "claude-opus-5-6") -> dict:
-    """cases: dicts with id, prompt, and check(text) -> True, False, or None for "cannot tell"."""
+    """cases: dicts with id, prompt, and check(text) -> True, False, a score from 0 to 1, or None."""
     scores, unmeasured, cost = {}, {}, 0.0
     t0 = time.monotonic()
+
+    def no_score(reason):
+        unmeasured[reason] = unmeasured.get(reason, 0) + 1
+
     for case in cases:
-        with client.messages.stream(                    # long outputs need streaming
-            model=model, max_tokens=64_000,             # thinking counts against this cap
-            output_config={"effort": effort},           # low | medium | high | xhigh | max
-            messages=[{"role": "user", "content": case["prompt"]}],
-        ) as stream:
-            r = stream.get_final_message()
-        cost += r.usage.input_tokens * 4e-6 + r.usage.output_tokens * 20e-6   # every call, scored or not
+        try:
+            with client.messages.stream(                # long outputs need streaming
+                model=model, max_tokens=64_000,         # thinking counts against this cap
+                output_config={"effort": effort},       # low | medium | high | xhigh | max
+                messages=[{"role": "user", "content": case["prompt"]}],
+            ) as stream:
+                r = stream.get_final_message()
+        except Exception as error:                      # overloaded, timeout: keep the paid answers
+            no_score(type(error).__name__)
+            continue
+        # Every answer costs, scored or not. Too high if some refusals were free (§15.1).
+        cost += r.usage.input_tokens * 4e-6 + r.usage.output_tokens * 20e-6
         if r.stop_reason != "end_turn":                 # refused or cut off: there is no answer to score
-            unmeasured[r.stop_reason] = unmeasured.get(r.stop_reason, 0) + 1
+            no_score(r.stop_reason)
             continue
         text = "".join(b.text for b in r.content if b.type == "text")
         try:
-            verdict = case["check"](text)
-        except Exception:                               # the check crashed: keep the other cases
-            verdict = None
-        if verdict is None:
-            unmeasured["no verdict"] = unmeasured.get("no verdict", 0) + 1
-            continue
-        scores[case["id"]] = float(verdict)
+            score = float(case["check"](text))          # None or text raises an error here
+        except Exception:                               # the check has no verdict, or it crashed
+            score = float("nan")
+        if 0 <= score <= 1:                             # not true for NaN
+            scores[case["id"]] = score
+        else:
+            no_score("no verdict")
     return {"effort": effort, "scores": scores,
             "pass_rate": sum(scores.values()) / len(scores) if scores else None,
             "coverage": len(scores) / len(cases) if cases else 0.0,
@@ -299,9 +306,9 @@ for run in frontier:
 **Check the cap before you compare levels.** Higher effort spends more tokens on
 thinking, and thinking counts against `max_tokens`. A small cap cuts off more
 answers at `max` than at `low`. If you score those as failures, `max` looks
-worse than it is. Anthropic suggests 64,000 tokens as a starting point for
-`xhigh` and `max` on Opus 5.6, with streaming
-([effort docs](https://platform.claude.com/docs/en/build-with-claude/effort)).
+worse than it is. For Opus 5.6, Anthropic suggests 128,000 tokens for agentic
+coding, and 64,000 as a starting point for other work at `xhigh` and `max`, with
+streaming ([effort docs](https://platform.claude.com/docs/en/build-with-claude/effort)).
 Look at `coverage` and `unmeasured` for each level before you read `pass_rate`.
 
 **A note on the code in this module.** The examples use `claude-opus-5-6` and its
@@ -332,17 +339,17 @@ Three readings, all of which people get wrong by default:
 from release_gate import release_gate          # Module 07 §7.4.2b
 
 def cheapest_good_enough(runs, margin, min_coverage=0.95):
-    """runs: run_suite results on the same cases, from the highest effort to the lowest."""
-    best = runs[0]
-    if best["coverage"] < min_coverage:
+    """runs: run_suite results on the same cases, from the best level down to the lowest effort."""
+    reference = runs[0]
+    if reference["coverage"] < min_coverage:
         return None                            # nothing reliable to compare with
-    choice = best["effort"]
+    choice = reference["effort"]
     for run in runs[1:]:
         if run["coverage"] < min_coverage:
             break
-        # The top level answered this case and this level did not: count that as a loss.
-        scores = {case: run["scores"].get(case, 0) for case in best["scores"]}
-        if release_gate(best["scores"], scores, margin)["status"] != "PASS":
+        # The reference answered this case and this level did not: count that as a loss.
+        scores = {case: run["scores"].get(case, 0) for case in reference["scores"]}
+        if release_gate(reference["scores"], scores, margin)["status"] != "PASS":
             break                              # do not skip past a level that did not pass
         choice = run["effort"]
     return choice
@@ -350,7 +357,9 @@ def cheapest_good_enough(runs, margin, min_coverage=0.95):
 
 A missing answer counts as a loss here, because the question is what to ship. If you dropped those cases, a level that refuses 5% of them could still pass with a margin of 1 point. In an eval of what the model can do, a missing answer stays unmeasured (§15.4).
 
-The function walks down one level at a time and stops at the first level that does not pass. This order matters. To end on a level that is too weak, it must first wrongly pass the first weak level, and that happens at most 5% of the time. So four comparisons need no extra correction here. If you test the levels in any order and pick the cheapest one that passed, that protection is gone.
+The function walks down one level at a time and stops at the first level that does not pass. This order matters. To end on a level that is too weak, it must first wrongly pass the first weak level. For independent pass/fail cases, that happens at most about 5% of the time. (The risk is up to 7% for graded scores, and higher if the cases are related, Module 07 §7.4.2b.) So four comparisons need no extra correction here. If you test the levels in any order and pick the cheapest one that passed, that protection is gone.
+
+**The first run in the list must be the best level, and that is not always `max`.** Look at the pass rates first. If a lower level scored higher, start the list there, for example with `cheapest_good_enough(frontier[1:], margin)`. We simulated true rates of 82.4% at `max`, 84% at `xhigh` and 80% at `high`, with 3,000 cases and a margin of 3 points. Compared with `max`, the function accepted `high` in 41% of the sweeps, although `high` is 4 points worse than `xhigh`. With `xhigh` first, it did so in fewer than 1%.
 
 ### The silent re-baseline: swapping the model swaps the effort default too
 
@@ -414,7 +423,7 @@ or verdict is correct:
 VERDICT_SCHEMA = {
     "type": "object",
     "properties": {
-        # The model writes the fields in this order, so ask for the evidence first.
+        # JSON outputs keep this order, so ask for the evidence first.
         "evidence": {"type": "string", "description": "Quote from the response you relied on."},
         "verdict": {"type": "string", "enum": ["PASS", "FAIL", "UNKNOWN"]},
     },
@@ -443,7 +452,12 @@ instead forces the call with `tool_choice: {"type": "tool", ...}` (or
 and Mythos 5.1 and 5.2. See the before/after snippet in §15.1. Structured outputs (above) or [strict tool
 use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use)
 are the two supported replacements; there is no forced-tool-call path left on
-these models.
+these models. For a judge, prefer structured outputs. They keep the order of
+your fields, so the evidence comes before the verdict. A strict tool input can
+use any order ([property ordering](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules#property-ordering)).
+On the models that still accept a forced call, that call skips thinking. So when
+you replace it, the judge starts to think. It is then a new judge: calibrate it
+again (Module 02 §2.3.6).
 
 ### Refusals: classify them from the estimand
 
@@ -495,10 +509,11 @@ def judge(prompt: str, model: str = "claude-opus-5-6") -> tuple[Outcome, dict]:
     texts = [b.text for b in r.content if b.type == "text"]
     try:
         v = json.loads(texts[-1])           # the last block: an earlier one can hold unfinished JSON
-    except (IndexError, ValueError):
+        verdict = str(v["verdict"]).upper()     # models up to 5.5 can change the capitals
+    except (IndexError, ValueError, KeyError, TypeError):         # no JSON, or not the schema
         return Outcome.UNMEASURED, {"reason": "no readable JSON", "category": None}
     verdicts = {"PASS": Outcome.PASS, "FAIL": Outcome.FAIL}
-    return verdicts.get(v["verdict"], Outcome.UNMEASURED), v      # UNKNOWN is not a FAIL
+    return verdicts.get(verdict, Outcome.UNMEASURED), v           # UNKNOWN is not a FAIL
 
 
 def report(outcomes: list[Outcome]) -> str:
@@ -742,7 +757,7 @@ tasks needed to break even = cost to write and maintain the memory, in dollars
                              / cost saved per task, in dollars
 ```
 
-Count dollars, not tokens. Writing notes costs output tokens, and the tokens that notes save are mostly input. On Opus 5.6, output costs 5 times as much. In the 25-question test, search plus notes saved about 20,000 tokens per question compared with search alone. As input on Opus 5.6, that is worth $0.08. If the notes had cost $200 to build (our example number), they would pay off after 2,500 questions. Below that, use search alone, unless you need the higher score.
+Count dollars, not tokens. Writing notes costs output tokens, and the tokens that notes save are mostly input. On Opus 5.6, output costs 5 times as much. In the 25-question test, search plus notes saved about 20,000 tokens per question compared with search alone. As fresh input on Opus 5.6, that is worth $0.08. If they were all cache reads, it is worth only $0.004. Suppose the notes cost $200 to build (our example number). Then they pay off after 2,500 questions in the first case, and after 50,000 in the second. So take the split from your own `usage` fields. Below the break-even point, use search alone, unless you need the higher score.
 
 ---
 

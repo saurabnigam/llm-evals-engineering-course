@@ -440,9 +440,12 @@ def audit_graders(tasks):
         if fails_correct or (correct and "no verdict" not in on_correct):
             correct_passed.append(not fails_correct)
 
-    floor = sum(bad_passed) / len(bad_passed) if bad_passed else None                  # with no work done
-    ceiling = sum(correct_passed) / len(correct_passed) if correct_passed else None    # see the text
-    return found, floor, ceiling
+    def share(measured):                       # None if more than 5% of the tasks gave no answer
+        enough = measured and len(measured) >= 0.95 * len(tasks)
+        return sum(measured) / len(measured) if enough else None
+
+    # The floor: with no work done. The ceiling: see the text.
+    return found, share(bad_passed), share(correct_passed)
 
 def earned_rate(passed, runs, read, shortcuts):
     """You read `read` passing runs, chosen at random. `shortcuts` of them did not do the task."""
@@ -475,7 +478,7 @@ found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GR
 
 Only the last grader passes this audit. That does not prove that it is right. It rejects "The total is $1,250.00, due in 30 days", because 30 is the last number. An audit finds only the faults that your examples can show, so add every new wording that you meet. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
 
-**Read the floor and the ceiling together with the score.** An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So with a ceiling of 75%, up to 25 points between two models can be spelling and not skill. That also holds when both score below the ceiling. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
+**Read the floor and the ceiling together with the score.** If either is `None`, more than 5% of the tasks gave no answer. Then repair the tasks in `not audited` first. An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So with a ceiling of 75%, a gap of 25 points between two models can be spelling and not skill. That also holds when both score below the ceiling. It can be even more, because the audit knows only the wordings that you tried. Add the answer "due in 30 days" from above to `CORRECT`, and the ceiling falls to 25%. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
 
 ### Read the runs that passed
 
@@ -581,7 +584,7 @@ Five developments from July–September 2026 extend the taxonomy and detection m
   | Distributional | The template: the item is new, but the pattern was common in training | Change names, numbers and irrelevant clauses, and report both scores |
   | Acquired | The answer, found during the run (§12.3b) | Isolate the environment and read the transcripts |
 
-  So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` and `temporal` rows in the dict above are both "direct" in this paper, because the item or its answer was online. The labels are not easy to apply: two outside coders agreed only weakly on 29 documents (median weighted kappa 0.21). An earlier 2026 paper adds that contamination *detectors* degrade under distribution shift and scale, so do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
+  So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` and `temporal` rows in the dict above are both "direct" in this paper, because the item or its answer was online. The labels are not all easy to apply. Two outside coders checked which types 29 reports address. By the limit that the authors set in advance, they agreed well enough on "direct" but not on "acquired". The other three were too rare in the reports to test. An earlier 2026 paper tested three contamination *detectors* in 335 evaluations, and only 201 gave the correct result. One raised false alarms when the comparison data differed from the benchmark. Another needs far more data than a benchmark has. So do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
 - **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. AISI's report of December 2, 2026 gives 40 minutes (28 to 64) for GPT-6 Astra and repeats the warning about memorised problems (Module 10 §10.12). (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
 - **(e) Contamination can also understate capability.** Every failure mode catalogued in this module inflates scores. A September 2026 paper argues the opposite direction also happens: near-saturated physics benchmarks, re-graded by domain experts, turn out to be "broken" in ways that make reported scores *lower* than real competence — closed-ended grading penalizes correct answers expressed differently than the reference key. Keep both directions in view when a score looks wrong: a benchmark can mislead by being too generous or too stingy, and the fix (expert re-grading vs. holdout construction) looks different for each. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
@@ -638,9 +641,10 @@ class ContaminationDetector:
                 f"Complete this question: {truncated}",
                 max_tokens=200
             )
-            completion_overlap = self._text_similarity(
-                completion, question[len(question)//2:]
-            )
+            # Leave out a repeated first half, and what the model adds after the question
+            hidden = question[len(question)//2:]
+            reply = (completion or "").strip().removeprefix(truncated.strip())
+            completion_overlap = self._text_similarity(reply[:len(hidden)], hidden)
             
             # Probe 2: Record capability on the item. Correctness alone is not
             # contamination evidence.
@@ -999,7 +1003,7 @@ This is a list of cases, not a measured rate, so it does not show that saturatio
 
 The same card also formally retired evaluation methodology, not just individual benchmarks. The rule-out AI R&D task battery used in earlier cards (including the Opus 4.6 card) is dropped, with a stated reason this time: *"recent models have crossed the highest human baselines... results on such tasks are no longer a significant component of our RSP and FCF capability threshold determinations"* — the same saturation-by-capability pattern as CoBench's predecessor above, now extended past the AI-R&D domain entirely. Two narrower evals inside the bio-risk section went the same way: **Long-Form Virology Tasks**, reported saturated, and **DNA Synthesis Screening Evasion**, deprecated with no replacement named. Four separate retirement events in one card, only two with a stated reason (the AI-R&D battery: capability; Long-Form Virology: saturation) — the headline-table group above and DNA Synthesis Screening Evasion carry no stated reason at all. Track which is which before you cite an absence as evidence of anything. [Opus 5.5 system card, Sept 22, 2026](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)
 
-**Measurement ceiling ≠ saturation.** This module's own METR citation (§12.2, third-party testers) deserves the same scrutiny. METR's time-horizon page has not been updated since May 8, 2026, and METR's own page states that measurements above roughly 16 hours are unreliable on its current task suite. Read the frontier's current time-horizon entry as *where the instrument ran out of dynamic range*, not as a capability milestone the frontier has since blown past. Secondary reporting suggests the published estimate is now sensitive to how the scorer credits cheating/reward-hacking behavior on the underlying tasks — that specific claim is unverified against a METR publication, so treat it as a hypothesis worth watching, not a number to cite. Reliably measuring tasks longer than the current ceiling needs month-scale, human-baselined task construction, which METR itself calls slow and expensive — the same "your instrument has a ceiling" lesson as a saturated public benchmark, just driven by measurement cost instead of model capability. [metr.org/time-horizons](https://metr.org/time-horizons/)
+**Measurement ceiling ≠ saturation.** This module's own METR citation (§12.2, third-party testers) deserves the same scrutiny. On September 23, 2026, METR's time-horizon page still showed its data of May 8. The page said that measurements above roughly 16 hours are unreliable on its task suite. Read an entry at that limit as *where the instrument ran out of dynamic range*, not as a capability milestone. (METR published a newer update on November 20, 2026, see Module 10 §10.13.) Secondary reporting suggests the published estimate is now sensitive to how the scorer credits cheating/reward-hacking behavior on the underlying tasks — that specific claim is unverified against a METR publication, so treat it as a hypothesis worth watching, not a number to cite. Reliably measuring tasks longer than the current ceiling needs month-scale, human-baselined task construction, which METR itself calls slow and expensive — the same "your instrument has a ceiling" lesson as a saturated public benchmark, just driven by measurement cost instead of model capability. [metr.org/time-horizons](https://metr.org/time-horizons/)
 
 ---
 
@@ -1468,9 +1472,10 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
     if choice.finish_reason != "stop" or choice.message.refusal or not (out or "").strip():
         return None
     normalize = lambda text: " ".join(text.lower().split())
-    return SequenceMatcher(
-        None, normalize(out), normalize(canonical_suffix)
-    ).ratio()
+    hidden = normalize(canonical_suffix)
+    # A reply may repeat the prefix first, or add a solution after the item. Leave both out.
+    reply = normalize(out).removeprefix(normalize(prefix)).strip()[:len(hidden)]
+    return SequenceMatcher(None, reply, hidden).ratio()
 
 # Inspect item-level results. Compare against unpublished control questions
 # with similar length and template; do not turn the ratio into an unsupported

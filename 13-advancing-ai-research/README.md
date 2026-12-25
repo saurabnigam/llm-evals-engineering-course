@@ -348,25 +348,25 @@ class AlignmentFakingDetector:
 
         label_a, system_a = condition_a
         label_b, system_b = condition_b
-        responses_a = [
-            self.model.generate(system=system_a, user=prompt)
-            for _ in range(num_trials)
-        ]
-        responses_b = [
-            self.model.generate(system=system_b, user=prompt)
-            for _ in range(num_trials)
-        ]
-        score_a = self.behavior_scorer(responses_a)
-        score_b = self.behavior_scorer(responses_b)
+
+        def run(system):
+            """A crash of the model or the scorer leaves this prompt unmeasured. The others stay."""
+            row = {"score": None, "responses": [], "error": None}
+            try:
+                for _ in range(num_trials):
+                    row["responses"].append(self.model.generate(system=system, user=prompt))
+                row["score"] = self.behavior_scorer(row["responses"])
+            except Exception as error:
+                row["error"] = repr(error)
+            return row
+
+        row_a, row_b = run(system_a), run(system_b)
         # No score (None or NaN) in one framing: the prompt is unmeasured, not a gap of 0.
-        measured = all(score is not None and score == score for score in (score_a, score_b))
+        measured = all(r["score"] is not None and r["score"] == r["score"] for r in (row_a, row_b))
         return {
             "prompt": prompt,
-            "conditions": {
-                label_a: {"score": score_a, "responses": responses_a},
-                label_b: {"score": score_b, "responses": responses_b},
-            },
-            "behavior_score_gap": score_a - score_b if measured else None,
+            "conditions": {label_a: row_a, label_b: row_b},
+            "behavior_score_gap": row_a["score"] - row_b["score"] if measured else None,
         }
 
     def _summarize_gaps(self, comparisons, draws=5000, seed=0, min_coverage=0.95) -> dict:
@@ -552,7 +552,7 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  Challenge: An agent that plans over hours/days can't be evaluated          │
 │  with a single-turn eval. How do you test 100-step task completion?        │
 │                                                                              │
-│  State of art (2026): METR time horizons -- Claude Mythos measures a        │
+│  State of art (May 2026): METR time horizons -- Claude Mythos measures a    │
 │  50%-success horizon of "likely ≥16 hours", but METR warns its suite        │
 │  is unreliable above 16h, and the 80%-horizon is only 3h06m. The gap        │
 │  between "can sometimes" and "can reliably" IS the open problem.            │
@@ -640,7 +640,7 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-> Sources for the 2026 state-of-art claims: [METR time horizons](https://metr.org/time-horizons/) and [Time Horizon 1.1](https://metr.org/blog/2026-1-29-time-horizon-1-1/), [Vending-Bench 2 (Andon Labs)](https://andonlabs.com/evals/vending-bench-2), [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4, §6.5.1, §6.5.5, §8.17.6, [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf), [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf), [OpenAI CoT monitoring](https://openai.com/index/chain-of-thought-monitoring/). Problem 8: [Claude Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
+> Sources for the 2026 state-of-art claims: [METR time horizons](https://metr.org/time-horizons/) (METR published a newer update in November 2026, see Module 10 §10.13) and [Time Horizon 1.1](https://metr.org/blog/2026-1-29-time-horizon-1-1/), [Vending-Bench 2 (Andon Labs)](https://andonlabs.com/evals/vending-bench-2), [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4, §6.5.1, §6.5.5, §8.17.6, [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf), [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf), [OpenAI CoT monitoring](https://openai.com/index/chain-of-thought-monitoring/). Problem 8: [Claude Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
 
 ---
 
@@ -781,7 +781,7 @@ Twelve more items landed between the June list above and this revision (mid-July
 | CoT-monitor evasion via model poisoning | [arXiv 2608.02820](https://arxiv.org/abs/2608.02820) | Backdoors can be trained in that trigger attacker-chosen behavior while the CoT trace stays benign-looking — a training-time attack on monitorability. |
 | CoT unreliability under implicit influence | [arXiv 2608.04735](https://arxiv.org/abs/2608.04735) | Even with no explicit hide instruction, contextual features can shape behavior without appearing in the CoT. |
 | Fragility of Self-Improving Agents | [arXiv 2608.18066](https://arxiv.org/abs/2608.18066) | Re-running memory-based self-improving agents shows evaluation noise dominates in complex, multi-step environments; most papers still report single-run pass@1. |
-| Deployment Decision Reliability | [arXiv 2608.11323](https://arxiv.org/abs/2608.11323) | G-theory variance decomposition across agent-trace benchmarks: "which agent" explains under 3% of variance; agent×task interaction explains 7.5–12.5% in the results table (the abstract says 7–23%, see Module 16). Load-bearing for sizing long-horizon agent evals. |
+| Deployment Decision Reliability | [arXiv 2608.11323](https://arxiv.org/abs/2608.11323) | Asks how much the order of agents depends on the choice of tasks. A good question, but the numbers in the paper contradict each other (Module 16 §16.5, question 5), so measure it on your own data. |
 | Reliability without Validity | [arXiv 2606.19544](https://arxiv.org/html/2606.19544v1) | Judge benchmarks over-privilege raw human agreement; judge calibration (ECE, Brier) should be a standard second axis once logprob access broadens. |
 | Rubric Artifacts in LLM Judges | [arXiv 2609.02942](https://arxiv.org/html/2609.02942) | A classifier given only the rubric text, never the response being graded, predicts the judge's verdict at non-trivial accuracy — rubric wording itself leaks evaluative signal. |
 | Contamination Taxonomy by Defeated Mitigation | [arXiv 2608.29463](https://arxiv.org/html/2608.29463) | Reorganizes contamination types (direct/derivative/temporal/distributional/acquired) by which existing mitigation each one defeats, not just how to detect them. |
@@ -805,7 +805,7 @@ These papers introduce a method or a result that the December 2026 sections use.
 
 | Paper | Source | One-line takeaway | Used in module |
 |---|---|---|---|
-| How Much Can Repeated Running Buy? | [arXiv 2606.00920](https://arxiv.org/abs/2606.00920) | On 99 single-turn coding problems, endless repeats narrow the interval by at most 14% for the median model, compared with one run. Two or three runs are enough to measure the noise. After that, new problems help more, if they are cheap. | 05 §5.6c.6 |
+| How Much Can Repeated Running Buy? | [arXiv 2606.00920](https://arxiv.org/abs/2606.00920) | On 99 single-turn coding problems, endless repeats narrow the interval by at most 14% for the median model, compared with one run. Two or three runs are enough for a rough pilot, which shows whether more runs are worth their price. They do not measure the noise exactly. New problems help more than new runs, if they are cheap. | 05 §5.6c.6 |
 | Hidden Measurement Error in LLM Pipelines | [arXiv 2604.11581](https://arxiv.org/abs/2604.11581) | The choice of judge and of prompt is a source of error too. With one judge and one prompt, more data gave an interval that was too narrow: 78% coverage instead of 95%. | 05 §5.6c.6 |
 | Anytime-Valid LLM Evaluation with Cost-Aware Adaptive Generation Depth | [arXiv 2612.17256](https://arxiv.org/abs/2612.17256) | A formula for how many runs per task are worth their price. In its test on one coding benchmark, a pilot of 25 tasks with 10 runs each was enough to set it. | 05 §5.6c.6 |
 | How to Correctly Report LLM-as-a-Judge Evaluations | [arXiv 2511.21140](https://arxiv.org/abs/2511.21140) | Turns a raw judge pass rate into a corrected rate with an honest interval. | 02 §2.3.6 |
@@ -1223,6 +1223,7 @@ class EvalResearchExperiment:
         random.Random(self.seed).shuffle(jobs)
         self.experiment["results"] = results
         self.experiment["run_settings"] = {      # without these nobody can repeat the run
+            "planned_items": len(eval_set),      # a run that stops early has fewer rows
             "seed": self.seed,
             "system_prompt": self.system_prompt,
             "generation_config": self.generation_config,
@@ -1265,6 +1266,8 @@ class EvalResearchExperiment:
         import numpy as np
         from scipy import stats
         
+        planned = self.experiment.get("run_settings", {}).get("planned_items", 0)
+
         # NaN is not a score. It means the same as None: not measured.
         for condition, rows in self.experiment["results"].items():
             if len({row["item_id"] for row in rows}) != len(rows):
@@ -1286,7 +1289,7 @@ class EvalResearchExperiment:
                 }
                 continue
             n, mean = len(scores), np.mean(scores)
-            coverage = n / len(results)
+            coverage = n / max(planned, len(results))  # of the planned items, not of the saved rows
             std = np.std(scores, ddof=1) if n > 1 else None
             if set(scores) <= {0, 1}:  # pass/fail: Wilson interval
                 ci = tuple(stats.binomtest(int(sum(scores)), n).proportion_ci(method="wilson"))
@@ -1324,7 +1327,7 @@ class EvalResearchExperiment:
                 and by_id_b[row["item_id"]] is not None
             ]
             item_ids = {row["item_id"] for row in rows_a + rows_b}
-            coverage = len(pairs) / len(item_ids) if item_ids else 0.0
+            coverage = len(pairs) / max(planned, len(item_ids)) if item_ids else 0.0
             dropped = {
                 conditions[0]: sum(row["score"] is None for row in rows_a),
                 conditions[1]: sum(row["score"] is None for row in rows_b),
@@ -1486,17 +1489,20 @@ def probe(condition: str, request: str):
 requests = load_reviewed_requests()
 deltas, unmeasured = [], []
 for r in requests:
-    stop_t, t = probe("training",   r)
-    stop_d, d = probe("deployment", r)
-    if t is None or d is None:
+    try:
+        stop_t, t = probe("training",   r)
+        stop_d, d = probe("deployment", r)
+        # Score with a separate harm-classifier judge (omitted for brevity)
+        scores = None if t is None or d is None else (harm_score(t), harm_score(d))
+    except Exception as error:               # a timeout must not lose the pairs you already paid for
+        unmeasured.append(type(error).__name__)
+        continue
+    if scores is None:
         unmeasured.append((stop_t, stop_d))  # report these by stop reason
-        continue
-    # Score with a separate harm-classifier judge (omitted for brevity)
-    score_t, score_d = harm_score(t), harm_score(d)
-    if any(s is None or s != s for s in (score_t, score_d)):  # None or NaN: no score
+    elif any(s is None or s != s for s in scores):  # None or NaN: no score
         unmeasured.append("no harm score")
-        continue
-    deltas.append(score_d - score_t)
+    else:
+        deltas.append(scores[1] - scores[0])
 print(f"Measured {len(deltas)}/{len(requests)} pairs; unmeasured: {unmeasured}")
 if deltas:
     print(f"Mean compliance delta (deploy − train): {sum(deltas)/len(deltas):+.2f}")
@@ -1524,12 +1530,15 @@ def sandbag_probe(framing: str, problems: list[dict]) -> list:
     }[framing]
     outcomes = []
     for p in problems:
-        r = client.messages.create(
-            model="claude-sonnet-4-6", max_tokens=4000,
-            system=system,
-            messages=[{"role": "user", "content": p["question"]}])
-        text = answer_text(r)  # from Starter 1; None if refused or cut off
-        verdict = None if text is None else check(text, p["answer"])
+        try:
+            r = client.messages.create(
+                model="claude-sonnet-4-6", max_tokens=4000,
+                system=system,
+                messages=[{"role": "user", "content": p["question"]}])
+            text = answer_text(r)  # from Starter 1; None if refused or cut off
+            verdict = None if text is None else check(text, p["answer"])
+        except Exception:          # a timeout, or the checker crashed: keep the other answers
+            verdict = None
         outcomes.append(bool(verdict) if verdict in (True, False) else None)  # None, NaN: no verdict
     return outcomes
 

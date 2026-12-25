@@ -116,16 +116,18 @@ completion = model.generate(prompt + user_message)
 # much the model thinks before answering. It changes BOTH score and cost, often
 # by a lot. Record it next to every eval number you report (Module 15 §15.3).
 
-# TOKENS: how LLMs measure text length. The rule of thumb is ~4 characters per
-# token for ordinary English prose — but it is only a rule of thumb, and it is
-# badly wrong for code, JSON, and non-English text (often 1.5–3x more tokens).
+# TOKENS: how LLMs measure text length. The old rule of thumb is ~4 characters
+# per token for ordinary English prose. Claude models since Opus 4.7 use a new
+# tokenizer with about 2.5 characters per token, so the same text costs more
+# tokens. Code, JSON and non-English text need even more (often 1.5–3x).
+# Source: platform.claude.com/docs/en/about-claude/models/overview
 # Never estimate a bill or a context budget from character counts, and never
 # use a different vendor's tokenizer: tokenization differences depend on the
 # text and model, so a fixed percentage is not reliable. Count exactly:
 #     client.messages.count_tokens(model="claude-opus-5", messages=[...])
 
 # CONTEXT WINDOW: how much text the model can "see" at once.
-# The mid-2026 frontier converged on 1M tokens (≈ 2,500 pages): Claude Opus 5,
+# The mid-2026 frontier converged on 1M tokens (about 2,000 pages): Claude Opus 5,
 # Fable 5, Opus 4.8, and Sonnet 5 all offer 1M, as do Gemini 3.x Pro and the
 # open-weights DeepSeek-V4 and Kimi K3. (Some smaller models still have
 # 128-256K. Claude Haiku 4.5 has 200K, but Haiku 5.5, released on
@@ -362,13 +364,17 @@ test_cases = [
 ]
 
 # 3. Define evaluators
+def contains_word(text: str, word: str) -> bool:
+    """Whole words only. "CSS" is in "HTML,CSS", but "4" is not in "14", "4.5", "4,000" or "-4"."""
+    # The rule is stricter next to a digit. \u2212 and \u2013 are the minus sign and the dash
+    # that models often write.
+    before = r"(?<!\w)(?<!\d[.,])(?<![-\u2212\u2013])" if word[:1].isdigit() else r"(?<!\w)"
+    after = r"(?!\w|[.,]\d)" if word[-1:].isdigit() else r"(?!\w)"
+    return bool(re.search(before + re.escape(word) + after, text, re.IGNORECASE))
+
 def simple_contains_eval(response: str, expected: list) -> float:
-    """Share of expected strings found as whole words ("4" is not in "14", "4.5" or "-4")"""
-    matches = sum(
-        bool(re.search(rf"(?<![\w.,-]){re.escape(exp)}(?!\w|[.,]\d)", response, re.IGNORECASE))
-        for exp in expected
-    )
-    return matches / len(expected)
+    """Share of expected strings found in the response"""
+    return sum(contains_word(response, exp) for exp in expected) / len(expected)
 
 def property_eval(response: str, expected: list) -> float:
     """Share of expected properties that hold. An unknown name raises KeyError."""
@@ -669,13 +675,9 @@ def eval_exact(response: str, expected: str) -> bool:
 
 ### Pattern 2: Contains Keywords
 ```python
-import re
-
 def eval_contains(response: str, keywords: list) -> float:
-    """Whole words only (§0.4): "14" must not match inside "2014" or "14.5"."""
-    found = sum(1 for k in keywords
-                if re.search(rf"(?<![\w.,-]){re.escape(k)}(?!\w|[.,]\d)", response, re.IGNORECASE))
-    return found / len(keywords)
+    """Whole words only, with contains_word from §0.4: "14" is not in "2014" or "14.5"."""
+    return sum(contains_word(response, k) for k in keywords) / len(keywords)
 ```
 
 ### Pattern 3: LLM-as-Judge — binary verdict plus evidence
@@ -748,7 +750,7 @@ Now that you understand the foundations, proceed to:
 | **LLM** | Large Language Model (Claude, GPT, Gemini, DeepSeek, Kimi, etc.) |
 | **Prompt** | Instructions/context given to the model |
 | **Completion** | The model's output/response |
-| **Token** | Unit of text (~4 chars of English prose; far fewer chars per token for code and non-English — measure, don't estimate) |
+| **Token** | Unit of text. In English prose, about 4 characters on older models and about 2.5 on Claude models since Opus 4.7. Code and non-English text have fewer. Measure, do not estimate |
 | **Temperature** | Sampling knob supported by some models. **0 is not a determinism guarantee**; several current Claude models reject non-default values (§0.2, Module 15 §15.2) |
 | **Effort** | Separate reasoning-control knob on models that support it. It can change score and cost; record it with a score |
 | **Hallucination** | Model inventing false information |

@@ -722,16 +722,19 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
                            timeout_s: int = 30) -> float:
     """A minimal RLVR-style reward: run the model's code against hidden tests.
 
-    n_tests: how many tests the file holds. First run a reference solution in the
-    same sandbox. It must get 1.0. That proves that the test file works, and it shows
-    how long the tests take. Set timeout_s to at least three times that. In the test
-    file, import by name: after `import *`, pytest also runs the solution's own tests.
+    First run a reference solution in the same sandbox. It must get 1.0. That proves
+    that the test file works. n_tests is the number `tests` in the report.xml of this
+    run. pytest counts a parametrized test once per case, and pytest 9 also counts
+    subtests. In the test file, import by name: after `import *`, pytest also runs the
+    solution's own tests.
 
     Returns 1.0 if the solution passes every test, and 0.0 if not. A solution that
     does not import, hangs, skips a test, adds one or ends the process also gets 0.0.
     There is no "unmeasured" here: a model could learn to choose it to avoid a zero.
-    But a broken sandbox gives 0.0 too. So run the reference solution again after
-    each batch. If it no longer gets 1.0, throw the batch away.
+    But a slow or broken sandbox gives 0.0 too. So put copies of the reference
+    solution into every batch, among the others. If one of them does not get 1.0,
+    throw the batch away. Set timeout_s to at least three times what the reference
+    needs in a full batch.
     No learned reward model anywhere.
     This exact artifact doubles as an EVAL GRADER -- which is why
     'environments are the new datasets' (see below).
@@ -753,13 +756,16 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
                 cwd=tmp, capture_output=True, timeout=timeout_s,
             )
         except subprocess.TimeoutExpired:
-            return 0.0  # the reference solution finished in time, so this one hangs
+            return 0.0  # the reference copies in this batch finish in time, so this one hangs
         report = os.path.join(tmp, "report.xml")
         if result.returncode != 0 or not os.path.exists(report):
             return 0.0  # a test failed, or os._exit(0) in the solution left no report
-        suite = ET.parse(report).getroot().find("testsuite")
-        total = int(suite.get("tests"))
-        passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
+        try:
+            suite = ET.parse(report).getroot().find("testsuite")
+            total = int(suite.get("tests"))
+            passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
+        except (ET.ParseError, AttributeError, TypeError, ValueError):
+            return 0.0  # pytest writes a valid report, so the solution wrote this one
         # Check the total too: a solution can skip one test and add one of its own.
         return 1.0 if passed == total == n_tests else 0.0
 
@@ -772,6 +778,9 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 #  - Can the solution read/modify the test file? (sandbox it)
 #  - Can it monkeypatch pytest, replace a test function in memory, or write a
 #    fake report.xml? (run the solution in its own process, away from the tests)
+#  - Can it return an object that is equal to everything (an `__eq__` that always
+#    says True)? Then every `assert f(x) == y` passes. (send the result out of the
+#    solution's process as JSON and compare plain values, Module 02 §2.2.5)
 #  - Can it call pytest.skip() or pytest.xfail() in the tests that it cannot
 #    pass, or add easy tests? (check both counts, as above)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
@@ -780,6 +789,8 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 #     layouts so a hardcoded leaked address scores zero -- Fable 5
 #     system card §3.2.1)
 ```
+
+**A busy machine gives false zeros.** We ran 64 correct solutions on a machine with 4 cores. The limit was three times what one run needs alone. With 16 runs at the same time, at least 62 of the 64 got 0.0, and training on such a batch teaches the model that correct code is wrong. A reference run before and after the batch does not show this: both times it got 1.0, because the machine was idle again. That is why its copies must run inside the batch. The same holds for every eval with a time limit.
 
 ### RL Environments Are the New Datasets
 
@@ -1067,7 +1078,7 @@ CAISI's independent evaluation is not just a gap-filler — it's the canonical s
 
 ### The Shared Yardstick: METR Time Horizons
 
-Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. GPT-5 measured ~2h17m (2025); by May 2026, Claude Mythos sits at "likely ≥16 hours" -- beyond what METR's current suite can reliably measure -- while the 80%-horizon is only 3h06m ([metr.org/time-horizons](https://metr.org/time-horizons/)). That 50%-vs-80% gap is the reliability story at frontier scale: a model that succeeds half the time on 16-hour tasks can only be *relied on* (80% success) for ~3-hour ones. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
+Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. GPT-5 measured ~2h17m (2025); by May 2026, Claude Mythos sat at "likely ≥16 hours" -- beyond what METR's suite could reliably measure then -- while the 80%-horizon was only 3h06m ([metr.org/time-horizons](https://metr.org/time-horizons/); for the newer update of November 2026, see Module 10 §10.13). That 50%-vs-80% gap is the reliability story at frontier scale: a model that succeeds half the time on 16-hour tasks can only be *relied on* (80% success) for ~3-hour ones. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
 
 ---
 

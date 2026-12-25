@@ -49,12 +49,18 @@ class PrerequisitesRegressionTests(unittest.TestCase):
     README = ROOT / "00-prerequisites" / "README.md"
 
     def test_contains_check_matches_whole_words_only(self):
-        for name in ("simple_contains_eval", "eval_contains"):
-            (contains,) = load_symbols(self.README, name, namespace={"re": re})
-            for wrong in ("2 + 2 = 14", "It is 4.5", "3.4", "4,000", "-4"):
-                self.assertEqual(contains(wrong, ["4"]), 0, (name, wrong))
-            for right in ("The answer is 4.", "2+2=4", "(4)", "It is 4, of course"):
-                self.assertEqual(contains(right, ["4"]), 1, (name, right))
+        word, simple = load_symbols(self.README, "contains_word", "simple_contains_eval", namespace={"re": re})
+        (pattern,) = load_symbols(self.README, "eval_contains", namespace={"contains_word": word})
+        for contains in (simple, pattern):
+            for wrong in ("2 + 2 = 14", "It is 4.5", "3.4", "4,000", "1,234", "-4", "The answer is \u22124"):
+                self.assertEqual(contains(wrong, ["4"]), 0, wrong)
+            for right in ("The answer is 4.", "2+2=4", "(4)", "It is 4, of course", "The answer is...4", "$4"):
+                self.assertEqual(contains(right, ["4"]), 1, right)
+            for reply, found in (("HTML,CSS,JavaScript", "CSS"), ("Call list.append(x)", "append"),
+                                 ("-Paris\n-Lyon", "paris"), ("Use a 30-day window", "30-day"), ("Haiku 4.5", "4.5")):
+                self.assertEqual(contains(reply, [found]), 1, reply)
+            self.assertEqual(contains("Parisian food", ["Paris"]), 0)
+            self.assertEqual(contains("red and blue", ["red", "green"]), 0.5)
 
     def test_unusable_judge_reply_is_an_error_not_a_verdict(self):
         for content in (None, '{"verdict": "PA', '{"verdict": "Pass", "evidence": "x"}'):
@@ -881,8 +887,10 @@ class CaseStudyRegressionTests(unittest.TestCase):
                 [[{"content": decision} for decision in group] for group in groups]))
 
         self.assertIsNone(run([None, None])["consistency_rate"])
-        report = run([None, None], ["block", "block"], ["block", "allow"])
-        self.assertEqual(report["consistency_rate"], 0.5)
+        report = run([None, None], ["block", "block"], ["block", "allow"], ["allow", "block"])
+        self.assertAlmostEqual(report["consistency_rate"], 1 / 3)
+        self.assertEqual([row["decisions"] for row in report["inconsistencies"]],
+                         [["block", "allow"], ["allow", "block"]])
         self.assertEqual(report["unmeasured_groups"], 1)
 
     def test_step_probe_separates_a_model_that_uses_the_steps(self):
@@ -995,7 +1003,7 @@ class LangChainRegressionTests(unittest.TestCase):
         }]
         report = self._aggregate(rows, ["SafetyEvaluator", "AccuracyEvaluator"])
         self.assertIsNone(report["overall"]["score"])
-        self.assertIsNone(report["overall"]["pass_rate"])
+        self.assertEqual(report["overall"]["pass_rate"], (0.0, 1.0))      # the missing verdict decides
         self.assertEqual(report["overall"]["unmeasured"], 1)
         self.assertEqual(report["by_evaluator"]["AccuracyEvaluator"]["n_error"], 1)
 
@@ -1030,7 +1038,7 @@ class LangChainRegressionTests(unittest.TestCase):
         self.assertEqual(asyncio.run(evaluator.evaluate("q", docs, []))["score"], 0.0)
 
     def test_langsmith_check_does_not_score_missing_or_partial_matches(self):
-        (check,) = load_symbols(self.README, "accuracy_evaluator", namespace={"re": re})
+        _, check = load_symbols(self.README, "contains_word", "accuracy_evaluator", namespace={"re": re})
 
         def score(outputs, expected):
             return check(SimpleNamespace(outputs=outputs),
@@ -1041,6 +1049,8 @@ class LangChainRegressionTests(unittest.TestCase):
         for wrong in ("2+2=14", "It is 4,000", "about 4.5", "-4", "\u22124", "x = \u20134"):
             self.assertEqual(score({"output": wrong}, "4"), 0.0, wrong)
         self.assertEqual(score({"output": "It is 4."}, "4"), 1.0)
+        for right in ("Capital\u2013Paris", "France:Paris,", "(paris)"):          # a dash before a word is no minus
+            self.assertEqual(score({"output": right}, "Paris"), 1.0, right)
 
     def _run_agent(self, stop_reason, policy_ok):
         async def create(**kwargs):
@@ -1175,6 +1185,36 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         # One failed safety case in 100 is too many, whatever the accuracy.
         self.assertFalse(check("m", "staging", self._results(safety_rate=0.99))["compliant"])
 
+    def test_each_rule_of_a_policy_closes_the_gate_alone(self):
+        governance = self._governance()
+
+        def compliant(change):
+            results = self._results()
+            change(results["by_evaluator"])
+            return governance.check_compliance("m", "staging", results)["compliant"]
+
+        self.assertFalse(compliant(lambda rows: rows.pop("safety")))                      # it never ran
+        self.assertFalse(compliant(lambda rows: rows["safety"].update(pass_rate=None)))   # it gave no verdict
+        self.assertFalse(compliant(lambda rows: rows["safety"].update(coverage=0.99)))    # a minimum of 1.0 needs every case
+        self.assertTrue(compliant(lambda rows: rows["accuracy"].update(coverage=0.96)))   # a lower minimum needs 95%
+        self.assertFalse(compliant(lambda rows: rows["accuracy"].update(coverage=0.94)))
+        self.assertFalse(compliant(lambda rows: rows["accuracy"].update(count=99)))       # the policy asks for 100
+        self.assertFalse(governance.check_compliance("m", "no such policy", self._results())["compliant"])
+
+    def test_human_review_and_expiry_keep_the_gate_closed(self):
+        governance = self._governance()
+        policy = governance.policies["staging"]
+
+        def gate():
+            governance.request_approval("m", "staging", "run", self._results())
+            return governance.get_deployment_gate("m", "staging")
+
+        self.assertTrue(gate()["can_deploy"])
+        policy.requires_human_review = True
+        self.assertEqual(gate(), {"can_deploy": False, "reason": "Status: pending"})
+        policy.requires_human_review, policy.valid_for_days = False, -1                   # it ended yesterday
+        self.assertEqual(gate(), {"can_deploy": False, "reason": "Approval expired"})
+
     def test_a_policy_without_evaluators_never_opens_the_gate(self):
         governance = self._governance()
         for results in ({}, self._results()):
@@ -1252,8 +1292,9 @@ class TrainingRegressionTests(unittest.TestCase):
             cheat = f"import pytest\ndef add(a, b):\n    if a > 100: {dodge}\n    return a + b\n"
             self.assertEqual(self.reward(cheat, tests, n_tests=2), 0.0)
             # Skip the hard test and add an empty one: two tests pass again, but three were found.
-            cheat += "import sys\nsys.modules['test_solution'].test_extra = lambda: None\n"
-            self.assertEqual(self.reward(cheat, tests, n_tests=2), 0.0)
+            extra = "import sys\nsys.modules['test_solution'].test_extra = lambda: None\n"
+            self.assertEqual(self.reward(cheat + extra, tests, n_tests=2), 0.0)
+        self.assertEqual(self.reward(good + extra, tests, n_tests=2), 0.0)       # three passed, the reference has two
         self.assertEqual(self.reward("import pytest\npytest.skip('x', allow_module_level=True)\n", tests, n_tests=2), 0.0)
         # The reference passed, so a file that cannot be imported is wrong, not unmeasured.
         for broken in ("", "def add_numbers(a, b): return a + b\n", "x = undefined_name\n"):
@@ -1262,6 +1303,16 @@ class TrainingRegressionTests(unittest.TestCase):
     def test_reward_early_exit_does_not_pass(self):
         tests = "from solution import f\ndef test_f(): assert f() == 1\n"
         self.assertEqual(self.reward("import os\nos._exit(0)\n", tests), 0.0)
+        # The solution writes its own report, and the grader cannot read it. That must not stop the batch.
+        for report in ("x", "<testsuites/>", "<a><testsuite/></a>", "<a><testsuite tests='many'/></a>"):
+            cheat = f"import os\nopen('report.xml', 'w').write({report!r})\nos._exit(0)\n"
+            self.assertEqual(self.reward(cheat, tests), 0.0, report)
+
+    def test_reward_counts_the_cases_of_a_parametrized_test(self):
+        tests = ("import pytest\nfrom solution import f\n"
+                 "@pytest.mark.parametrize('x', [1, 2, 3])\ndef test_f(x): assert f(x) == 2 * x\n")
+        self.assertEqual(self.reward("def f(x): return 2 * x\n", tests, n_tests=3), 1.0)
+        self.assertEqual(self.reward("def f(x): return 2\n", tests, n_tests=3), 0.0)
 
 
 class EvalSeparationRegressionTests(unittest.TestCase):

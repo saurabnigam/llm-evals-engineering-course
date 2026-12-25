@@ -227,11 +227,13 @@ def run_loop(
             v = verify(output)
             if v["passed"] not in (True, False, None):    # NaN or "fail" would count as a pass
                 raise TypeError(f"not a verdict: {v['passed']!r}")
+            if not 0 <= (v.get("cost_usd") or 0.0) < float("inf"):       # NaN would switch the ceiling off
+                raise TypeError(f"not an amount: {v['cost_usd']!r}")
         except Exception as exc:      # keep the run in the data; it has no verdict
             crashed = True            # a call that crashed may still have been billed
             v = {"passed": None, "blocked_by": f"infra_error:{type(exc).__name__}"}
         in_tok, cache_read_tok, cache_5m_tok, cache_1h_tok, out_tok = usage
-        if v["passed"] is False and not v.get("blocked_by"):
+        if v["passed"] is not None and not v["passed"] and not v.get("blocked_by"):
             raise ValueError("Rejected verifier result requires a non-empty 'blocked_by' reason")
         h = hashlib.sha256(str(output).encode()).hexdigest()[:16]
 
@@ -243,7 +245,7 @@ def run_loop(
             cache_read_tokens=cache_read_tok,
             cache_creation_5m_tokens=cache_5m_tok,
             cache_creation_1h_tokens=cache_1h_tok,
-            verifier_cost_usd=v.get("cost_usd", 0.0),
+            verifier_cost_usd=v.get("cost_usd") or 0.0,
         ))
 
         # --- Stop condition 0: no verdict. Not a rejection, so do not retry on it ---
@@ -611,9 +613,11 @@ optimizer can trade it away for gains elsewhere.
 ```python
 score = 0.4 * plating + 0.3 * faithfulness + 0.3 * realism    # ❌ buys past a violation
 status = ("FAIL" if "FAIL" in vetoes or sum(scored) < bar     # look for failures first
-          else "UNMEASURED" if "UNKNOWN" in vetoes
-          else "PASS")                                        # ✅ no exchange rate exists
+          else "PASS" if set(vetoes) == {"PASS"} and sum(scored) >= bar
+          else "UNMEASURED")                                  # ✅ no exchange rate exists
 ```
+
+`PASS` is the answer that needs proof: every veto says `PASS`, and the sum reaches the bar. Everything else is a failure or unmeasured. Give a criterion without a verdict the value NaN, and do not leave it out. Without it the sum is smaller, and a missing score would count as a failure.
 
 ### Pattern 3 — Isolated per-criterion judge calls
 
@@ -693,7 +697,11 @@ If you stack gates, measure whether they are genuinely independent. On a labeled
 
 ```python
 def layer_correlation(labels: list[bool], layer_a: list[bool], layer_b: list[bool]) -> dict:
-    """Do these two gates fail on the same items? (labels: True = truly defective)"""
+    """Do these two gates miss the same items?
+
+    labels: True = truly defective. layer_a, layer_b: True = the gate flagged the item.
+    That is `not passed` for the verdicts of §14.2.
+    """
     if not len(labels) == len(layer_a) == len(layer_b):
         raise ValueError("every item needs a label and a verdict from both layers")
     if any(v not in (True, False) for v in [*labels, *layer_a, *layer_b]):   # None, NaN, "fail"
@@ -908,22 +916,26 @@ This class catches mistakes, not a determined caller: any code in the same proce
 ### Promotion gate
 
 ```python
-def can_promote(candidate: dict, baseline: dict, guardrails: dict) -> tuple[bool, str]:
+def can_promote(candidate: dict, baseline: dict, guardrails: dict, policy: dict) -> tuple[bool, str]:
     """Require a meaningful, statistically supported win and intact guardrails.
 
     guardrails: name -> (bound, limit, direction). bound is the unfavourable end of
     the metric's confidence interval. direction is "min" if the metric must stay at
     or above the limit (diversity), "max" if at or below it (complaint rate).
+
+    policy: the other limits. Load every limit from a file that the optimizer
+    cannot change. A candidate must never bring its own limits.
     """
     from math import isfinite
+    from numbers import Real            # also knows NumPy's number types
     needed = [candidate["holdout_score"], baseline["holdout_score"],
-              candidate["minimum_effect"], candidate["holdout_delta_ci_low"],
+              policy["minimum_effect"], candidate["holdout_delta_ci_low"],
               candidate["cost_per_accepted"], baseline["cost_per_accepted"],
               *(x for bound, limit, _ in guardrails.values() for x in (bound, limit))]
-    if not all(isinstance(x, (int, float)) and isfinite(x) for x in needed):
+    if not all(isinstance(x, Real) and isfinite(x) for x in needed):
         return False, "unmeasured: a score, cost, or guardrail is missing or not finite"
     delta = candidate["holdout_score"] - baseline["holdout_score"]
-    if delta < candidate["minimum_effect"] - 1e-9:      # 0.85 - 0.80 is 0.04999999999999993
+    if delta < policy["minimum_effect"] - 1e-9:      # 0.85 - 0.80 is 0.04999999999999993
         return False, "no material gain on frozen holdout"
     if candidate["holdout_delta_ci_low"] <= 0:
         return False, "quality gain is uncertain: paired interval crosses zero"
@@ -935,17 +947,25 @@ def can_promote(candidate: dict, baseline: dict, guardrails: dict) -> tuple[bool
             return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
     # Written as `not a <= b`, because every comparison with NaN is false.
     if not (candidate["cost_per_accepted"]
-            <= baseline["cost_per_accepted"] * candidate["max_cost_multiplier"]):
-        allowed = candidate["max_cost_multiplier"] - 1
+            <= baseline["cost_per_accepted"] * policy["max_cost_multiplier"]):
+        allowed = policy["max_cost_multiplier"] - 1
         return False, f"cost regression exceeds policy limit of {allowed:.0%}"
-    if not guardrails or set(candidate["required_guardrails"]) - set(guardrails):
+    if not guardrails or set(policy["required_guardrails"]) - set(guardrails):
         return False, "unmeasured: a required guardrail was not evaluated"
-    if not candidate["minimum_coverage"] <= candidate["holdout_coverage"] <= 1:   # shares, not percentages
+    if not candidate["holdout_cases"] >= policy["minimum_cases"]:      # coverage is only a share
+        return False, "unmeasured: the holdout is too small"
+    if not policy["minimum_coverage"] <= candidate["holdout_coverage"] <= 1:      # shares, not percentages
         return False, "unmeasured: too few holdout cases have a verdict"
     return True, "promote to canary"
 ```
 
-`minimum_effect` is the smallest gain the product considers worth shipping. `holdout_delta_ci_low` should come from a **paired** confidence interval because the candidate and baseline are evaluated on the same cases; bootstrap the per-case score differences rather than treating the two scores as unrelated samples. `max_cost_multiplier` is also product policy, not a universal 25% rule. `holdout_coverage` is the share of holdout cases with a verdict for both the candidate and the baseline. A candidate must clear all four questions: *was enough measured, is the gain large enough, is it supported by the sample, and did it preserve guardrails?*
+The policy is a product decision. `minimum_effect` is the smallest gain that is worth shipping, and `max_cost_multiplier` is what a gain may cost. Neither has a universal value.
+
+`holdout_cases` is the number of holdout cases with a verdict for both versions, and `holdout_coverage` is their share. **Compute both scores and the interval on these shared cases only.** Otherwise a version that gives no verdict on the hard cases gets a higher average, and looks better than it is.
+
+`holdout_delta_ci_low` is the lower end of a **paired** interval: bootstrap the score differences of the cases, not two separate scores. **Add one extra case with a change of −1 before you do.** Without it, a holdout that happens to contain no failed case gives an interval of almost no width, and the gate reads that as certainty. We simulated a version that gains 2 points on most cases and loses 65 points on 3% of them, so its true gain is 0. The plain bootstrap promoted it in 53% of the runs with 20 cases, and in 21% with 50 cases. With the extra case it was below 1%. The safeguard has a price: with 100 pass/fail cases, a real gain of 9 points was promoted in 57% of the runs instead of 72%. With 200 cases it was 93% instead of 96%. `release_gate` in Module 07 §7.4.2b has the same safeguard.
+
+A candidate must clear all four questions: *was enough measured, is the gain large enough, is it supported by the sample, and did it preserve guardrails?*
 
 ---
 

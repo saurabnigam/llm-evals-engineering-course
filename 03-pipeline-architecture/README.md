@@ -128,7 +128,9 @@ class GoldenDatasetSource(DataSource):
     def _load_from_storage(self) -> list:
         # Could be S3, GCS, local file, etc.
         with open(self.path, 'r') as f:
-            return json.load(f)
+            data = json.load(f)
+        # TestSetManager (3.4.1) stores the rows under 'samples'
+        return data['samples'] if isinstance(data, dict) else data
     
     def _matches_filter(self, item: dict, filters: Optional[dict]) -> bool:
         if not filters:
@@ -910,8 +912,8 @@ class StreamingEvalPipeline:
                         expected=None
                     )
                     score = result['score']
-                    # One NaN would stop the check of the whole window
-                    scores[name] = score if score is not None and math.isfinite(score) else None
+                    # One NaN or one NumPy number would stop the check of the whole window
+                    scores[name] = float(score) if score is not None and math.isfinite(score) else None
                 except Exception as e:
                     scores[name] = None
             
@@ -1568,9 +1570,11 @@ def evaluate_one(sample):
             model="gpt-5.5",
             messages=[{"role": "user", "content": sample["input"]}],
         ).choices[0]
-        # A refused or cut-off answer is a failure of the product. The finish reason
-        # in the trace tells it apart from a wrong answer.
-        out = (choice.message.content or "") if choice.finish_reason == "stop" else ""
+        # A refused or cut-off answer is a failure of the product. Record why there is no
+        # answer: a refusal also ends with finish_reason "stop", like a wrong answer.
+        reason = "refusal" if choice.message.refusal else choice.finish_reason
+        span.set_attribute("eval.end_reason", reason)
+        out = (choice.message.content or "") if reason == "stop" else ""
         score = float(sample["expected"].lower() in out.lower())
         span.set_attribute("eval.score", score)
         return score
@@ -1588,7 +1592,8 @@ This is how the serious benchmarks are built: Terminal-Bench 2.0's 89 hand-craft
 
 ```python
 # pip install inspect-ai   (plus Docker running locally)
-# Put a Dockerfile next to this file whose image has Python 3.11+ and pytest.
+# Put a Dockerfile next to this file. Its image needs Python 3.11+, pytest, and a user
+# without root rights: RUN useradd -m agent
 import re
 from pathlib import Path
 from inspect_ai import Epochs, Task, task
@@ -1597,12 +1602,13 @@ from inspect_ai.dataset import Sample
 from inspect_ai.scorer import scorer, Score, accuracy, pass_at, pass_k, stderr, Target
 from inspect_ai.solver import TaskState
 from inspect_ai.tool import bash, text_editor
-from inspect_ai.util import sandbox
+from inspect_ai.util import SandboxTimeoutError, sandbox
 
 @scorer(metrics=[accuracy(), stderr()])
-def tests_pass():
+def tests_pass(n_tests: int):
     """Outcome-first grading: run the test suite INSIDE the sandbox
-    and grade the end state — never trust the agent's own claim."""
+    and grade the end state — never trust the agent's own claim.
+    n_tests: how many tests pytest reports as passed for a correct fix."""
     async def score(state: TaskState, target: Target) -> Score:
         # The agent can edit /workspace/tests, so grade with a clean host copy. Empty the
         # folder first: a conftest.py that the agent left there can turn every test green.
@@ -1613,15 +1619,19 @@ def tests_pass():
         try:
             result = await sandbox().exec(
                 ["python", "-P", "-m", "pytest", "/grading", "-q", "-c", "/dev/null",
-                 "--rootdir=/grading", "-o", "pythonpath=/workspace"],
-                timeout=120,
+                 "--rootdir=/grading", "-o", "pythonpath=/workspace", "-p", "no:cacheprovider"],
+                timeout=120, user="agent",     # the tests import the agent's code: no root rights
             )
-        except TimeoutError:
+        except SandboxTimeoutError as error:
+            if error.reason == "no_response":  # Docker did not answer: not measured
+                raise
             return Score(value=0.0, explanation="the tests did not finish in 120 s")
+        # Exit code 0 is not enough. With os._exit(0) or pytest.skip() in the agent's code,
+        # pytest also ends with 0. Every test of the host copy must be reported as passed.
+        passed = result.success and re.search(
+            rf"^{n_tests} passed(, \d+ (warnings?|subtests passed))* in ", result.stdout, re.MULTILINE)
         log = (result.stdout + result.stderr)[-2000:]   # keep evidence for triage
-        # pytest also exits with 0 when the agent's code skips a test from the inside.
-        ok = result.success and not re.search(r"\d+ (skipped|xfailed)", log)
-        return Score(value=float(ok), explanation=log)
+        return Score(value=float(bool(passed)), explanation=log)
     return score
 
 @task
@@ -1633,11 +1643,11 @@ def fix_failing_build():
                       "Find the bug and fix it. Do not modify the tests.",
                 # Inspect copies files as they are, so unpack the archive in setup
                 files={"/tmp/project.zip": "fixtures/broken_project.zip"},
-                setup="python -m zipfile -e /tmp/project.zip /workspace",
+                setup="python -m zipfile -e /tmp/project.zip /workspace && chown -R agent /workspace",
             ),
         ],
-        solver=react(tools=[bash(timeout=180), text_editor()]),
-        scorer=tests_pass(),
+        solver=react(tools=[bash(timeout=180, user="agent"), text_editor(user="agent")]),
+        scorer=tests_pass(n_tests=3),
         sandbox="docker",          # fresh container per trial, torn down after
         # 10 trials per task, reduced to pass@5 and pass^5. The default is the mean.
         epochs=Epochs(10, [pass_at(5), pass_k(5)]),
@@ -1646,13 +1656,13 @@ def fix_failing_build():
 # inspect eval agent_pipeline.py --model anthropic/claude-sonnet-4-6
 ```
 
-**Test the grader before you test an agent.** Run the task twice with a solver that calls no model (`--solver`). One solver changes nothing, and it must score 0. The other writes a correct fix, and it must score 1, in well under 120 seconds. This proves that the image, the tests and the time limit work. After that, a hang, a crash or a failed import comes from the agent's code, so it scores 0.
+**Test the grader before you test an agent.** Run the task twice with a solver that calls no model (`--solver`). One solver changes nothing, and it must score 0. The other writes a correct fix, and it must score 1, in well under 120 seconds. This proves that the image, the tests, `n_tests` and the time limit work. Run as many trials at the same time as you will in the real eval, because a busy machine is slower (Module 11 §11.7). After that, a hang, a crash or a failed import comes from the agent's code, so it scores 0.
 
 Do not leave such trials out. In our test, the agent's code hung in 5 of 10 trials. Without the hanging trials, pass^5 was 100%. With them, it was 0.4%.
 
-A failure of Docker or of the model API is different: that trial was not measured. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and the lost trials drop out of pass@5 and pass^5 without a warning. Compare `completed_samples` with `total_samples` in the log. If they differ, run the lost trials again.
+A failure of Docker or of the model API is different: that trial was not measured. By default, Inspect stops the run at the first such error. With `fail_on_error=False` it goes on, and the lost trials drop out of pass@5 and pass^5 without a warning. Compare `completed_samples` with `total_samples` in the log. If they differ, read the error and the transcript of each lost trial first. Did the agent itself break the container? Then it is a failure: count it as 0 (Module 01). Run only the other lost trials again.
 
-This grader closes the simple ways to cheat, not all of them. The agent's code runs in the same process as the tests. An agent with root rights can also change Python or pytest in the image. So give the agent's tools a user without those rights (`bash(timeout=180, user="agent")`), and read the transcripts of passing trials.
+This grader closes the simple ways to cheat, not all of them. An agent with root rights could change Python or pytest in the image. That is why both tools and the tests run as the user `agent`, and why `setup` gives this user only `/workspace`. But the agent's code still runs in the same process as the tests. It can change them in memory, or return an object that is equal to everything (Module 02 §2.2.5). So read the transcripts of passing trials.
 
 **Your harness is part of the system under test.** Two cautionary tales from frontier-lab pipelines. First, Claude Opus 4.5 initially scored 42% on CORE-Bench — until an Anthropic researcher found rigid grading, ambiguous task specs, and irreproducible stochastic tasks in the harness; with the bugs fixed and a less constrained scaffold, the same model scored 95% ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)). Second, the Fable 5 system card switched Terminal-Bench 2.1 to the mini-SWE-agent harness because the previous Terminus-2 harness hit 2.7× more timeouts at the highest effort setting — and reports Fable 5 at 84.3% mean reward *with 20.9% of trials hitting a safety refusal and falling back to Opus 4.8 mid-trajectory* ([Fable 5 system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If the best-resourced eval teams in the industry see double-digit score swings from harness choice, timeouts, and safeguard fallbacks, budget pipeline-debugging time accordingly: log per-trial infra errors separately from task failures, and treat a sudden score change as a harness bug until proven otherwise.
 
