@@ -98,13 +98,14 @@ This checklist joins the modules together. Ask the questions in this order. The 
 | 3 | Do the cases look like real use? | Check simulated users against real people, or replay real requests | [02 §2.7.5](./02-evaluation-methods/), [06 §6.6d](./06-feedback-loops/) |
 | 4 | Are the metric, the margin and the stopping rule written down? | Write them down now. A rule chosen after the result proves nothing | [07 §7.4.2b](./07-cicd-integration/) |
 | **After the run** | | | |
-| 5 | Did enough cases get a verdict? | There is no result yet, good or bad. Report the coverage and find the cause | [07 §7.4.2b](./07-cicd-integration/) |
-| 6 | Did the model that you asked for answer every request? | Report the requested model and the whole routed system as two numbers | [15 §15.4](./15-opus5-eval-techniques/) |
-| 7 | Did both versions run the same cases, with the same harness and the same judge? | You compared two setups, not two models | [07 §7.7b](./07-cicd-integration/), [12 §12.3c](./12-eval-training-separation/) |
-| 8 | If a model was the judge, did you compare it with human labels on the same kind of data? | The pass rate is wrong by an unknown amount. Label a sample and correct the rate | [02 §2.3.6](./02-evaluation-methods/) |
-| 9 | Is the whole interval on one side of your margin? | The answer is UNRESOLVED. Find out where the noise comes from, then buy the cheapest signal | [07 §7.4.2b](./07-cicd-integration/), [05 §5.6c.6](./05-scaling/) |
-| 10 | Is it unlikely that the model had seen the answers in training, on the web or in its memory? | Repeat with private or new cases and compare | [12 §12.7](./12-eval-training-separation/), [15 §15.7](./15-opus5-eval-techniques/) |
-| 11 | For a safety eval: does the model act the same when it does not think it is a test? | Report both numbers. The test may show better behavior than real use | [10 §10.9](./10-advanced-topics/) |
+| 5 | Did you look for harm in every run, also in runs that crashed or were cut off? | Look now. A wrong refund counts as a failure, even if the run never finished | [08 Case Study 2](./08-case-studies/), [10 §10.3](./10-advanced-topics/) |
+| 6 | Did enough cases get a verdict? Would the answer stay the same if every missing case counted against the new version? | There is no result yet, good or bad. Report the coverage and find the cause | [07 §7.4.2b](./07-cicd-integration/) |
+| 7 | Did the model that you asked for answer every request? | Report the requested model and the whole routed system as two numbers | [15 §15.4](./15-opus5-eval-techniques/) |
+| 8 | Did both versions run the same cases, with the same harness and the same judge? | You compared two setups, not two models | [07 §7.7b](./07-cicd-integration/), [12 §12.3c](./12-eval-training-separation/) |
+| 9 | If a model was the judge, did you compare it with human labels on the same kind of data? | The pass rate is wrong by an unknown amount. Label a sample and correct the rate | [02 §2.3.6](./02-evaluation-methods/) |
+| 10 | Is the whole interval on one side of your margin? | The answer is UNRESOLVED. Find out where the noise comes from, then buy the cheapest signal | [07 §7.4.2b](./07-cicd-integration/), [05 §5.6c.6](./05-scaling/) |
+| 11 | Is it unlikely that the model had seen the answers in training, on the web or in its memory? | Repeat with private or new cases and compare | [12 §12.7](./12-eval-training-separation/), [15 §15.7](./15-opus5-eval-techniques/) |
+| 12 | For a safety eval: does the model act the same when it does not think it is a test? | Report both numbers. The test may show better behavior than real use | [10 §10.9](./10-advanced-topics/) |
 
 ---
 

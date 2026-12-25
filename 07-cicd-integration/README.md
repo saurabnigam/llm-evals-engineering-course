@@ -457,7 +457,8 @@ class EvalRunner:
             'num_samples': len(samples),
             'results': results,
             'aggregated': aggregated,
-            'evaluators': list(self.evaluators.keys())
+            'evaluators': list(self.evaluators.keys()),
+            'versions': {name: e.version for name, e in self.evaluators.items()},
         }
     
     async def _generate_outputs(self, model, samples: List[dict]) -> List[str]:
@@ -478,7 +479,8 @@ class EvalRunner:
                 return self.cache[cache_key]
             
             output = await model.generate(sample['input'])
-            self.cache[cache_key] = output
+            if output:       # an empty answer must not be scored again in every later run
+                self.cache[cache_key] = output
             return output
         
         semaphore = asyncio.Semaphore(self.parallel)
@@ -740,14 +742,15 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
     """
     current_score = current['aggregated']['overall']['score']
     baseline_score = baseline['aggregated']['overall']['score']
-    if baseline_score is None:
-        raise ValueError("the baseline has no measured overall scores")
-
     def measured(run):               # an average of NaN is not a measurement
         return {name: m for name, m in run['aggregated']['by_evaluator'].items()
                 if isfinite(m['mean'])}
 
+    if current.get('versions') != baseline.get('versions'):      # a looser judge hides a worse model
+        raise ValueError("an evaluator changed: score the baseline's answers again first")
     now, before = measured(current), measured(baseline)
+    if baseline_score is None or len(before) < len(baseline['aggregated']['by_evaluator']):
+        raise ValueError("the baseline has no measured overall scores: create it again")
     shared = sorted(set(now) & set(before))
     comparison = {
         'current_score': current_score,      # None: an evaluator gave no verdict at all
@@ -824,7 +827,7 @@ def compare_results(current: Dict, baseline: Dict) -> Dict:
 >
 > Four ways out, in order of preference:
 >
-> 1. **Compare the same cases.** The table assumes two independent runs. If both versions ran the same cases and disagree on 15% of them, 464 cases catch a 5-point drop, not 906. Section 7.4.2b has the code.
+> 1. **Compare the same cases.** The table assumes two independent runs. If both versions ran the same cases and disagree on 15% of them, 464 cases catch a 5-point drop, not 906. `compare_means` in 7.4.2 is that test. `release_gate` in 7.4.2b asks another question: is the drop smaller than the margin? With the same 464 cases and a margin of 5 points, a 5-point drop gets UNRESOLVED 90% of the time and BLOCK only 6%.
 > 2. **Let the suite set the firing line, and print the MDE.** `compare_results()` does both. If the MDE is 11 points, that is what your gate can promise. The finding is that the suite is too small.
 > 3. **Grow the suite where it gates.** You do not need 5,000 cases everywhere. You need them for the one or two metrics that block a release. Everything else can inform.
 > 4. **Block on checks that have little noise.** Schema validity, forbidden actions and tool-call shape can carry tight limits honestly.
@@ -880,6 +883,9 @@ def main():
     
     if comparison['unmeasured']:
         print(f"\n❌ NOT MEASURED THIS TIME: {', '.join(comparison['unmeasured'])}")
+    
+    if comparison['new_metrics']:
+        print(f"\nNEW, NOTHING TO COMPARE WITH YET: {', '.join(comparison['new_metrics'])}")
     
     print("\n" + "=" * 60)
 
@@ -1047,11 +1053,11 @@ class StatisticalEvalComparator:
         return (lower, upper)
 ```
 
-### 7.4.2b Three Ways a Correct Test Still Makes a Bad Gate
+### 7.4.2b Four Ways a Correct Test Still Makes a Bad Gate
 
-*Covers: the decision rule built around a significance test. Catches: worse versions that pass because the suite was too small, false alarms from testing many metrics, false alarms from watching a run live. Decision: ship, stop, or collect more cases. Evidence: method papers are cited; the percentages are exact calculations or simulations of this code on constructed data.*
+*Covers: the decision rule built around a significance test. Catches: worse versions that pass because the suite was too small, false alarms from testing many metrics, false alarms from watching a run live, drops that hide in cases without a verdict. Decision: ship, stop, or collect more cases. Evidence: method papers are cited; the percentages are exact calculations or simulations of this code on constructed data.*
 
-The test in 7.4.2 is correct. A gate built on it can still make the wrong decision, for three reasons.
+The test in 7.4.2 is correct. A gate built on it can still make the wrong decision, for four reasons.
 
 #### 1. "Not significant" does not mean "no regression"
 
@@ -1105,6 +1111,16 @@ def release_gate(baseline, candidate, margin):
             "cases_needed": ceil((1.645 + 0.842) ** 2 * variance / margin ** 2 + 2 / margin)}
 
 
+def worst_case(baseline, candidate, margin):
+    """The same gate, with every missing verdict counted against the new version.
+
+    Give every planned case an entry in both runs, with None for a missing verdict.
+    """
+    def fill(run, value):
+        return {c: value if run.get(c) is None else run[c] for c in baseline.keys() | candidate.keys()}
+    return release_gate(fill(baseline, 1), fill(candidate, 0), margin)
+
+
 def benjamini_hochberg(p_values, q=0.10):
     """Metrics worth investigating. On average, at most a share q are false leads."""
     if any(p != p for p in p_values.values()):
@@ -1116,6 +1132,8 @@ def benjamini_hochberg(p_values, q=0.10):
 
 def early_stop(new_failures, new_fixes, unchanged, margin=0.0, alpha=0.05):
     """Safe to call after every case. True means: stop, the drop is larger than `margin`."""
+    if not 0 <= margin < 1:
+        raise ValueError("write a margin of 3 points as 0.03")
     bets = [b / (1 + margin) for b in (0.1, 0.3, 0.5, 0.7, 0.9)]     # from careful to bold
     logs = [new_failures * log(1 + b * (1 - margin))     # a new failure makes the stake grow
             + new_fixes * log(1 - b * (1 + margin))      # a new fix makes it shrink
@@ -1136,14 +1154,14 @@ With a margin of 5 points, and two versions that disagree on 15% of cases:
 
 *(Calculated exactly, not simulated. The usual rule here is a paired test at the two-sided 5% level.)*
 
-The 5% promise holds in the hard cases too. For pass/fail scores, we calculated the risk of passing a drop as large as the margin, for suites of 10 to 3,000 cases and margins of 1 to 20 points. It never went above 5%, even when every changed case was a failure. For graded scores and for averages over several runs, the risk can reach 7%. The worst case we found is a version that gains a little on most cases and fails a few completely.
+The 5% promise holds in the hard cases too. For pass/fail scores, we calculated the risk of passing a drop as large as the margin, for suites of 10 to 3,000 cases and margins of 1 to 20 points. It stayed below 5%, even when every changed case was a failure. The one exception we found is a tiny suite in which every case changes its result: with 15 cases, the risk reached 5.5%. For graded scores and for averages over several runs, the risk can reach 7%. The worst case we found is a version that gains a little on most cases and fails a few completely.
 
 A small margin is expensive. Under the same conditions, an 80% chance of PASS for a harmless change takes about 410 cases at a margin of 5 points, 1,100 at 3 points, and 9,500 at 1 point. `cases_needed` works this out from your own run. If results change from run to run, running each case three times and passing the averages also helps.
 
 Four limits:
 
 - **A small suite where nothing changed cannot pass.** At a margin of 5 points, that takes at least 86 cases. With fewer, the answer is UNRESOLVED, because so few cases can miss a drop of 5 points. A smaller suite can pass only if the candidate also fixes cases. On 50 cases, 2 fixes and no new failure are enough.
-- **The cases must be independent.** Cases from the same customer or the same repository tend to fail together. In a simulation with 20 customers and 10 cases each, a version exactly at the margin passed 17% of the time, not 5%. Average each customer's cases into one score first, and count that as one case. You then need more customers, not more cases per customer.
+- **The cases must be independent.** Cases from the same customer or the same repository tend to fail together. In a simulation with 20 customers and 10 cases each, the cases of one customer were moderately related (correlation 0.25). A version exactly at the margin then passed 17% of the time, not 5%. Average each customer's cases into one score first, and count that as one case. You then need more customers, not more cases per customer.
 - **One look only.** Suppose you add 200 cases after every UNRESOLVED and test again. After five looks, a version exactly at the margin has passed 11% of the time. Decide the number of looks before the first run, and make each look stricter. For two looks, use 1.96 in place of 1.645.
 - **Margins add up.** Four releases in a row that each lose 2 points pass a 3-point margin. Together they lose 8. Keep one older release as a second, fixed baseline and test against that too.
 
@@ -1179,13 +1197,25 @@ Early stopping saves money on large regressions and misses small ones. A run tha
 
 Two conditions apply. The cases must arrive in random order, and they must be independent. If ten cases come from the same customer or the same repository, count them as one.
 
+#### 4. Cases without a verdict
+
+`release_gate` compares only the cases that have a verdict from both versions. The cases that are missing are rarely a random sample. A slower version times out on the hardest cases, and those are the cases it would fail.
+
+We simulated a new version that was as good as the old one, except that it timed out on 5% of the cases. The old version had passed all of those. That is a true drop of 5 points. Without the missing cases, the gate with a margin of 5 points said PASS in 84% of the runs with 500 cases, and in 98% with 1,000. A coverage floor of 95% does not catch this.
+
+So before you act on a PASS, call `worst_case`. It counts each missing verdict of the new version as a failure, and each missing verdict of the old version as a pass. In the simulation, it said PASS in only 4% to 6% of those runs. If the gate says PASS and the worst case does not, the missing cases decide. Measure them before you ship.
+
+Small gaps cost little. When 1% of the cases were missing by pure chance, a harmless change with 1,000 cases still passed the worst case in 94% of the runs. When 3% were missing, it passed in 60%.
+
+In your report, a missing case is still not a pass and not a fail. The worst case only tells you whether it matters.
+
 #### Which rule goes where
 
 | Lane | What blocks | What only informs |
 |---|---|---|
 | Pull request, 50 to 200 cases | Any failed must-pass check; `release_gate` says BLOCK | UNRESOLVED, shown on the PR with the number of cases needed |
 | Nightly, all metrics | A regression that survives Holm on the blocking metrics | The Benjamini-Hochberg list, sent to triage |
-| Release | Anything other than PASS on a blocking metric. UNRESOLVED needs a named person who signs the decision, or a larger run that you planned before the first one | Every other metric |
+| Release | Anything other than PASS on a blocking metric, from `release_gate` and from `worst_case`. UNRESOLVED needs a named person who signs the decision, or a larger run that you planned before the first one | Every other metric |
 | Long or costly agent run | `early_stop`, then `release_gate` on the full set, with the same margin | — |
 
 #### Write this down before you look at any result
@@ -1193,7 +1223,7 @@ Two conditions apply. The cases must arrive in random order, and they must be in
 - [ ] The blocking metrics, the margin for each one, and the reason for that margin
 - [ ] The number of cases, the number of runs per case, and the number of looks
 - [ ] The stopping rule, if the run may stop early
-- [ ] What counts as unmeasured, and the coverage below which the run is void
+- [ ] What counts as unmeasured, the coverage below which the run is void, and that a PASS must also hold in the worst case
 - [ ] Who decides when the answer is UNRESOLVED
 
 This is **preregistration**. Anthropic's November 2026 guide to safety evaluations recommends it: "Decide how you're going to analyze the results before you see them." The same guide treats 100 items as the floor for a complex, multi-turn eval and 1,000 for a simpler, single-turn one. It also shows the honest way to report a gap that is not resolved. Two models scored 98% and 94% on one safety eval, the difference was not statistically significant, and Anthropic wrote that it "couldn't conclude that one performed better than the other" ([Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations)).
@@ -1683,6 +1713,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: The scorer and the system must not change together
+        run: |
+          changed=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...HEAD")
+          if grep -qE '^evals/.*\.py$' <<< "$changed" && grep -qE '^(prompts|src)/' <<< "$changed"; then
+            echo "Split this pull request. A looser scorer can hide a worse system."
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install inspect-ai openai anthropic
@@ -1740,9 +1778,10 @@ def case_scores(log_dir, scorer):
             number = None if score is None else as_number(score.value)
             if sample.error or sample.invalidation or number is None:
                 sys.exit(f"UNMEASURED: case {sample.id} has no usable '{scorer}' score")
-            # The question is part of the key, so an id can never pair two different questions.
+            # Question and expected answer are part of the key. An id alone could pair two different cases.
             question = sample.input if isinstance(sample.input, str) else [m.text for m in sample.input]
-            runs.setdefault((log.eval.task, sample.id, str(question)), []).append(number)
+            key = (log.eval.task, sample.id, str(question), str(sample.target))
+            runs.setdefault(key, []).append(number)
     if not runs:
         sys.exit(f"UNMEASURED: no samples found in {log_dir}")
     return {case: sum(values) / len(values) for case, values in runs.items()}
@@ -1762,11 +1801,12 @@ print(result)
 sys.exit(result["status"] != "PASS" if args.release else result["status"] == "BLOCK")
 ```
 
-We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. It stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a case without a readable score, and a case that a person had marked as invalid. Five details matter:
+We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. It stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a case without a readable score, and a case that a person had marked as invalid. Six details matter:
 
 - **Read logs through `inspect_ai.log`, not as JSON.** Inspect writes binary `.eval` files by default. A script that looks for `*.json` finds nothing, and an average over nothing must not pass.
 - **Do not turn scores into numbers with Inspect's `value_to_float`.** For a score that it cannot read, such as a dictionary or the word "pass", it logs a warning and returns 0. Then both versions score 0 on every case, nothing changes, and the gate passes a version that fails everything.
-- **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the text of the questions.
+- **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the questions and the expected answers. So run the baseline again after you correct an expected answer. Put your prompt in a solver such as `system_message`, not in the sample's input. Otherwise every prompt change looks like a new set of questions.
+- **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed this gate, because the scorer had become too loose in the same change. The first step of Example 1 prevents that. When only the scorer changes, grade the stored answers again with `inspect score <log> --action overwrite --overwrite`. Read the cases whose grade changed, then save the new logs as the baseline. Give `evals/` and the workflow files an owner who must approve every change.
 - **Keep one run per folder.** The gate averages repeated epochs of a case. It would also average two different versions if their logs share a folder.
 - **Decide what a refusal means.** Inspect gives a refused answer to the scorer like any other answer, and `match` marks it wrong. If a refusal is not a valid answer in your eval, run with `--fail-on-refusal --no-fail-on-error`. The refused sample then ends as an error, the run goes on, and this gate stops with "UNMEASURED". Without `--no-fail-on-error`, the first refusal stops the whole eval. If refusals are normal for your cases, count them apart, and set a limit for their share before the run.
 

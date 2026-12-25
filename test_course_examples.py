@@ -7,6 +7,7 @@ README remains the source of truth.
 from __future__ import annotations
 
 import ast
+import asyncio
 from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
@@ -198,16 +199,17 @@ class ReplayExampleTests(unittest.TestCase):
     README = ROOT / "06-feedback-loops" / "README.md"
 
     def setUp(self):
-        (release_gate,) = load_symbols(
+        release_gate, worst_case = load_symbols(
             ROOT / "07-cicd-integration" / "README.md",
             "release_gate",
+            "worst_case",
             namespace={"ceil": ceil, "sqrt": sqrt},
         )
         self.RecordedTools, self.decide = load_symbols(
             self.README,
             "RecordedTools",
             "replay_decision",
-            namespace={"release_gate": release_gate},
+            namespace={"release_gate": release_gate, "worst_case": worst_case},
         )
 
     def test_recording_answers_only_calls_production_made(self):
@@ -249,6 +251,9 @@ class ReplayExampleTests(unittest.TestCase):
     def test_real_drops_block_and_gaps_are_unmeasured(self):
         self.assertEqual(self.decide(self._cases(150, 150, 260), 0.05), "BLOCK")
         self.assertEqual(self.decide(self._cases(150, 150, 150, missing=60), 0.05), "UNMEASURED")
+        # 4% missing is above the coverage floor, but the gap could hide a drop of 4 points.
+        self.assertEqual(self.decide(self._cases(150, 150, 150, missing=40), 0.05), "UNMEASURED")
+        self.assertEqual(self.decide(self._cases(150, 150, 150, missing=5), 0.05), "PASS")
         self.assertEqual(self.decide({}, 0.05), "UNMEASURED")
 
 
@@ -480,6 +485,21 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(report["overall"]["coverage"], 0.995)
         self.assertEqual(report["overall"]["pass_rate"], 19 / 99)
 
+    def test_an_empty_answer_is_not_cached(self):
+        (runner_class,) = load_symbols(
+            self.README, "EvalRunner",
+            namespace={"math": math, "asyncio": asyncio})
+        runner = runner_class.__new__(runner_class)
+        runner.cache, runner.parallel, runner.cache_dir = {}, 2, None
+        replies = iter([None, "4", "never asked"])
+
+        async def generate(text):
+            return next(replies)
+
+        model = SimpleNamespace(name="m", system_prompt="", params={}, generate=generate)
+        ask = lambda: asyncio.run(runner._generate_outputs(model, [{"input": "2 + 2?"}]))
+        self.assertEqual([ask(), ask(), ask()], [[None], ["4"], ["4"]])
+
     def test_a_crashed_evaluator_does_not_raise_the_overall_score(self):
         runner = self._runner()
         runner.evaluators = {"safety": object(), "quality": object()}
@@ -543,6 +563,18 @@ class CIAggregationExampleTests(unittest.TestCase):
         # The same when the silent judge is new and the baseline does not know it.
         report = compare_results(silent, self._summary({"format": 0.97}, 500))
         self.assertEqual((report["passed"], report["unmeasured"]), (False, []))
+        # A baseline with a NaN metric cannot show a drop in it, so it is not a baseline.
+        with self.assertRaisesRegex(ValueError, "create it again"):
+            compare_results(self._summary({"format": 0.60}, 500),
+                            self._summary({"format": float("nan")}, 500))
+        # A looser judge can hide a worse model, so two judge versions are not comparable.
+        strict = self._summary({"quality": 0.90}, 500) | {"versions": {"quality": "v1"}}
+        self.assertTrue(compare_results(strict, strict)["passed"])
+        with self.assertRaisesRegex(ValueError, "an evaluator changed"):
+            compare_results(strict | {"versions": {"quality": "v2"}}, strict)
+        first = compare_results(self._summary({"format": 0.97, "tone": 0.9}, 500),
+                                self._summary({"format": 0.97}, 500))
+        self.assertEqual((first["passed"], first["new_metrics"]), (True, ["tone"]))
 
     def test_note_and_detectable_effect_use_the_same_correction(self):
         _, required_n, minimum_detectable_effect, compare_results = self._comparison()
@@ -664,6 +696,31 @@ class CIAggregationExampleTests(unittest.TestCase):
                      for _ in range(600))
         self.assertAlmostEqual(passed / 600, 0.80, delta=0.06)
 
+    def test_a_drop_cannot_hide_in_the_missing_cases(self):
+        (worst_case,) = load_symbols(
+            self.README, "worst_case", namespace={"release_gate": self._gate_rules()[0]})
+        cases = range(1000)
+        old = {c: float(c % 5 != 0) for c in cases}                       # 80% correct
+        slow = {c: None if c % 20 == 1 else old[c] for c in cases}        # times out on 5%
+
+        # The other cases did not change, so a gate without the missing ones says PASS.
+        measured = [c for c in cases if slow[c] is not None]
+        release_gate, *_ = self._gate_rules()
+        hidden = release_gate({c: old[c] for c in measured}, {c: slow[c] for c in measured}, 0.05)
+        self.assertEqual(hidden["status"], "PASS")
+        self.assertEqual(worst_case(old, slow, 0.05)["status"], "UNRESOLVED")
+        self.assertAlmostEqual(worst_case(old, slow, 0.05)["change"], -0.05)
+
+        # A case that is missing from the dictionary counts like None. So does a gap in the old run.
+        gone = {c: old[c] for c in measured}
+        self.assertEqual(worst_case(old, gone, 0.05), worst_case(old, slow, 0.05))
+        failed_before = {c: None if c % 100 == 0 else old[c] for c in cases}
+        self.assertAlmostEqual(worst_case(failed_before, old, 0.05)["change"], -0.01)
+        # Without gaps it is the same gate, and a gap of 0.5% does not change the answer.
+        self.assertEqual(worst_case(old, old, 0.05), release_gate(old, old, 0.05))
+        small = {c: None if c % 200 == 1 else old[c] for c in cases}
+        self.assertEqual(worst_case(old, small, 0.05)["status"], "PASS")
+
     def test_release_gate_does_not_pass_a_tiny_suite_or_mismatched_cases(self):
         release_gate, *_ = self._gate_rules()
         same = {i: 1.0 for i in range(5)}
@@ -714,6 +771,10 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertFalse(early_stop(30, 30, 500)[0])
         self.assertFalse(early_stop(0, 40, 0)[0])
         self.assertTrue(early_stop(12, 0, 0)[0])
+        self.assertTrue(early_stop(50, 0, 100, margin=0.03)[0])
+        for wrong in (3, -0.1, float("nan")):     # with 3, no drop would ever stop the run
+            with self.assertRaisesRegex(ValueError, "as 0.03"):
+                early_stop(50, 0, 100, margin=wrong)
         self.assertTrue(early_stop(5000, 100, 0)[0])
 
     def test_early_stop_evidence_is_a_fair_bet_against_the_margin(self):
@@ -800,7 +861,7 @@ class CIAggregationExampleTests(unittest.TestCase):
     @staticmethod
     def _inspect_log(value="C", status="success", **sample):
         sample = {
-            "id": 1, "input": "2 + 2?", "error": None, "invalidation": None,
+            "id": 1, "input": "2 + 2?", "target": "4", "error": None, "invalidation": None,
             "scores": {"match": SimpleNamespace(value=value)},
         } | sample
         return SimpleNamespace(
@@ -809,8 +870,8 @@ class CIAggregationExampleTests(unittest.TestCase):
     def test_inspect_gate_stops_when_a_case_was_not_measured(self):
         log, scores = self._inspect_log, self._inspect_scores
 
-        self.assertEqual(scores(log("C"), log("I")), {("qa", 1, "2 + 2?"): 0.5})
-        self.assertEqual(scores(log(0.25)), {("qa", 1, "2 + 2?"): 0.25})
+        self.assertEqual(scores(log("C"), log("I")), {("qa", 1, "2 + 2?", "4"): 0.5})
+        self.assertEqual(scores(log(0.25)), {("qa", 1, "2 + 2?", "4"): 0.25})
         for logs in ([], [log(status="error")], [log(scores=None)], [log(error="timeout")],
                      [log(invalidation="wrong label")]):
             with self.assertRaisesRegex(SystemExit, "UNMEASURED"):
@@ -825,10 +886,12 @@ class CIAggregationExampleTests(unittest.TestCase):
     def test_inspect_gate_never_pairs_two_different_questions(self):
         release_gate, *_ = self._gate_rules()
         chat = [SimpleNamespace(text="be brief"), SimpleNamespace(text="2 + 2?")]
-        before, after = self._inspect_log(), self._inspect_log(input="A new, easy question?")
+        before = self._inspect_log()
 
-        with self.assertRaisesRegex(ValueError, "same cases"):
-            release_gate(self._inspect_scores(before), self._inspect_scores(after), margin=0.05)
+        for other in ({"input": "A new, easy question?"}, {"target": "5"}):
+            after = self._inspect_log(**other)
+            with self.assertRaisesRegex(ValueError, "same cases"):
+                release_gate(self._inspect_scores(before), self._inspect_scores(after), margin=0.05)
         self.assertEqual(
             self._inspect_scores(self._inspect_log(input=chat)),
             self._inspect_scores(self._inspect_log(input=list(chat))))

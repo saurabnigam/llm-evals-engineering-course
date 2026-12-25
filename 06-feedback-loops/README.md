@@ -1539,7 +1539,7 @@ Replay the old version and compare it with how it did live. If the two differ by
 
 ```python
 import json
-from release_gate import release_gate          # Module 07 §7.4.2b
+from release_gate import release_gate, worst_case          # Module 07 §7.4.2b
 
 
 class RecordedTools:
@@ -1574,16 +1574,21 @@ def replay_decision(cases, margin, min_coverage=0.95):
     both_ways = {release_gate(live, old, margin)["status"], release_gate(old, live, margin)["status"]}
     if both_ways != {"PASS"}:
         return "NOT FAITHFUL"
-    return release_gate(old, new, margin)["status"]
+    status = release_gate(old, new, margin)["status"]
+    if status == "PASS":                       # could the cases without a result hide a drop?
+        old, new = ({i: c[k] for i, c in cases.items()} for k in ("old", "new"))
+        if worst_case(old, new, margin)["status"] != "PASS":
+            return "UNMEASURED"
+    return status
 ```
 
 Grade the logged answers again with the same grader that you use for the replays. Old live scores from another judge or rubric are not comparable.
 
-`RecordedTools` raises an error when the agent makes a call that production never made. Stop that case and record `None`. Do not pass the error to the agent, because it would react to a failure that never happened. If many cases stop this way, the new version works differently from the old one. Then you need the sandbox, not a recording.
+`RecordedTools` raises an error when the agent makes a call that production never made. Stop that case and record `None`. Do not pass the error to the agent, because it would react to a failure that never happened. But first read the call. If it would have refunded the wrong customer, the case is a failure, not a missing result. If many cases stop this way, the new version works differently from the old one. Then you need the sandbox, not a recording.
 
 | Answer | What it means | Next step |
 |---|---|---|
-| `UNMEASURED` | Too many cases have no result | Read `unknown`: which calls had no recording? |
+| `UNMEASURED` | Too many cases have no result, or the missing ones could hide a drop | Read `unknown`: which calls had no recording? |
 | `NOT FAITHFUL` | The old version does not score the same in replay as it did live, or there are too few cases to show that it does | Higher in replay: look for leaked answers. Lower: look for missing data and tools |
 | `PASS` | The new version is worse by no more than the margin | Send it a small share of live traffic |
 | `BLOCK`, `UNRESOLVED` | As in Module 07 §7.4.2b | Read the cases that got worse. Add cases |
