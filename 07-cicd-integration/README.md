@@ -400,21 +400,16 @@ class EvalRunner:
     
     def _load_evaluators(self) -> dict:
         """Load evaluators specified in suite config"""
-        evaluators = {}
-        
-        for name in self.config['evaluators']:
-            if name == 'format':
-                evaluators[name] = FormatEvaluator()
-            elif name == 'safety':
-                evaluators[name] = SafetyEvaluator()
-            elif name == 'quality':
-                evaluators[name] = LLMQualityEvaluator()
-            elif name == 'accuracy':
-                evaluators[name] = AccuracyEvaluator()
-            elif name == 'adversarial':
-                evaluators[name] = AdversarialEvaluator()
-        
-        return evaluators
+        known = {
+            'format': FormatEvaluator,
+            'safety': SafetyEvaluator,
+            'quality': LLMQualityEvaluator,
+            'accuracy': AccuracyEvaluator,
+            'adversarial': AdversarialEvaluator,
+        }
+        # A misspelled name stops the run here. If it were skipped, the suite
+        # would run without that check, and nobody would notice.
+        return {name: known[name]() for name in self.config['evaluators']}
     
     def _load_cache(self) -> dict:
         """Load evaluation cache"""

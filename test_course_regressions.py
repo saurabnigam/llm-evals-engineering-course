@@ -1,7 +1,7 @@
 """Checks for errors found in the December 2026 audit of the course code.
 
 Every test here guards an error of the November 2026 edition, and fails on it.
-In 61 of the 91 tests, the old code gives a wrong result or crashes. The other 30
+In 64 of the 94 tests, the old code gives a wrong result or crashes. The other 30
 stop earlier there, at a new name, argument or result shape. That alone proves
 nothing, so we also ran or read the old code for these: it has the same error.
 
@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from enum import Enum
 import hashlib
+from html.parser import HTMLParser
 import io
 from importlib.util import find_spec
 import json
@@ -51,6 +52,61 @@ from test_course_examples import FakeKMeans, ROOT, fake_embedder, load_symbols, 
 def judge_client(content):
     reply = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kw: reply)))
+
+
+class ReadmeAndBookTests(unittest.TestCase):
+    def test_the_pairwise_pattern_is_fair_to_both_answers(self):
+        """An answer that wins in both orders wins. The old line sent every win of `b` to the tie rule."""
+        (block,) = [code for code in python_blocks(ROOT / "README.md") if "# Pattern 2" in code]
+        lines = block.split("# Pattern 2")[1].split("# Pattern 3")[0].split("\n", 1)[1]
+
+        def winner(judge):
+            names = {"a": "text a", "b": "text b", "judge": judge, "tie_or_rejudge": lambda r1, r2: "tie"}
+            exec(lines, names)
+            return names["winner"]
+
+        def prefers(text):
+            return lambda prompt: "A" if f"A: {text}" in prompt else "B"
+
+        self.assertEqual(winner(prefers("text a")), "text a")
+        self.assertEqual(winner(prefers("text b")), "text b")
+        for position_or_nothing in ("A", "B", None):
+            self.assertEqual(winner(lambda prompt: position_or_nothing), "tie")
+
+    def test_the_book_page_needs_no_network(self):
+        """The old page loaded its script from another site. Without it, the page was empty."""
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, str(ROOT / "build_book.py"), str(ROOT), f"{folder}/book"],
+                           check=True, capture_output=True)
+            with open(f"{folder}/book.html", encoding="utf-8") as page, open(f"{folder}/book.md", encoding="utf-8") as text:
+                html, markdown = page.read(), text.read()
+        loaded = []
+        parser = HTMLParser()
+        parser.handle_starttag = lambda tag, attrs: loaded.extend(v for k, v in attrs if k in ("src", "href"))
+        parser.feed(html)
+        self.assertEqual(loaded, [])
+        head, script = html.split("const mdString = ")
+        self.assertIn("marked v", head)
+        string = script[:script.index(";\ndocument.getElementById")]
+        self.assertNotIn("<", string)                    # no tag in the text can end the script
+        self.assertEqual(json.loads(string), markdown)
+
+
+class SuiteConfigTests(unittest.TestCase):
+    def test_a_misspelled_evaluator_stops_the_run(self):
+        """The old runner skipped a name that it did not know, so the suite ran without that check."""
+        classes = {"format": "FormatEvaluator", "safety": "SafetyEvaluator", "quality": "LLMQualityEvaluator",
+                   "accuracy": "AccuracyEvaluator", "adversarial": "AdversarialEvaluator"}
+        (runner_class,) = load_symbols(ROOT / "07-cicd-integration" / "README.md", "EvalRunner",
+                                       namespace={name: type(name, (), {}) for name in classes.values()})
+        runner = runner_class.__new__(runner_class)
+        for suite in runner_class.SUITES.values():
+            runner.config = suite
+            loaded = {name: type(evaluator).__name__ for name, evaluator in runner._load_evaluators().items()}
+            self.assertEqual(loaded, {name: classes[name] for name in suite["evaluators"]})
+        runner.config = {"evaluators": ["format", "saftey"]}
+        with self.assertRaises(KeyError):
+            runner._load_evaluators()
 
 
 class PublishedImportTests(unittest.TestCase):

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Combine the eval-engineering course's README + module READMEs into one
-markdown file and one self-contained, print-friendly HTML file (rendered
-client-side via marked.js, matching the existing books/*.html convention
-in this repo).
+markdown file and one self-contained, print-friendly HTML file. The browser
+turns the Markdown into the page with marked.js. The script is written into
+the file (from vendor/marked), so the page also opens without a network.
 
 Usage:
     python3 build_book.py <course_root> <out_stem> [--source-prefix PREFIX]
@@ -19,16 +19,25 @@ with the per-module READMEs, which remain the source of truth.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 from pathlib import Path
+
+MARKED = Path(__file__).resolve().parent / "vendor" / "marked"  # marked 18.4.4, MIT
 
 HTML_HEAD = """<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <title>{title}</title>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<!-- marked.js, https://github.com/markedjs/marked. Its licence:
+
+{marked_licence}
+-->
+<script>
+{marked_js}
+</script>
 <style>
 /* CSS for print/book layout */
 @page {{
@@ -113,7 +122,8 @@ th {{
 <body>
 <div id="content"></div>
 <script>
-// We pass the markdown content via a JSON string to avoid closing script tag issues
+// The Markdown text as a JSON string. Every "<" is written as an escape, so that
+// no tag or comment in the text can end this script.
 const mdString = {md_json};
 document.getElementById('content').innerHTML = marked.parse(mdString);
 </script>
@@ -141,6 +151,15 @@ def build_combined_markdown(course_root: Path, source_prefix: str) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+def build_html(combined_md: str, title: str) -> str:
+    return HTML_HEAD.format(
+        title=html.escape(title),
+        marked_licence=(MARKED / "LICENSE.md").read_text(encoding="utf-8").replace("--", "- -"),
+        marked_js=(MARKED / "marked.umd.js").read_text(encoding="utf-8"),
+        md_json=json.dumps(combined_md).replace("<", "\\u003c"),
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("course_root", type=Path)
@@ -156,10 +175,7 @@ def main() -> None:
     md_path.parent.mkdir(parents=True, exist_ok=True)
 
     md_path.write_text(combined_md, encoding="utf-8")
-    html_path.write_text(
-        HTML_HEAD.format(title=args.title, md_json=json.dumps(combined_md)),
-        encoding="utf-8",
-    )
+    html_path.write_text(build_html(combined_md, args.title), encoding="utf-8")
     print(f"wrote {md_path} ({len(combined_md):,} chars)")
     print(f"wrote {html_path}")
 

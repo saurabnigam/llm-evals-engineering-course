@@ -3822,6 +3822,9 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             {"id": 1, "input": "q1", "output": "a1", "stratum": "random", "labels": both},
             {"id": 2, "input": "q2", "output": "a2", "stratum": "edge", "labels": {"empathy": "polite?"}},
             {"id": 3, "input": "q3", "output": "a3", "stratum": "random", "labels": both}])
+        scope["human_review_queue"] = SimpleNamespace(process=lambda cases: cases)            # nobody looked at them
+        with self.assertRaises(ValueError):
+            exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
 
     def test_agent_tasks_have_limits_and_do_not_retry_for_ever(self):
         names = ("refund_trajectory", "system_message", "use_tools", "generate", "lookup_order",

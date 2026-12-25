@@ -154,11 +154,13 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 
 ### Tests
 
-The course now has 448 tests in three files. They run the code taken from the Markdown. The November edition had 41.
+The course now has 451 tests in three files. They run the code taken from the Markdown, and one checks the book page. The November edition had 41.
 
-`test_course_regressions.py` is new. Its 91 tests guard errors of the November edition, and all 91 fail on it. The file says how many of them show the error directly, and how we checked the others.
+`book.html` now opens without a network. The old page loaded [marked.js](https://marked.js.org/) from another site, under a file name that the package no longer has since version 16, so it could stay empty.
 
-**Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. The older cards that the course quotes could not be opened again either. Only Anthropic's pages, files on GitHub, PyPI and the PDF files of arXiv papers could be opened for this update. Other sites could not, among them OpenAI, Epoch AI, METR, Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11 or earlier. The one exception is METR's update of November 20, which we cite through Anthropic's posts. No example called a paid model. Many ran with stand-ins in the tests, and the others were only checked for syntax and imports. The GitHub workflows in Modules 07 and 08 never ran on GitHub, so try them on a test branch first. No reviewer read the corrections of the last review round again. [COURSE_AUDIT.md](./COURSE_AUDIT.md) lists the most serious errors that our own reviews found in this edition.
+`test_course_regressions.py` is new. Its 94 tests guard errors of the November edition, and all 94 fail on it. The file says how many of them show the error directly, and how we checked the others.
+
+**Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. The older cards that the course quotes could not be opened again either. Only Anthropic's pages, files on GitHub, PyPI and the PDF files of arXiv papers could be opened for this update. Other sites could not, among them OpenAI, Epoch AI, METR, Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11 or earlier. The one exception is METR's update of November 20, which we cite through Anthropic's posts. No example called a paid model. Many ran with stand-ins in the tests, and the others were only checked for syntax and imports. The GitHub workflows in Modules 07 and 08 never ran on GitHub, so try them on a test branch first. Claude did the audit, the corrections and the reviews of this edition, so they are not an independent review. Nobody read the corrections of the last review round again. [COURSE_AUDIT.md](./COURSE_AUDIT.md) lists the most serious errors that our own reviews found in this edition.
 
 ## What's New — November 11, 2026 update (evals at scale; Sonnet 5.5, Haiku 5.5, Fable 5.2)
 
@@ -256,10 +258,10 @@ This revision is anchored on the question *"how were the newest frontier models 
 Prefer one document over 17 module folders? [`book.md`](./book.md) is the whole
 course — this README plus every module's README, concatenated in order — and
 [`book.html`](./book.html) is the same content as a single self-contained,
-print-friendly page (renders client-side via [marked.js](https://marked.js.org/),
-no build step). Good for offline reading, printing, or feeding the whole
-course to another tool in one shot. Regenerate either after a course update
-with:
+print-friendly page. The script that draws it ([marked.js](https://marked.js.org/))
+is part of the file, so it opens without a network. Good for offline reading,
+printing, or feeding the whole course to another tool in one shot. Build both
+again after a course update with:
 
 ```bash
 python3 build_book.py . book --title "LLM Evals Engineering Course — Full Book"
@@ -463,7 +465,9 @@ verdict = llm.invoke(
 # Pattern 2: Pairwise comparison — always swap positions (position bias)
 r1 = judge(f"Which is better?\nA: {a}\nB: {b}")
 r2 = judge(f"Which is better?\nA: {b}\nB: {a}")   # order swapped
-winner = a if (r1 == "A" and r2 == "B") else tie_or_rejudge(r1, r2)
+winner = (a if (r1, r2) == ("A", "B") else
+          b if (r1, r2) == ("B", "A") else
+          tie_or_rejudge(r1, r2))   # the two orders disagree, or a verdict is missing
 
 # Pattern 3: Rubric — isolated judge calls are a robust default when criteria
 # can contaminate one another. Batch only after validating equivalent quality.
@@ -500,6 +504,7 @@ llm-evals-engineering-course/
 ├── test_course_regressions.py             # Tests for defects that were corrected
 ├── book.md / book.html                    # Whole course as one file (see below)
 ├── build_book.py                          # Generates book.md / book.html
+├── vendor/marked/                         # marked.js 18.4.4 (MIT), written into book.html
 ├── 00-prerequisites/                      # ML/AI basics
 ├── 01-fundamentals/                       # Core concepts
 ├── 02-evaluation-methods/                 # All techniques + psychometric & dynamic
@@ -530,7 +535,8 @@ pip install pytest numpy scipy
 pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py
 ```
 
-Each revision pass is also logged against a fixed rubric — human entry point, eval semantics, teaching evidence, no ornamental examples, current coverage, executable integrity — in [`COURSE_AUDIT.md`](./COURSE_AUDIT.md), so you can see exactly what was checked and when, not just that it "looks done."
+[`COURSE_AUDIT.md`](./COURSE_AUDIT.md) holds the two full audits, of August and December 2026, and the six points that every chapter must meet. The updates of September and November 2026 were not audited in this way. The December audit found many errors in them.
+
 
 ---
 
@@ -588,7 +594,7 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - [Claude Opus 4.8 announcement (May 2026)](https://www.anthropic.com/news/claude-opus-4-8) and [Claude Sonnet 4.6 announcement (Feb 2026)](https://www.anthropic.com/news/claude-sonnet-4-6) — each links to its system card
 - [GPT-6 Astra Deployment Safety Hub](https://deploymentsafety.openai.com/gpt-6-astra), [Path to Astra](https://openai.com/index/path-to-astra/), and [Pacing model development on cyber capabilities](https://openai.com/index/pacing-model-development-cyber-capabilities/) — OpenAI; first model rated Critical for cybersecurity under a published framework
 - [Anthropic Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy) (v3.4 effective Jul 8, 2026 — see the version history on that page; the separate [updates hub](https://www.anthropic.com/responsible-scaling-policy/updates) tracks policy changes) and [OpenAI Preparedness Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf)
-- [Anthropic August 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report) and [DeepMind Frontier Safety Framework v3.1](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/) (Apr 17, 2026 — Tracked Capability Levels, Security Level 2+)
+- [Anthropic August 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report), with [two updates of December 10, 2026](https://www.anthropic.com/news/risk-report-updates): the risk from automated AI R&D changed from "low" to "uncertain" (Module 13), and [DeepMind Frontier Safety Framework v3.1](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/) (Apr 17, 2026 — Tracked Capability Levels, Security Level 2+)
 - [Anthropic FMTI Transparency Report (December 2025)](https://crfm.stanford.edu/fmti/December-2025/company-reports/Anthropic_FinalReport_FMTI2025.html)
 
 ### Frontier model evaluation (2025–2026)

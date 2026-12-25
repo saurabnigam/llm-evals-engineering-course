@@ -206,7 +206,9 @@ for name, dimension in EVAL_DIMENSIONS.items():
 reviewed_synthetic = human_review_queue.process(synthetic_examples)
 reviewed_production = human_review_queue.process(list(to_review.values()))
 initial_eval_set = expert_examples + reviewed_synthetic + reviewed_production
-assert all(item.get('human_verified') for item in initial_eval_set)
+# Not an `assert`: `python -O` leaves asserts out.
+if not all(item.get('human_verified') is True for item in initial_eval_set):
+    raise ValueError("an unreviewed case must not enter the eval set")
 ```
 
 #### Step 3: Real-Time Safety Filter
