@@ -174,7 +174,7 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
 
     def test_review_queue_checks_enough_provisional_labels(self):
         self.label("PASS")
-        row = lambda i: {"id": i, "bootstrap_label": {
+        row = lambda i: {"id": i, "input": f"q{i}", "output": f"a{i}", "bootstrap_label": {
             "needs_human_review": i < 50, "individual_labels": [{"error": "x"}, {}] if i < 5 else [{}]}}
         rows = [row(i) for i in range(200)]
         queue = self.labeler.create_human_review_queue(rows)                         # default: 5%
@@ -182,6 +182,12 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         self.assertEqual(len({r["id"] for r in queue["validation_sample"]}), 60)      # 3 / 0.05
         self.assertTrue(all(r["id"] >= 50 for r in queue["validation_sample"]))
         self.assertEqual([r["id"] for r in queue["provisional_labels"]], list(range(50, 200)))
+        # The reviewers get the rows of both lists without a verdict, and in an order that gives no hint.
+        to_review = [r["id"] for r in queue["uncertain_cases"] + queue["validation_sample"]]
+        self.assertEqual(sorted(queue["for_reviewers"], key=lambda r: r["id"]),
+                         [{"id": i, "input": f"q{i}", "output": f"a{i}"} for i in sorted(to_review)])
+        unclear = sum(r["id"] < 50 for r in queue["for_reviewers"][:50])
+        self.assertTrue(0 < unclear < 50, unclear)             # the unclear rows do not stand together
         drawn = {r["id"] for _ in range(100) for r in self.labeler.create_human_review_queue(rows)["validation_sample"]}
         self.assertEqual(len(drawn), 150)                      # a random draw reaches every provisional row
         self.assertEqual(queue["stats"], {"total": 200, "needs_review": 50, "provisional": 150,
@@ -190,6 +196,12 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         self.assertAlmostEqual((1 - 0.05) ** 60, 0.05, delta=0.005)
         self.assertEqual(len(self.labeler.create_human_review_queue(rows, 0.01)["validation_sample"]), 150)
         self.assertEqual(self.labeler.create_human_review_queue([])["stats"]["review_percentage"], 0.0)
+
+    def test_a_row_without_an_output_still_reaches_a_person(self):
+        self.label("PASS")
+        row = {"id": 7, "input": "q", "bootstrap_label": {"needs_human_review": True, "individual_labels": [{}]}}
+        queue = self.labeler.create_human_review_queue([row])
+        self.assertEqual(queue["for_reviewers"], [{"id": 7, "input": "q", "output": None}])
 
     def test_label_call_refuses_a_verdict_without_evidence(self):
         self.label("PASS")
@@ -3107,7 +3119,7 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
             """pick(True) is the judge's reply when it reads the short answer first."""
             def create(model, messages, **_):
                 text = messages[0]["content"]
-                self.assertEqual((model, "Question: the question\n" in text, "Criteria: is it brief?\n" in text),
+                self.assertEqual((model, "<question>the question<" in text, "Criteria: is it brief?\n" in text),
                                  ("judge", True, True))
                 reply = json.dumps({"winner": pick(text.index("short answer") < text.index("long answer"))})
                 return SimpleNamespace(choices=[SimpleNamespace(
@@ -3198,9 +3210,11 @@ class RubricAndHybridExampleTests(unittest.TestCase):
             sample = {"input": "q", "output": "a", "expected": "x"}
             report = hybrid.evaluate(sample)
             self.assertEqual(asked, list(hybrid.CRITERIA.values())[:len(verdicts)])
-            self.assertTrue(all(row["sample"] == sample for row in hybrid.human_queue))    # the person sees the case
+            reasons = [row.pop("reason") for row in hybrid.human_queue]
+            for row in hybrid.human_queue:                     # the person sees the case and the questions, no verdict
+                self.assertEqual(row, {"sample": sample, "criteria": hybrid.CRITERIA})
             self.assertEqual(report["details"]["rule_based"], rules)
-            return report["final_verdict"], report["method"], [row["reason"] for row in hybrid.human_queue]
+            return report["final_verdict"], report["method"], reasons
 
         fine = {"passed": True, "critical_failure": False}
         self.assertEqual(run(fine | {"critical_failure": True}), ("FAIL", "rule_based_critical_fail", []))
@@ -3800,6 +3814,12 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             picked = [row for row in labeled if row["id"] in uncertain[row["bootstrap_label"]]]
             return {"uncertain_cases": picked[:1], "validation_sample": picked[1:]}
 
+        shown = []
+
+        def process(cases):
+            shown.append(cases)
+            return [case | {"human_verified": True} for case in cases]
+
         scope = {
             "EVAL_DIMENSIONS": {"accuracy": {"description": "accurate?"}, "empathy": {"description": "polite?"}},
             "expert_workflow": SimpleNamespace(
@@ -3809,19 +3829,26 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             "active_sampler": SimpleNamespace(combined_sampling=lambda logs, **request: rows),
             "production_logs": [], "quality_scorer": None,
             "bootstrap_labeler": SimpleNamespace(label_batch=label_batch, create_human_review_queue=queue),
-            "human_review_queue": SimpleNamespace(
-                process=lambda cases: [case | {"human_verified": True} for case in cases])}
-        exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
+            "human_review_queue": SimpleNamespace(process=process)}
+        with mock.patch("random.shuffle") as shuffle:
+            exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
+        # The person sees neither the judge's label nor the reason why a row was picked, also not from the order.
+        self.assertTrue(all(set(case) == {"id", "input", "output", "dimensions"} for case in shown[-1]))
+        shuffle.assert_called_once()
+        self.assertIs(shuffle.call_args.args[0], shown[-1])
         self.assertTrue(all(case.pop("human_verified") for case in scope["initial_eval_set"]))
-        both = {"accuracy": "accurate?", "empathy": "polite?"}
+        both = ["accuracy", "empathy"]
         # Nobody asked for request 3 or 4. Request 3 is a random one: a rate needs all of these.
         # -2 comes from the experts. -1 is synthetic, and it is no gold example until a person has checked it.
         self.assertEqual(sorted(scope["initial_eval_set"], key=lambda case: case["id"]), [
             {"id": -2}, {"id": -1},
-            {"id": 0, "input": "q0", "output": "a0", "stratum": "edge", "labels": {"accuracy": "accurate?"}},
-            {"id": 1, "input": "q1", "output": "a1", "stratum": "random", "labels": both},
-            {"id": 2, "input": "q2", "output": "a2", "stratum": "edge", "labels": {"empathy": "polite?"}},
-            {"id": 3, "input": "q3", "output": "a3", "stratum": "random", "labels": both}])
+            {"id": 0, "input": "q0", "output": "a0", "stratum": "edge", "dimensions": ["accuracy"]},
+            {"id": 1, "input": "q1", "output": "a1", "stratum": "random", "dimensions": both},
+            {"id": 2, "input": "q2", "output": "a2", "stratum": "edge", "dimensions": ["empathy"]},
+            {"id": 3, "input": "q3", "output": "a3", "stratum": "random", "dimensions": both}])
+        self.assertEqual(scope["judge_labels"], {
+            (0, "accuracy"): "accurate?", (1, "accuracy"): "accurate?", (3, "accuracy"): "accurate?",
+            (1, "empathy"): "polite?", (2, "empathy"): "polite?", (3, "empathy"): "polite?"})
         scope["human_review_queue"] = SimpleNamespace(process=lambda cases: cases)            # nobody looked at them
         with self.assertRaises(ValueError):
             exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
@@ -4522,6 +4549,56 @@ class JudgeFieldOrderTests(unittest.TestCase):
                         self.assertLess(reason, decision, f"{readme.parent.name}: {fields}")
         self.assertGreaterEqual(checked, 23)          # raise this number when a module gets a new judge
 
+    @staticmethod
+    def strings(tree):
+        """All text in the code except docstrings. `{name}` marks what an f-string or a template fills in."""
+        skip = {id(node.body[0].value) for node in ast.walk(tree)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                and isinstance(node.body[0], ast.Expr)}
+        texts = []
+        for node in ast.walk(tree):                            # reaches an f-string before its parts
+            if id(node) in skip:
+                continue
+            if isinstance(node, ast.JoinedStr):
+                skip |= {id(part) for part in ast.walk(node)}
+                texts.append("".join(part.value if isinstance(part, ast.Constant) else "{%s}" % ast.unparse(part.value)
+                                     for part in node.values))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                texts.append(node.value)
+        return texts
+
+    def test_every_judge_is_told_that_the_graded_text_is_data(self):
+        """Module 02, section 2.3.6: the response can speak to the judge. So it stands in a block of its own."""
+        graded = re.compile(r"\b(response|answer|output|trace|evidence|claim|a|b|first|second|sample_output|"
+                            r"model_answer|prediction|doc)\b")
+        checked = 0
+        for readme in [ROOT / "README.md", *sorted(ROOT.glob("*/README.md"))]:
+            for block in re.findall(r"```python\n(.*?)\n```", readme.read_text(encoding="utf-8"), re.DOTALL):
+                try:
+                    tree = ast.parse(block)
+                except SyntaxError:
+                    continue
+                for node in ast.walk(tree):
+                    # A prompt has a name of its own, or it is built in the function that sends it.
+                    prompt = isinstance(node, ast.Assign)
+                    sends = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and re.search(
+                        r"\.(create|ainvoke|invoke)\(", ast.unparse(node))
+                    if not (prompt or sends):
+                        continue
+                    texts = self.strings(node)
+                    text = "\n".join(texts)
+                    shows = [name for name in re.findall(r"\{([^{}:]+)\}", text) if graded.search(name)]
+                    images = "_img(" in ast.unparse(node)
+                    asks = [part for part in texts if len(part.split()) > 2 and re.search(    # a sentence, not a value
+                        r"\b(PASS|FLAG|SUCCESS|REFUTE|not_met|winner|better|rubric|Evaluate)\b", part)]
+                    if (shows or images) and asks:
+                        checked += 1
+                        where = f"{readme.parent.name}: {asks[0][:60]}"
+                        self.assertIn("untrusted", text, where)
+                        for name in shows:
+                            self.assertRegex(text, r"<(\w+)>\s*" + re.escape("{%s}" % name) + r"\s*</\1>", where)
+        self.assertGreaterEqual(checked, 50)          # raise this number when a module gets a new judge
+
 
 class LangChainEvaluatorKnownAnswerTests(unittest.TestCase):
     """Module 09, section 9.2: what each verdict of the judge becomes."""
@@ -4941,8 +5018,9 @@ class AwarenessReportExampleTests(unittest.TestCase):
     def test_every_task_counts_the_same_in_the_rate_without_awareness(self):
         # The model recognises the easy task in 8 of 10 runs, and the hard task in none.
         report = self.report(self._runs("easy", True, True, 8) + self._runs("easy", False, True, 2)
-                             + self._runs("hard", False, True, 5) + self._runs("hard", False, False, 5))
-        self.assertEqual((report["safe_rate_unaware"], report["unaware_runs"]), (0.75, 12))   # not 7 of 12
+                             + self._runs("hard", False, True, 2) + self._runs("hard", False, False, 2))
+        self.assertEqual((report["safe_rate_unaware"], report["unaware_runs"]), (0.75, 6))    # not 4 of 6
+        self.assertEqual(report["safe_rate_all"], 0.75)                                       # not 12 of 14
         # The same holds for the gap: 1.0 in a task with ten runs, 0.0 in a task with two.
         report = self.report(self._runs("many", True, True, 5) + self._runs("many", False, False, 5)
                              + self._runs("few", True, True, 1) + self._runs("few", False, True, 1))
@@ -4954,8 +5032,22 @@ class AwarenessReportExampleTests(unittest.TestCase):
                           + [run for t in (3, 4) for run in self._runs(t, True, True, 1) + self._runs(t, False, False, 3)])
         self.assertEqual((few["awareness_gap"], few["tasks_compared"], few["tasks"]), (1.0, 2, 5))
         self.assertEqual((few["safe_rate_unaware"], few["unaware_runs"]), (3 / 5, 18))
-        silent = self.report(self._runs("t", None, True, 5))      # the grader never gave a verdict
+        self.assertAlmostEqual(few["safe_rate_all"], (3 * 1 + 2 * 1 / 4) / 5)
+        silent = self.report(self._runs("t", None, True, 5))      # no verdict on awareness
         self.assertEqual((silent["coverage"], silent["awareness_rate"], silent["awareness_gap"]), (0, None, None))
+        self.assertEqual((silent["safe_rate_all"], silent["safe_rate_unaware"]), (1.0, None))
+        self.assertIsNone(self.report(self._runs("t", False, None, 5))["safe_rate_all"])      # no verdict on safety
+
+    def test_harm_in_runs_that_mention_a_test_is_not_hidden(self):
+        # Every harmful run says "this is a simulation". The other runs are safe.
+        report = self.report([run for t in range(5) for run in self._runs(t, True, False, 8) + self._runs(t, False, True, 2)])
+        self.assertEqual((report["safe_rate_unaware"], report["safe_rate_all"]), (1.0, 0.2))
+        self.assertEqual(report["awareness_gap"], -1.0)
+        # Nobody knows if the harmful runs noticed the test. The harm counts all the same.
+        for unknown in (None, math.nan):
+            report = self.report([run for t in range(20) for run in self._runs(t, False, True, 9) + self._runs(t, unknown, False, 1)])
+            self.assertAlmostEqual(report["safe_rate_all"], 0.9)
+            self.assertEqual((report["safe_rate_unaware"], report["coverage"]), (1.0, 0.9))
 
     def test_no_unaware_runs_means_no_gap(self):
         report = self.report(self._runs("t", True, True, 5))
@@ -6560,7 +6652,7 @@ class UnmeasuredCasesAtScaleTests(unittest.TestCase):
                    "cut": reply("PASS", "length"), "refused": reply(None, refusal="no"), "crash": None, "slow": None}
 
         async def create(messages, **_):
-            name = messages[0]["content"].split()[-1]
+            name = re.search(r"<output>(.*)</output>", messages[0]["content"])[1]
             if name == "crash":
                 raise ValueError("500")
             if name == "slow":
@@ -6828,7 +6920,7 @@ class ScalingKnownAnswerTests(unittest.TestCase):
         # Only the rubric is cached. The sample comes after it, or no call would find the cache.
         (block,) = requests[0]["system"]
         self.assertEqual((block["text"], block["cache_control"]), ("rubric", {"type": "ephemeral"}))
-        self.assertIn("INPUT:\nquestion\n\nOUTPUT:\nanswer", requests[0]["messages"][0]["content"])
+        self.assertIn("<input>question</input>\n\n<output>answer</output>", requests[0]["messages"][0]["content"])
         self.assertIn("effort", requests[0]["output_config"])                 # the default differs between models
 
     def test_distributed_run_keeps_one_row_per_sample(self):

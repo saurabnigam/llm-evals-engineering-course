@@ -1454,6 +1454,8 @@ def share_of_cost(traces, is_match, n=400, seed=0):
 
 Suppose 5% of your traces match, and each of them costs 8 times as much as the others. Then they carry 30% of the spend. A plain random sample reports the 5%. This sample reports the 30%.
 
+Neither number says how many users a failure reached. For that, draw users instead of traces. Classify every trace that they made in a period that you name, and count the users with at least one match. Mind the false alarms: if the classifier wrongly flags 2% of clean traces, it marks 18% of the users who have 10 clean traces.
+
 Four rules:
 
 - **Define X before you look, and say what you left out.** Anthropic's footnote lists the tools and projects that its estimate does not cover.
@@ -1622,6 +1624,8 @@ A golden set holds the cases you thought of. Replay uses the requests that reall
 4. **Never let a replay reach a live system.** A replayed refund is a second refund. Give the agent recorded results or a sandbox.
 5. **Sample at random for the score.** Your review queue is full of flagged traces, so it is not a random sample. Pick rare and costly cases on purpose too, but report them as a second number.
 
+**If a change should not alter behavior, compare the prompts before the answers.** A new framework or SDK should send the model the same thing. For each real request, let both builds prepare the model call. Prompt, tools and settings must match exactly. This costs no model call. Small differences can change the reply without an error. Then give both the same recorded reply and compare again. Anthropic did this when it moved an API from Python to Rust ([Nov 25, 2026](https://www.anthropic.com/research/migrating-api-to-rust)). At first, the new version passed about 98% of its tests, but only about a quarter of inputs matched on production traffic. Limit: one company, no sample sizes.
+
 ### Ask whether the replay is faithful before you ask about the new version
 
 Replay the old version and compare it with how it did live. If the two differ by more than your margin, the setup is not like production. Its verdict on the new version means little.
@@ -1696,6 +1700,7 @@ Those rates assume that every case has a result. Each missing result counts agai
 
 - The check looks only at the old version. If only the new version finds a leaked answer, the check stays silent. So read a sample of the cases that the new version wins.
 - The check compares two averages. A leaked answer on some cases and a missing tool on others can cancel out. In our simulation, each of these errors changed 8% of the results, and the check still passed in more than 90% of evals. So also count how many cases changed their result between live and replay, and between two replays of the old version. In that simulation the shares were 22% and 6%. If the first is much higher, the setup is not like production, even when the averages agree.
+- Replay shows that a run changed, not why. To find the cause in one agent run, repeat it from the step before the failure (Module 14 §14.7).
 - Replay cannot show how people react to the new answers. You still need a small live rollout with a way back.
 - Replay is a second use of customer data. Check consent and retention rules first, remove personal data, and delete the copies on the same schedule as the originals.
 

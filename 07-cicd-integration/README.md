@@ -2045,6 +2045,8 @@ Copy one of its design choices into your own harness. A check such as "the skill
 - Run the unchanged version twice before you change anything. The gap between those two runs is your noise.
 - Hold back about a third of the set and look only at its total score. That shows whether a new rule also works on bugs it was not written for.
 
+**A comment that is not on your list can still be right.** Anthropic tested models on 21 known bugs. The models also found 316 others, which an LLM judge accepted as real ([Dec 2, 2026](https://www.anthropic.com/research/finding-logic-bugs)). Newer versions had fixed 189 of these, or the maintainers knew them already. So read a random sample of the comments on healthy pull requests before you call them noise. Report real finds as a third number. Otherwise the better reviewer can look like the noisier one. Limit: these were bug hunts in whole programs, not reviews of pull requests.
+
 **Per-call checks in production.** Managed Agents have an `auto` permission-evaluation mode (since Sept 10, 2026). The server evaluates each tool or MCP call and writes a verdict onto the `agent.tool_use` event's `evaluation` field ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). That grades a policy on live calls. It does not replace an offline gate.
 
 ### 7.7c Evals in the agentic-coding era: when the PR was written by an AI

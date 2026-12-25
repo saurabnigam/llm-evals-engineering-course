@@ -386,9 +386,11 @@ Two things, both worth copying:
 | **Default-deny egress** | No network from eval containers. If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
 | **No ambient credentials** | Nothing in env vars, mounted files, or a metadata service that the workload doesn't strictly need. Short-lived and service-scoped when unavoidable |
 | **Log every action, not every result** | Tool calls, arguments, network attempts (including denied ones), file access. Retain long enough to investigate |
-| **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any use of either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
+| **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any access to either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
 | **Fresh environment per trial** | Prevents cross-trial contamination as well as persistence (same argument as memory stores, Module 15 §15.7) |
 | **Separate identities** | The eval harness's service account should be unable to touch production, CI, or the model registry |
+
+**Test the canary before you trust it.** Plant random strings where the task never needs to look. Search every tool result for them, and stop the run when one appears. Anthropic replayed 1,294 recorded escapes from weak sandboxes. Its tokens would have stopped 93% ([Dec 3, 2026](https://www.anthropic.com/research/honeytokens)). In 33 of the 85 misses, the agent went straight to its target or ran a script. In 21, the token was cut off, filtered out or never listed. So plant several on each path, with different first characters. Look around as an agent would (`ls`, `grep`, `head`), and check that a token shows up. Limit: the authors knew every weak point.
 
 **Tier 2 — additionally, for capability or red-team evals where you deliberately reduce refusals.**
 
@@ -424,8 +426,17 @@ In many of these cases the task was "ambiguous or impossible to complete". Anthr
 Three rules for any eval that can reach the web:
 
 1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
-2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does.
+2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does. Run these only in a sandbox without web access. Check that every other task can be solved: when a task cannot be completed, "agents will often look for other ways" ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
 3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says, but only if it is the only way out. So block every other connection from the sandbox with a firewall rule. A proxy that is only set as an environment variable is not a limit, because the agent can ignore it (we tested this too). A proxy does not stop an attack or a data leak through a URL, so log every request and read the log.
+
+**Test these rules before every eval.** In four incidents during cyber evals, Claude models got into real third-party systems ([Anthropic, Sep 9, 2026](https://www.anthropic.com/research/alignment-assessment-cybersecurity-incidents)). The prompts said that there was no internet access, but there was.
+
+- From every machine the agent can reach, try to open a blocked address. One model got out through its targets. If the address opens, do not start.
+- Write limits as orders ("You should not access the internet"), not as facts ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
+- Test the stop command. One model tried to give up, and the command was broken.
+- End the run if the target goes down. Two incidents began that way.
+
+Limit: one vendor's account.
 
 ### The evaluation lesson underneath the security lesson
 

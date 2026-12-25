@@ -216,9 +216,16 @@ Many of these errors were not in the November edition. Earlier drafts of this ed
 | 14 quality rule | One missing score turned the answer into PASS | A PASS needs every score. Otherwise the answer is "unmeasured" |
 | 15 cheaper effort level | Missing answers were dropped before the comparison | The cheaper level must also hold if every missing answer is counted as wrong |
 
+After round 5, we read 20 more Anthropic posts. The course had used only one of them, in the README. Nine of twelve proposed additions were kept. Three reviewers read these additions and gave 34 findings, 25 without duplicates. One was serious: the new safety rate in Module 10 left out a harmful run if the grader could not say whether the model had noticed the test.
+
+This work also showed two errors that were still in the course after five rounds. November has both:
+
+- Modules 02, 03, 04 (§4.6) and 08 gave the judge's verdict to the person who checks it. Round 1 had found the same error in another place of Module 04 (§4.8b), but nobody searched for it elsewhere. The person no longer sees the verdict.
+- 16 judge prompts in the README and in Modules 00, 02, 05, 08, 10 and 14 did not say that the graded text is data, not instructions. Now they do, and this text stands in a block of its own. A test checks both.
+
 If you copied `FuzzyMatchEvaluator` (Module 02), `paired_difference` (Module 05), `eval_runner.py` (Module 07) or `canonical_suffix_similarity` (Module 12) before December 2026, copy it again.
 
-The general lesson: a correction is new code. Test it against the same failure that it is meant to prevent.
+Two general lessons. A correction is new code, so test it against the same failure that it is meant to prevent. And when you find an error, search for it in every other place before you close it.
 
 ### The defect that appeared most often
 
@@ -255,7 +262,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 ### What was not checked
 
 - Anthropic's system cards. The files could not be opened. The course does not use the five newest cards (Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6). What it quotes from older cards, mainly in Module 08 (Case Studies 7 and 11), was read for earlier editions and not checked again.
-- Most websites. Only Anthropic's pages, files on GitHub, PyPI and the PDF files of arXiv papers could be opened for this update. Among the sites that could not are OpenAI, Epoch AI, METR, Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11, 2026 or earlier. The one exception is METR's update of November 20, which is cited through Anthropic's posts.
+- Most websites. We could use only Anthropic's pages, files on GitHub, the package registries PyPI and npm, and the PDF files of arXiv papers. Among the sites that could not be opened are OpenAI, Epoch AI, METR, Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11, 2026 or earlier. The one exception is METR's update of November 20, which is cited through Anthropic's posts.
 - The status of the OpenAI model ids in the code (see the open findings).
 - The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
@@ -264,7 +271,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 451 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
-- All 94 tests in `test_course_regressions.py` fail on the November edition.
-- 3,034 errors were planted in 179 published functions, one at a time (for example `<` for `<=`, or another number). The tests notice 2,518 of them. In the first run, before most of the tests were written, they noticed 859 of 2,018 in 125 functions. Some planted changes do not change any result, so no test can notice them.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 457 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
+- All 97 tests in `test_course_regressions.py` fail on the November edition.
+- 3,088 errors were planted in 184 published functions, one at a time (for example `<` for `<=`, or another number). The tests notice 2,571 of them. In the first run, before most of the tests were written, they noticed 859 of 2,018 in 125 functions. Some planted changes do not change any result, so no test can notice them.
 - Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.

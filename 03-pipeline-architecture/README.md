@@ -1205,6 +1205,8 @@ class DatasetPromoter:
         self.score_threshold = score_threshold
         self.candidates: List[EvalSample] = []
         self.unmeasured: List[dict] = []  # traces to judge again
+        # By trace id. The person who labels must not see them (Module 04 §4.6).
+        self.judge_scores: Dict[str, dict] = {}
 
     def ingest(self, trace: dict, judge_scores: Dict[str, Optional[float]]):
         """Called by the async judging worker for each sampled trace."""
@@ -1214,12 +1216,12 @@ class DatasetPromoter:
             if not scores or None in scores:
                 self.unmeasured.append(trace)  # a missing score is not a pass
             return  # no failure seen
+        self.judge_scores[trace['trace_id']] = judge_scores
         self.candidates.append(EvalSample(
             id=trace['trace_id'],
             input=trace['input'],
             expected_output=None,        # human adds the target during triage
-            metadata={'judge_scores': judge_scores,
-                      'source_trace': trace['trace_id']},
+            metadata={'source_trace': trace['trace_id']},
             category='production_failure',
             difficulty='unknown',
             created_at=datetime.now(),
@@ -1252,7 +1254,7 @@ class DatasetPromoter:
         return version
 ```
 
-The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)).
+The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)). This queue holds only traces that the judge failed. They show how often a FAIL is wrong. To find the failures that the judge misses, also label a random sample of the traces that it passed.
 
 ---
 

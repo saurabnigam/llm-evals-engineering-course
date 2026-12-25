@@ -762,6 +762,8 @@ print(workflow.get_coverage_report())
 
 Use LLMs to create initial labels, then refine.
 
+**Hide the judge's label from the person who checks it.** Otherwise the check is not independent. In an Anthropic trial ([Oct 27, 2026](https://www.anthropic.com/research/agents-judgment-calls)), a coin flip decided which option an AI agent argued for. On four analytical choices, 50 professional analysts went with the agent 86% of the time. Without influence, about 50% is expected. So show only the criterion, the input and the output. Save the person's verdict before you show the judge's. Limit: this was one task with open questions, and the agents were told to argue for their option. The trial did not test label review, so the size of the effect on your labels is unknown.
+
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                     BOOTSTRAPPING WITH LLM-AS-JUDGE                          │
@@ -824,7 +826,10 @@ class BootstrapLabeler:
     
     def label_batch(self, samples: List[dict], 
                    evaluation_criteria: str) -> List[dict]:
-        """Collect repeated verdicts; route unstable/unknown rows to humans."""
+        """Collect repeated verdicts; route unstable/unknown rows to humans.
+
+        Each sample needs its own `id`, an `input` and an `output`.
+        """
         if self.num_runs < 1:
             raise ValueError("num_labeling_runs must be positive")
         labeled = []
@@ -914,6 +919,8 @@ a violation, or UNKNOWN when the output does not support a verdict."""
 
         Call this once per slice. Zero errors in n randomly sampled rows rules
         out error rates above about 3/n (95% confidence): 60 rows for 5%.
+        That holds only if the reviewers did not see the judge's verdict, so
+        give them the criterion and `for_reviewers`, and nothing else.
         """
         
         needs_review = [s for s in labeled_samples 
@@ -927,7 +934,14 @@ a violation, or UNKNOWN when the output does not support a verdict."""
             provisional, min(validation_sample_size, len(provisional))
         )
         
+        # No verdict, and a random order that gives no hint.
+        for_reviewers = [{'id': row['id'], 'input': row['input'], 'output': row.get('output')}
+                         for row in needs_review + validation_sample]
+        random.shuffle(for_reviewers)
+        
         return {
+            'for_reviewers': for_reviewers,
+            # These lists hold the verdicts. Join them by id after the review.
             'uncertain_cases': needs_review,
             'validation_sample': validation_sample,
             # Agreement-stable still means provisional. Do not promote these to

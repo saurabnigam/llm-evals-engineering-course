@@ -154,8 +154,8 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         self.assertEqual(adversarially_verify("the claim", evidence="the log")["status"], "FAIL")
         self.assertEqual(len(prompts), 3)
         for lens, prompt in zip(("correctness", "security", "does-it-actually-reproduce"), prompts):
-            self.assertIn(f"through the {lens} lens: the claim\n", prompt)
-            self.assertIn("Evidence:\nthe log\n", prompt)
+            self.assertIn(f"through the {lens} lens. ", prompt)
+            self.assertIn("<claim>the claim</claim>\n<evidence>the log</evidence>\n", prompt)
         with self.assertRaises(ValueError):
             adversarially_verify("claim", n=4)
         for replies, status, coverage in ((["NOT_REFUTED"] * 3, "PASS", 1.0),

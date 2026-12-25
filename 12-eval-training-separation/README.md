@@ -568,6 +568,8 @@ Detection methods stopped being hypothetical — these are the field results you
 
 Two practitioner lessons: (1) **repo/source identity is itself a leaked label** for agentic benchmarks — decontamination must consider the environment, not just the question text; (2) **benchmark governance is part of the threat model** — who funds, owns, and has access to a benchmark determines how much you trust scores on it. Ongoing catalog of the literature: [awesome-data-contamination](https://github.com/lyy1994/awesome-data-contamination).
 
+**Ask each model whether it remembers the task (December 2026).** A newer model may already know a public bug. Ask in a plain chat, without tools and without the files of the task. Ask about made-up cases too: a model that "remembers" those is guessing. Anthropic did this with 21 old bugs ([Dec 2, 2026](https://www.anthropic.com/research/finding-logic-bugs)). Opus 5 and later models remembered 8 to 10 of the 10 bugs from 2016 to 2024, and at most one of the 11 later ones. So report two scores: all tasks, and the tasks that no model remembers (nine here). A lead that only the first score shows may be memory. Limit: nine tasks are few, and Opus 4.5 found four older bugs without remembering any.
+
 ### Autumn 2026 Additions: New Channels, New Discipline
 
 Five developments from July–September 2026 extend the taxonomy and detection material above.

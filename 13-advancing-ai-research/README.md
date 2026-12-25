@@ -820,7 +820,24 @@ These papers introduce a method or a result that the December 2026 sections use.
 | Decomposing and Measuring Evaluation Awareness | [arXiv 2605.23055](https://arxiv.org/abs/2605.23055) | Separates two things: recognizing a test, and acting differently because of it. | 10 §10.9 |
 | Evidence & Trends in AI Monitorability | [arXiv 2612.03862](https://arxiv.org/abs/2612.03862) | Clean reasoning reassures you only if the model needs that reasoning to do the harmful thing. | 10 §10.12 |
 
-Six Anthropic posts from October to December 2026 are also worth reading as research practice: [unintended model actions in evals](https://www.anthropic.com/research/investigating-unintended-model-actions) (Module 16 §16.6), [components of agent memory](https://www.anthropic.com/research/components-of-agent-memory) (Module 15 §15.7), [building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations) (Modules 07 and 10), [measuring capabilities for pacing the frontier](https://www.anthropic.com/research/measuring-capabilities-pacing-frontier) (Module 10), [evidence from scaling agents](https://www.anthropic.com/institute/scaling-agents) (Module 14 §14.5) and [Aligning Claude](https://www.anthropic.com/research/aligning-claude) (Modules 06, 10, 11 and 13).
+These Anthropic posts are also worth reading as research practice. One warning holds for all of them: the company reports on its own models and products.
+
+| 2026 | Post | Used in Module |
+|---|---|---|
+| Aug 31 | [Improving our alignment and security efforts](https://www.anthropic.com/news/improving-alignment-security-efforts) | 16 §16.6 |
+| Sep 9 | [An alignment assessment of recent cybersecurity incidents](https://www.anthropic.com/research/alignment-assessment-cybersecurity-incidents) | 10 §§10.9, 10.11 and 10.12, 14 §14.7, 16 §16.6 |
+| Oct 9 | [Investigating unintended model actions in our evaluations and internal use](https://www.anthropic.com/research/investigating-unintended-model-actions) | 16 §16.6 |
+| Oct 15 | [An update on independent evaluators](https://www.anthropic.com/news/an-update-on-independent-evaluators) | 10 §10.13 |
+| Oct 23 | [An alignment assessment of the UK AISI cybertesting incident](https://www.anthropic.com/research/alignment-assessment-ukaisi) | 02 §2.3.6 |
+| Oct 27 | [How AI agents shape experts' judgment calls](https://www.anthropic.com/research/agents-judgment-calls) | 04 §4.6 |
+| Nov 6 | [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory) | 15 §15.7 |
+| Nov 13 | [Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations) | 07 and 10 |
+| Nov 25 | [Migrating our Messages API to Rust](https://www.anthropic.com/research/migrating-api-to-rust) | 06 §6.6d |
+| Dec 2 | [Finding logic bugs without general-purpose bug oracles](https://www.anthropic.com/research/finding-logic-bugs) | 07 §7.7b, 12 §12.4 |
+| Dec 3 | [Containing AI agents with honeytokens](https://www.anthropic.com/research/honeytokens) | 16 §16.6 |
+| Dec 4 | [Measuring model capabilities for pacing the frontier](https://www.anthropic.com/research/measuring-capabilities-pacing-frontier) | 10 §10.9 |
+| Dec 15 | [Evidence from scaling agents at Anthropic](https://www.anthropic.com/institute/scaling-agents) | 14 §14.5 |
+| Dec 21 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | 06, 10, 11 and 13 |
 
 ### The Contribution Ecosystem (June 2026)
 
@@ -1045,7 +1062,8 @@ ANTHROPIC'S RESEARCH PHILOSOPHY
    → External testers (e.g. METR, UK AISI) assess some releases. Their
      access and scope vary, and they do not certify the full safety case
    
-   Live example (June 2026): Fable 5 / Mythos 5 shipped at ASL-3 under
+   Live example (June 2026; for newer models see the December update
+   below): Fable 5 / Mythos 5 shipped at ASL-3 under
    RSP v3.3. The "automated AI R&D" threat model was, for the first
    time, ruled out by DIRECT evaluation rather than inherited from a
    prior model: extensive internal use showing it cannot substitute
@@ -1101,6 +1119,10 @@ ANTHROPIC'S RESEARCH PHILOSOPHY
 > **September 2026 update:** the RSP referenced above has since moved to **v3.4**, effective July 8, 2026 — see the version history and redline on the [RSP page](https://www.anthropic.com/responsible-scaling-policy). Two more documents belong on a researcher's reading list alongside the RSP text itself: the [August 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report), and the **RSP Noncompliance Reporting and Anti-Retaliation Policy** (updated March 24, 2026, so it predates this window rather than shipping alongside v3.4), which adds an informal-inquiry channel for employees to raise possible RSP violations.
 >
 > **September 22 vocabulary update:** the Claude Opus 5.5 system card uses no ASL-*N* labels at all — determinations are written as capability tiers (CB-1, not CB-2; "Autonomy threat model 2 is not applicable") under the **Frontier Compliance Framework (FCF)**, which the card describes as "our compliance framework for applicable regimes, including California's Transparency in Frontier AI Act (SB 53) and the EU AI Act's General-Purpose AI Code of Practice." The card still refers to "our RSP and FCF capability threshold determinations", so one reasonable reading is that the FCF is the compliance layer that states RSP determinations in regulatory terms rather than a new risk framework replacing ASL. The card does not say this explicitly; treat it as an interpretation, and map vocabularies rather than comparing labels as levels. The CB-1 result is specific to Opus 5.5: on December 21, 2026 Anthropic reported that Claude Opus 5.6 meets the CB-2 threshold without safeguards, and that Claude Sonnet 5.6 does not ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+>
+> **December 10, 2026 update: one risk rating changed, and another risk rose under the same label.** Anthropic [updated](https://www.anthropic.com/news/risk-report-updates) its August Risk Report. The risk from automated AI R&D went from "low" to "uncertain". Anthropic "can no longer confidently say that the risk is low", and thinks that "medium" or "high" would be an overstatement. A central reason is security: Anthropic does not think that any developer can yet stop the strongest attackers from stealing a model. The risk from misalignment is still "low", but it has increased. In August, the evidence suggested "very low", and Anthropic wrote "low" as a precaution. The increase is "not based on any internal incident or specific observation about alignment-related behavior". It comes from a new internal model that is "substantially more capable" than the models in the August report, "which makes it inherently harder than before to be confident in our assessments".
+>
+> **What to take from it:** a safety rating holds for the models that it was made for. Write the models, the date and the evidence next to every rating, and read the reason, not only the label. Rate again when a much more capable model arrives, even if every score is still good, because the same test then rules out less. Do it before your own teams use the model, and not only before release: Anthropic wrote a risk assessment before the RL stage of training and before the internal deployment of this model. (We read the post. The two update documents are PDF files that we could not open.)
 
 > Sources: [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §2.1–2.3, §6.4.1–6.4.2, §6.5.5, [reward hacking → emergent misalignment paper](https://arxiv.org/abs/2511.18397), [Responsible Scaling Policy](https://www.anthropic.com/responsible-scaling-policy).
 

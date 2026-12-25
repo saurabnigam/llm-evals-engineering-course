@@ -1,7 +1,7 @@
 """Checks for errors found in the December 2026 audit of the course code.
 
 Every test here guards an error of the November 2026 edition, and fails on it.
-In 64 of the 94 tests, the old code gives a wrong result or crashes. The other 30
+In 67 of the 97 tests, the old code gives a wrong result or crashes. The other 30
 stop earlier there, at a new name, argument or result shape. That alone proves
 nothing, so we also ran or read the old code for these: it has the same error.
 
@@ -65,11 +65,11 @@ class ReadmeAndBookTests(unittest.TestCase):
             exec(lines, names)
             return names["winner"]
 
-        def prefers(text):
-            return lambda prompt: "A" if f"A: {text}" in prompt else "B"
+        def prefers(text, other):
+            return lambda prompt: "A" if prompt.index(text) < prompt.index(other) else "B"
 
-        self.assertEqual(winner(prefers("text a")), "text a")
-        self.assertEqual(winner(prefers("text b")), "text b")
+        self.assertEqual(winner(prefers("text a", "text b")), "text a")
+        self.assertEqual(winner(prefers("text b", "text a")), "text b")
         for position_or_nothing in ("A", "B", None):
             self.assertEqual(winner(lambda prompt: position_or_nothing), "tie")
 
@@ -194,7 +194,7 @@ class PrerequisitesRegressionTests(unittest.TestCase):
     def test_pairwise_reads_the_message_and_rejects_other_replies(self):
         def judge(reply):
             return SimpleNamespace(invoke=lambda prompt: SimpleNamespace(content=reply(prompt)))
-        good = judge(lambda p: "A" if "A: good\nB: bad" in p else "B")
+        good = judge(lambda p: "A" if p.index("good") < p.index("bad") else "B")
         (pairwise,) = load_symbols(self.README, "eval_pairwise", namespace={"llm": good})
         self.assertEqual((pairwise("q", "good", "bad"), pairwise("q", "bad", "good")), ("response_a", "response_b"))
         for first in "AB":                                    # a judge that always names the same position
@@ -373,6 +373,17 @@ class EvaluationMethodsRegressionTests(unittest.TestCase):
         self.assertEqual(verdict(True), "PASS")
         self.assertEqual(verdict(False), "FAIL")
         self.assertEqual(verdict(None), "UNMEASURED")
+
+    def test_the_person_who_checks_an_unclear_case_does_not_see_the_verdict(self):
+        (hybrid_class,) = load_symbols(self.README, "HybridEvaluator")
+        judge = SimpleNamespace(
+            evaluate=lambda **kwargs: SimpleNamespace(verdict="UNKNOWN", evidence="the judge says so"))
+        rules = SimpleNamespace(evaluate=lambda *args: {"passed": True, "critical_failure": False})
+        hybrid = hybrid_class(rules, judge)
+        hybrid.evaluate({"input": "q", "output": "a"})
+        (row,) = hybrid.human_queue
+        self.assertEqual(row["sample"], {"input": "q", "output": "a"})
+        self.assertNotIn("the judge says so", repr(row))
 
 
 class PipelineArchitectureRegressionTests(unittest.TestCase):
@@ -574,7 +585,16 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         self.assertEqual([t["trace_id"] for t in promoter.unmeasured], ["t1", "t2", "t4", "t5"])
         self.assertEqual([c.id for c in promoter.candidates], ["t3"])
         self.assertIsNone(promoter.candidates[0].expected_output)                        # a person adds the target
-        self.assertEqual(promoter.candidates[0].metadata["judge_scores"], {"a": 0.1, "b": None})
+        self.assertEqual(promoter.judge_scores, {"t3": {"a": 0.1, "b": None}})
+
+    def test_the_person_who_labels_a_failure_does_not_see_the_scores(self):
+        (promoter_class,) = load_symbols(
+            self.README, "DatasetPromoter",
+            namespace={"EvalSample": lambda **kw: SimpleNamespace(**kw), "math": math})
+        promoter = promoter_class(test_set_manager=None)
+        promoter.ingest({"trace_id": "t1", "input": "q"}, {"judge": 0.125})
+        self.assertEqual([row.id for row in promoter.review_queue()], ["t1"])
+        self.assertNotIn("0.125", repr(promoter.review_queue()))
 
     def test_stratified_sample_never_drops_a_stratum_silently(self):
         (sampler_class,) = load_symbols(
@@ -695,12 +715,13 @@ class ColdStartRegressionTests(unittest.TestCase):
             return {"verdict": "PASS", "evidence": "e", "issues": []}
 
         labeler._get_label = get_label
-        queue = labeler.create_human_review_queue(labeler.label_batch([{}], "c"))
+        row = {"id": 1, "input": "q", "output": "a"}
+        queue = labeler.create_human_review_queue(labeler.label_batch([row], "c"))
         self.assertEqual(queue["stats"]["needs_review"], 1)
         self.assertEqual(queue["stats"]["failed_label_calls"], 1)
 
         calls = iter([False] * 5)                             # every call failed: no verdict, not a FAIL
-        queue = labeler.create_human_review_queue(labeler.label_batch([{}], "c"))
+        queue = labeler.create_human_review_queue(labeler.label_batch([row], "c"))
         self.assertEqual(queue["uncertain_cases"][0]["bootstrap_label"]["verdict"], "UNKNOWN")
         self.assertEqual(queue["stats"]["failed_label_calls"], 5)
 
@@ -1079,6 +1100,31 @@ class FeedbackLoopRegressionTests(unittest.TestCase):
 
 class CaseStudyRegressionTests(unittest.TestCase):
     README = ROOT / "08-case-studies" / "README.md"
+
+    def test_the_person_who_checks_a_label_does_not_see_it(self):
+        fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
+        (source,) = [f for f in fences if "expert_workflow.load_reviewed_examples" in f]
+        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}", "stratum": "random"} for i in range(4)]
+        label = {"verdict": "FAIL", "evidence": "the judge says so"}
+        shown = []
+
+        def process(cases):
+            shown.extend(cases)
+            return [case | {"human_verified": True} for case in cases]
+
+        exec(compile(source, "case-study-1", "exec"), {  # noqa: S102 - our own text
+            "EVAL_DIMENSIONS": {"accuracy": {"description": "accurate?"}},
+            "expert_workflow": SimpleNamespace(load_reviewed_examples=lambda limit: []),
+            "generator": SimpleNamespace(generate_test_cases=lambda **request: []),
+            "active_sampler": SimpleNamespace(combined_sampling=lambda logs, **request: rows),
+            "production_logs": [], "quality_scorer": None,
+            "bootstrap_labeler": SimpleNamespace(
+                label_batch=lambda sample, *_, **__: [row | {"bootstrap_label": label} for row in sample],
+                create_human_review_queue=lambda labeled: {
+                    "uncertain_cases": labeled[:2], "validation_sample": labeled[2:]}),
+            "human_review_queue": SimpleNamespace(process=process)})
+        self.assertEqual({case["id"] for case in shown}, {0, 1, 2, 3})
+        self.assertNotIn("the judge says so", repr(shown))
 
     def test_code_pipeline_does_not_pass_an_unmeasured_stage(self):
         class Stage:
