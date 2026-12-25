@@ -1932,7 +1932,7 @@ Excerpt from the capability table (Table 8.1.A, p.174; standard config: "adaptiv
 | GDPval-AA v2.1 (Elo) | 1846 | 1708 | 1735 | 1542 |
 | AutomationBench | 40.0 | 26.9 | 31.4 | 41.4 |
 
-**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (the default is `medium`), and it may not apply to every row: Diff 3 below gives the Terminal-Bench 4.0 score at xhigh effort, so check each benchmark's own section in the card. Also, "drawn from published cards" means the GPT-6 Astra column is not a number Anthropic measured — it's a number Anthropic transcribed.
+**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (the default is `medium`), and it does not apply to every row. The [launch post](https://www.anthropic.com/claude-opus-5-5) says that the Terminal-Bench 4.0 scores are for Opus 5.5 at xhigh effort and GPT-6 Astra at high effort, because these are each model's highest scores. So read the notes under a table, not only its caption. Also, "drawn from published cards" means the GPT-6 Astra column is not a number Anthropic measured — it's a number Anthropic transcribed.
 
 ### Diff 2: The portfolio — what's genuinely new, and what dropped with no stated successor
 

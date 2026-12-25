@@ -1189,7 +1189,8 @@ class EvalSetCandidateRouter:
     def _is_similar(self, text1: str, text2: str) -> bool:
         """Check if two texts are similar"""
         from difflib import SequenceMatcher
-        return SequenceMatcher(None, text1.lower(), text2.lower()).ratio() > 0.85
+        # autojunk=False: from 200 characters on, difflib would skip frequent letters
+        return SequenceMatcher(None, text1.lower(), text2.lower(), autojunk=False).ratio() > 0.85
 ```
 
 ---

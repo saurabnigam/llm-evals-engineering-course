@@ -141,16 +141,16 @@ Standard: the six-point rubric above. This audit and its corrections were made b
 
 ### Method
 
-1. **Read every module to the end and write down each defect.** Each finding needs a line, a quote, the problem and a fix. If a finding was about code, the code was run first.
+1. **Read every module to the end and write down each defect.** Each finding needs a line, a quote, the problem and a fix. 115 of the 436 findings were checked before they were written down, by running the code or by doing the arithmetic again. The others came from reading only.
 2. **Check each finding again before changing anything.** A finding that did not hold was rejected and the reason recorded.
 3. **Write a test for the corrected behavior.** Each test takes the code from the Markdown file and runs it. A test goes into `test_course_regressions.py` only if the November code gives a wrong result or crashes. A test that stops there at a new name or argument proves nothing. In that case, the old code was run or read in its old form.
 4. **Check new claims against the primary source**: the paper, the vendor's documentation or the package itself.
-5. **Review the new edition itself, in rounds.** The reviewers got the changes, but not the reasons for them. They compared the claims with the sources, ran the code on bad input and simulated the statistics. Each round also read the corrections of the round before. The reviewers were also Claude, so this is a second look and not an independent one.
+5. **Review the new edition itself, in rounds.** In the first round, the reviewers got the changes, but not the reasons for them. Later rounds also got the earlier findings, and read the corrections that followed from them. The reviewers compared the claims with the sources, ran the code on bad input and simulated the statistics. They were also Claude, so this is a second look and not an independent one.
 6. **Test the tests.** Errors were planted in the published code, one at a time, to see if a test notices them.
 
 ### Result of the first pass
 
-There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 429 were corrected, 3 were rejected and 4 are open.
+There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 430 were corrected, 3 were rejected and 3 are open.
 
 | Chapter | Findings | Corrected | Rejected | Open | The change that matters most |
 |---|---|---|---|---|---|
@@ -161,8 +161,8 @@ There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 4
 | 04 Cold Start | 27 | 26 | 1 | 0 | Generated cases fill every cell of the grid, and repeated rows no longer inflate the sample |
 | 05 Scaling | 32 | 32 | 0 | 0 | A format check can only fail a case. It used to end the cascade with a pass |
 | 06 Feedback Loops | 22 | 22 | 0 | 0 | Quality alerts and drift checks say "unmeasured" when a time window has too little data |
-| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one could not fail: it did not find Inspect's default log files, and it ended with exit code 0 |
-| 08 Case Studies | 30 | 28 | 0 | 2 | Correlated guardrail layers used the wrong bound |
+| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one never read a result from an Inspect log, so it could not find a bad version |
+| 08 Case Studies | 30 | 29 | 0 | 1 | Correlated guardrail layers used the wrong bound |
 | 09 LangChain Examples | 27 | 26 | 1 | 0 | An agent trial that was cut off is a failure in a product eval, a crash is unmeasured, and a forbidden action always fails the trial |
 | 10 Advanced Topics | 24 | 23 | 0 | 1 | A rejected approval now blocks a deployment that had an older approval |
 | 11 Frontier Model Training | 23 | 23 | 0 | 0 | The constitution section names its versions |
@@ -172,42 +172,49 @@ There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 4
 | 15 Opus 5 Eval Techniques | – | – | – | – | Reviewed separately while it was rewritten for Opus 5.6 and Sonnet 5.6 |
 | 16 Frontier Architectures | 13 | 13 | 0 | 0 | Assessments carry their dates, and a null result no longer means "no effect" |
 
-The four open findings:
+The three open findings:
 
-- Module 08, two claims about Anthropic system cards. The card files could not be opened. The text was reworded so that it does not depend on the unchecked fact.
-- Module 10, the status of one OpenAI model id. OpenAI's pages could not be opened. The text does not call the model current.
+- Module 08, the question which system card first assessed one threat tier (CB-2). The card files could not be opened. The text was reworded so that it does not depend on the answer.
+- Module 10, the status of one OpenAI model id. It is part of a larger gap: `gpt-5.5`, `gpt-5.4` and `gpt-5.4-mini` stand in the code of twelve modules. OpenAI's pages could not be opened, so we do not know if these models are still served.
 - Module 13, one older Claude model id in an example. The model is still Active, so the code works.
 
 ### Result of the reviews
 
-766 findings in 5 rounds. Each one was corrected, or another new test covers it.
+799 findings in five rounds. Each one was corrected, or another new test covers it.
 
 | Round | What it read | Findings | Serious | Moderate | Small |
 |---|---|---|---|---|---|
 | 1 | The first draft, without Modules 09 and 13. Three of the nine reviewers stopped before the end | 261 | 29 | 127 | 105 |
 | 2 | What round 1 did not read (Modules 09 and 13, the rest of 03, 12 and the README), the corrections of round 1, and a part of the tests | 154 | 24 | 74 | 56 |
-| 3 | The corrections of round 2, and a part of the tests | 124 | 6 | 66 | 52 |
-| 4 | The corrections of round 3, and the rest of the tests | 201 | 3 | 125 | 73 |
-| 5 | The corrections of round 4, the README, this file and the text of the pull request | 26 | 2 | 15 | 9 |
+| 3 | The corrections of round 2, except in Modules 02, 05, 06 and 07, and a part of the tests | 124 | 6 | 66 | 52 |
+| 4 | The corrections of round 3, those of round 2 in Modules 02, 05, 06 and 07, and the rest of the tests | 208 | 4 | 129 | 75 |
+| 5 | The corrections of round 4, the README, this file and the text of the pull request | 52 | 3 | 33 | 16 |
 
-Many of these errors were not in the November edition. Earlier drafts of this edition added them while they corrected others. The ones that could have changed a decision:
+Many of these errors were not in the November edition. Earlier drafts of this edition added them while they corrected others. The most serious ones:
 
 | Where | What an earlier draft did | What it does now |
 |---|---|---|
 | 02 `ppi_rate` | It could crash with a judge that is almost always right. After that correction, the interval was too narrow if judge and human rarely disagreed: in four simulated cases it held the true rate in 78% to 94% of the runs, not in 95% | The variance is computed from the differences between human and judge labels, and a few disagreements widen the interval. In the same four cases it holds the true rate in 98% or more |
-| 03, 08, 11 code written by an agent | The new rule "a timeout is unmeasured" was also used for code that the agent wrote. An agent whose code hangs then lost no points | The question of the eval decides. In a product eval, code that hangs is a failure |
-| 05 paired comparison | One NaN score gave "no detectable difference", also for a clear winner | A task without a score is counted as unpaired, and the answer is "incomplete" |
+| 01, 03, 11 code written by an agent | The new rule "a timeout is unmeasured" was also used for code that the agent wrote. An agent whose code hangs then lost no points. Module 05 had the same rule in November | The question of the eval decides. In a product eval, code that hangs is a failure |
+| 05 paired comparison | One NaN score gave "no detectable difference", also for a clear winner. November has the same error | A task without a score is counted as unpaired, and the answer is "incomplete" |
 | 06 share of the cost | Traces without a verdict were left out, and the interval did not show it | The interval is wider: each one could be a yes or a no |
 | 06 feedback pipeline | The published block did not import `json`, also in November, so it crashed. The new error handling hid the crash: each report was "unclassified", and none was checked for harm | The import is there. Each batch lists the reports that got no classification. A test checks the imports of every code block in the course |
 | 06 replay | It called a replay "not faithful" when there were only too few cases | It answers "faithfulness unknown", and the text says how many cases to plan |
-| 07 release gate and runner | One NaN score, or a scorer that returns several values, could pass a version that failed every case. A crash of one judge lost the whole run | Such a score is unmeasured. The run goes on, and the gate stops the release |
+| 07 release gate and runner | One NaN score, or a scorer that returns several values, could pass a version that failed every case. A crash of one judge lost the whole run. November has the same errors | Such a score is unmeasured. The run goes on, and the gate stops the release |
 | 07 `compare_means` | It said "cannot tell" when every case went from right to wrong | It reports a regression |
-| 07 gate on Inspect logs | It trusted the judge name in the log. Inspect keeps the old name when another judge grades a log again. A version with every answer wrong passed. The gate also averaged two versions that were saved in one folder | It refuses a judge that is named only in a role, and a folder with two runs of one case |
-| 08 Case Study 12, SQL grader | It passed any query if the folder with the test data was empty. A typo in a planted mistake counted as a caught mistake. A right query could fail because of rounding noise | An empty folder gives "unmeasured". A planted query that does not run stops the check. The noise is removed before the numbers are rounded |
+| 07 gate on Inspect logs | It trusted the judge name in the log. Inspect keeps the old name when another judge grades a log again. A version with every answer wrong passed. The gate also averaged two versions that were saved in one folder. The advice to raise a `version` did not say that Inspect does not log a default value | It refuses a judge that is named only in a role, a scorer without a version in the log, and a folder with two runs of one case |
+| 08 Case Study 12, SQL grader | It passed any query if the folder with the test data was empty. A typo in a planted mistake counted as a caught mistake. A right query could fail because of rounding noise | An empty folder gives "unmeasured". A planted query that does not run stops the check. The noise is removed (15 significant digits) before the numbers are rounded to six decimals and compared |
 | 08 code pipeline | It told the reader to count only the tasks that reached a stage. Code that does not compile then disappeared from the correctness rate | Such a task counts as failed in every later stage |
+| 09 pass^k over a set of tasks | A task that had already failed was left out if one more trial was cut off, so the rate was too high | The report gives the lowest and the highest rate that the missing trials allow |
 | 10 deployment gate | It approved every model if the policy named no evaluator | An empty policy is a violation, and each evaluator has its own minimum |
-| 12 memorization probes | They compared the whole reply with the hidden text. A word-for-word copy in quotation marks scored lower than a guess | They measure the longest unbroken run of shared words |
+| 10 test awareness | With few unsafe runs, the interval lay above zero too often. In a simulation where awareness changed nothing, this happened in 32% of 300 evals | The gap is compared with the gaps that luck gives. In the same simulation, none of the 300 was above them |
+| 12 benchmark audit | A grader that gave no verdict on bad answers counted as one that rejects them | That task is "not audited" |
+| 12 memorization probes | They compared the whole reply with the hidden text. A word-for-word copy in quotation marks scored lower than a guess. November has the same error | They measure the longest unbroken run of shared words |
+| 13 monitoring probe | One missing score in eight prompts turned "no difference" into p = 0.0002 | That prompt is unmeasured, and low coverage gives no result |
+| 14 quality rule | One missing score turned the answer into PASS | A PASS needs every score. Otherwise the answer is "unmeasured" |
 | 15 cheaper effort level | Missing answers were dropped before the comparison | The cheaper level must also hold if every missing answer is counted as wrong |
+
+If you copied `paired_difference` (Module 05), `eval_runner.py` (Module 07) or `canonical_suffix_similarity` (Module 12) before December 2026, copy it again.
 
 The general lesson: a correction is new code. Test it against the same failure that it is meant to prevent.
 
@@ -223,7 +230,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - Rejected a raw judge pass rate as an estimate of quality. Module 02 corrects it with human labels and gives an interval.
 - Rejected a second module for new methods. Each one fits a decision that an existing module already teaches.
 - Rejected numbers that could not be traced to a primary source. They were removed or their date and source type are stated.
-- Kept older model ids in code where the model is still Active and the text does not call it current.
+- Kept older Claude model ids in code where the model is still Active and the text does not call it current.
 
 ### New sections and why each one is here
 
@@ -245,15 +252,17 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 
 ### What was not checked
 
-- The system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6.
-- Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse. Facts that rest on them date from November 11, 2026 or earlier. The one exception is METR's update of November 20, which is cited through Anthropic's posts.
+- Anthropic's system cards. The files could not be opened. The course does not use the five newest cards (Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6). What it quotes from older cards, mainly in Module 08 (Case Studies 7 and 11), was read for earlier editions and not checked again.
+- Most websites. Only Anthropic's pages, files on GitHub, PyPI and the PDF files of arXiv papers could be opened for this update. Among the sites that could not are OpenAI, Epoch AI, METR, Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11, 2026 or earlier. The one exception is METR's update of November 20, which is cited through Anthropic's posts.
+- The status of the OpenAI model ids in the code (see the open findings).
+- The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
-- The corrections of the last round. The tests cover the corrected code, but no reviewer has read the new text again.
+- The corrections of the last round. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 438 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 448 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
 - All 91 tests in `test_course_regressions.py` fail on the November edition.
 - 3,001 errors were planted in 176 published functions, one at a time (for example `<` for `<=`, or another number). The tests notice 2,405 of them. In the first run, before most of the tests were written, they noticed 859 of 2,018 in 125 functions. Some planted changes do not change any result, so no test can notice them.
 - Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.

@@ -1614,13 +1614,16 @@ def tests_pass(n_tests: int):
         # The agent can edit /workspace/tests, so grade with a clean host copy. Empty the
         # folder first: a conftest.py that the agent left there can turn every test green.
         # -I, --rootdir and -c ignore such files in /workspace and in the agent's home folder.
+        # Our own conftest.py adds the agent's code to the path after pytest has loaded its plugins.
+        # With `-o pythonpath=/workspace`, two files there could bring a plugin that does the same.
         tests = Path("fixtures/original_tests/test_build.py").read_text()
         await sandbox().exec(["rm", "-rf", "/grading"])
         await sandbox().write_file("/grading/test_build.py", tests)
+        await sandbox().write_file("/grading/conftest.py", "import sys\nsys.path.insert(0, '/workspace')\n")
         try:
             result = await sandbox().exec(
                 ["python", "-I", "-m", "pytest", "/grading", "-q", "-c", "/dev/null",
-                 "--rootdir=/grading", "-o", "pythonpath=/workspace", "-p", "no:cacheprovider"],
+                 "--rootdir=/grading", "-p", "no:cacheprovider"],
                 timeout=120, user="agent",     # the tests import the agent's code: no root rights
             )
         except SandboxTimeoutError as error:

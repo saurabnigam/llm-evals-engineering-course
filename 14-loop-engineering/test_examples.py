@@ -134,9 +134,10 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         self.assertEqual(report["reviews"][0]["verdict"], "UNKNOWN")
 
     def test_one_measured_refutation_is_a_veto(self):
-        verdicts = iter(["NOT_REFUTED", "REFUTED", "NOT_REFUTED"])
+        verdicts, prompts = iter(["NOT_REFUTED", "REFUTED", "NOT_REFUTED"]), []
 
         def create(**kwargs):
+            prompts.append(kwargs["messages"][0]["content"])
             body = json.dumps({"verdict": next(verdicts), "evidence": "e"})
             return SimpleNamespace(
                 stop_reason="end_turn", content=[SimpleNamespace(type="text", text=body)]
@@ -150,8 +151,16 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
             "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
         })
 
-        self.assertEqual(adversarially_verify("claim")["status"], "FAIL")
+        self.assertEqual(adversarially_verify("the claim", evidence="the log")["status"], "FAIL")
+        self.assertEqual(len(prompts), 3)
+        for lens, prompt in zip(("correctness", "security", "does-it-actually-reproduce"), prompts):
+            self.assertIn(f"through the {lens} lens: the claim\n", prompt)
+            self.assertIn("Evidence:\nthe log\n", prompt)
+        with self.assertRaises(ValueError):
+            adversarially_verify("claim", n=4)
         for replies, status, coverage in ((["NOT_REFUTED"] * 3, "PASS", 1.0),
+                                          # A missing verdict must not hide a measured refutation.
+                                          (["REFUTED", "UNKNOWN", "NOT_REFUTED"], "FAIL", 2 / 3),
                                           (["NOT_REFUTED", "UNKNOWN", "NOT_REFUTED"], "UNMEASURED", 2 / 3),
                                           # The model can change the capitals. Another word is no verdict.
                                           (["Not_refuted", "Refuted", "Not_refuted"], "FAIL", 1.0),
@@ -165,9 +174,9 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         def text(body):
             return SimpleNamespace(type="text", text=body)
 
-        def verify(*blocks):
+        def verify(*blocks, stop="end_turn"):
             function = load_example_function("adversarially_verify")
-            reply = SimpleNamespace(stop_reason="end_turn", content=list(blocks))
+            reply = SimpleNamespace(stop_reason=stop, content=list(blocks))
             function.__globals__.update({
                 "MODEL": "test-model", "REFUTE_SCHEMA": {}, "json": json,
                 "client": SimpleNamespace(
@@ -178,6 +187,7 @@ class VerifierAsymmetryExampleTests(unittest.TestCase):
         final = text(json.dumps({"verdict": "REFUTED", "evidence": "e"}))
         self.assertEqual(verify(text('{"verdict": "NOT_REF'), final), "FAIL")
         self.assertEqual(verify(), "UNMEASURED")
+        self.assertEqual(verify(final, stop="max_tokens"), "UNMEASURED")
 
 
 class LoopMetricsExampleTests(unittest.TestCase):
@@ -396,6 +406,29 @@ class LoopOutcomeExampleTests(unittest.TestCase):
         _, _, run_loop = load_example_symbols("Attempt", "LoopResult", "run_loop")
         outputs = iter(["one", "two", "three"])
         return run_loop("r", lambda critique: (next(outputs), 1_000, 0, 0, 0, 100), verify)
+
+    def test_the_critique_reaches_the_next_attempt_and_a_failed_run_reaches_a_person(self):
+        _, _, run_loop = load_example_symbols("Attempt", "LoopResult", "run_loop")
+        seen, escalated = [], []
+
+        def generate(critique):
+            seen.append(critique)
+            return f"draft {len(seen)}", 1_000, 0, 0, 0, 100
+
+        def run(accept, **options):
+            seen.clear()
+            return run_loop("r", generate, lambda output: {
+                "passed": output == accept, "blocked_by": output, "critique": f"repair {output}",
+                "score": len(seen) / 10}, escalate=escalated.append, **options)
+
+        done = run("draft 2")
+        self.assertEqual(seen, [None, "repair draft 1"])
+        self.assertEqual((done.outcome, done.accepted_at), ("accepted", 2))
+        self.assertEqual([attempt.score for attempt in done.attempts], [0.1, 0.2])
+        self.assertEqual((escalated, done.escalated), ([], False))
+        failed = run("never", max_attempts=4)
+        self.assertEqual((failed.outcome, len(failed.attempts), failed.escalated), ("exhausted", 4, True))
+        self.assertEqual(escalated, [failed])
 
     def test_a_cost_that_is_not_an_amount_cannot_switch_the_ceiling_off(self):
         for cost in (float("nan"), float("inf"), -0.01, "0.05"):
@@ -639,6 +672,9 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertTrue(run(good | {"diversity": (0.7, 0.7, "min")}))
         self.assertFalse(run(good | {"diversity": (0.69, 0.7, "min")}))
         self.assertFalse(run({"diversity": (0.9, 0.7, "min")}))  # the required guardrail is missing
+        self.assertFalse(run(good, required_guardrails=["complaints", "safety"]))     # one of the two is missing
+        for missing in (nan, None):                              # it is there, but it has no value
+            self.assertFalse(run({"complaints": (missing, 0.01, "max")}))
         with self.assertRaisesRegex(ValueError, "direction"):
             run({"complaints": (0.0, 0.01, "low")})
         # One guardrail was not measured. The other one is breached, and that must be the reason.
@@ -651,6 +687,9 @@ class PromotionGateExampleTests(unittest.TestCase):
             self.assertIn("unmeasured", reasons(good | {"diversity": (gap, 0.7, "min")})[1])
         self.assertTrue(run(good, holdout_score=Fraction(85, 100)))         # any real number, also NumPy's
         self.assertFalse(run(good, holdout_score="0.85"))
+        baseline["cost_per_accepted"] = 0.1                      # the limit is now 0.11, not 1.1
+        self.assertTrue(run(good, cost_per_accepted=0.11))
+        self.assertFalse(run(good, cost_per_accepted=1.0))
 
     def test_team_scaling_factor(self):
         factor = load_example_function("team_scaling_factor")

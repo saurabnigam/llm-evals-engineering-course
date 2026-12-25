@@ -108,7 +108,8 @@ class FuzzyMatchEvaluator:
     def evaluate(self, prediction: str, ground_truth: str) -> float:
         ratio = SequenceMatcher(None, 
                                 prediction.lower(), 
-                                ground_truth.lower()).ratio()
+                                ground_truth.lower(),
+                                autojunk=False).ratio()  # or texts of 200+ characters score far too low
         return ratio
     
     def passes(self, prediction: str, ground_truth: str) -> bool:
@@ -1502,7 +1503,7 @@ Models rate their own outputs higher.
 **Solution:** Use different models for generation and evaluation.
 
 ### Pitfall 3: Style and Length Bias
-Many judges prefer a formatted answer to a plain one with the same content. In a 2026 test of five judge models, this was the largest bias: +0.40 to +0.76 for four judges and +0.10 for GPT-4o, on a scale from −1 to 1 ([Judging the Judges, arXiv 2604.23178](https://arxiv.org/abs/2604.23178), version 2). Length was different. With a minimal prompt, Llama 3.3-70B and both Gemini 2.5 judges preferred the longer, padded answer (+0.24 to +0.44), and the other two were close to neutral (−0.04 and −0.12). When the judges had to reason step by step before the verdict, all five preferred the longer answer (+0.06 to +0.46). Module 01 §1.4d has the full table.
+Many judges prefer a formatted answer to a plain one with the same content. In a 2026 test of five judge models, this was the largest bias: +0.40 to +0.76 for four judges and +0.10 for GPT-4o, on a scale from −1 to 1 ([Judging the Judges, arXiv 2604.23178](https://arxiv.org/abs/2604.23178), version 2). Length was different. With a minimal prompt, Llama 3.3-70B and both Gemini 2.5 judges preferred the longer, padded answer (+0.24 to +0.44), and the other two were close to neutral (−0.04 and −0.12). When the judges had to reason step by step before the verdict, all five values were above 0 (+0.06 to +0.46). But +0.06, for Claude Sonnet 4, is close to neutral too. Module 01 §1.4d has the full table.
 
 **Solution:** Anchor rubric criteria to content ("states X", "cites Y"), not presentation; strip or normalize formatting before judging where feasible. Test your own judge on two kinds of pairs: the same content with and without Markdown, and the same content short and padded.
 

@@ -32,6 +32,7 @@ import os
 import random
 import re
 import secrets
+import signal
 import sqlite3
 from statistics import mean, median
 from string import Template
@@ -1600,7 +1601,7 @@ class TrainingRegressionTests(unittest.TestCase):
         (reward,) = load_symbols(
             self.README,
             "verifiable_reward_code",
-            namespace={"os": os, "subprocess": subprocess, "tempfile": tempfile, "ET": ET},
+            namespace={"os": os, "signal": signal, "subprocess": subprocess, "tempfile": tempfile, "ET": ET},
         )
         return reward(solution, tests, n_tests=n_tests, timeout_s=timeout_s)
 
@@ -1664,7 +1665,8 @@ class TrainingRegressionTests(unittest.TestCase):
                 self.cleanup()
 
         (reward,) = load_symbols(self.README, "verifiable_reward_code", namespace={
-            "os": os, "subprocess": subprocess, "tempfile": SimpleNamespace(TemporaryDirectory=Busy), "ET": ET})
+            "os": os, "signal": signal, "subprocess": subprocess, "ET": ET,
+            "tempfile": SimpleNamespace(TemporaryDirectory=Busy)})
         self.assertEqual(reward("def f(): return 1\n", "from solution import f\ndef test_f(): assert f() == 1\n", 1), 1.0)
 
 

@@ -795,13 +795,18 @@ Return as: {"results": [...]}
             response_format={"type": "json_object"}
         )
         
-        parsed = json.loads(response.choices[0].message.content)
+        # A refused, cut-off or unreadable reply leaves this batch unmeasured. It must not stop the run.
+        choice = response.choices[0]
+        try:
+            graded = json.loads(choice.message.content)['results'] if choice.finish_reason == 'stop' else []
+        except (TypeError, ValueError, KeyError):
+            graded = []
         
         # Map results back to samples
         results = []
         for i, sample in enumerate(batch):
             matching = next(
-                (r for r in parsed['results'] if r.get('index') == i + 1),
+                (r for r in graded if r.get('index') == i + 1),
                 {'score': None, 'issues': ['No result returned']}
             )
             results.append({

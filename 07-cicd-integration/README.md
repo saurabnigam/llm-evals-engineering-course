@@ -1119,7 +1119,12 @@ class StatisticalEvalComparator:
                                       scores: list,
                                       n_bootstrap: int = 1000,
                                       ci: float = 0.95) -> tuple:
-        """Calculate bootstrap confidence interval for mean"""
+        """Bootstrap interval for the mean. None: these scores cannot give one."""
+        
+        # Resampling 20 passes gives 20 passes. That interval has zero width, but it is not
+        # certainty: the Wilson interval of 20 passes in 20 cases goes from 84% to 100%.
+        if len(scores) < 2 or not np.isfinite(scores).all() or np.ptp(scores) < 1e-9:
+            return None
         
         means = []
         for _ in range(n_bootstrap):
@@ -1154,6 +1159,8 @@ So ask the opposite question. Before the run, decide the largest drop you would 
 
 The margin is a product decision, not a statistical one. Write it down with its reason. For example: "We accept up to 3 points less accuracy, because this version answers in half the time."
 
+The gate reads 1 as good. If a high value of your metric is bad, as for toxicity or the share of unsupported claims, let the scorer return `1 - value`. In our test, the average toxicity rose from 0.05 to 0.60, and the gate said PASS.
+
 ```python
 from math import ceil, exp, log, sqrt
 
@@ -1162,6 +1169,8 @@ def release_gate(baseline, candidate, margin):
     """Has this run shown that the candidate is not worse by more than `margin`?
 
     baseline, candidate: case_id -> score from 0 to 1, the same cases in both.
+    1 must mean good. Turn a score such as toxicity around first (1 - score).
+    Otherwise a much worse version gets PASS.
     If you ran each case several times, pass the average for each case.
     margin: the largest drop you would still ship, for example 0.03.
     """
@@ -1805,10 +1814,13 @@ jobs:
       - name: The grading and the system must not change together
         run: |
           range="${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}"
-          system=$(git diff --name-only "$range" -- prompts src)
-          grading=$(git diff --name-only "$range" -- evals baseline_logs)
-          if [ -n "$system" ] && [ -n "$grading" ]; then
-            echo "Split this pull request. A looser scorer or a weaker baseline can hide a worse system."
+          parts=0             # the system, the grading, and this file, which names the model and the margin
+          for part in "prompts src" "evals baseline_logs" ".github/workflows/evals.yml"; do
+            files=$(git diff --name-only "$range" -- $part)
+            if [ -n "$files" ]; then parts=$((parts + 1)); fi
+          done
+          if [ "$parts" -gt 1 ]; then
+            echo "Split this pull request. A looser scorer, a wider margin or a weaker baseline can hide a worse system."
             exit 1
           fi
       - uses: actions/setup-python@v5
@@ -1834,14 +1846,14 @@ jobs:
         with: { name: eval-logs, path: "${{ runner.temp }}/logs" }
 ```
 
-Keep everything that decides a grade in `evals/`: scorers, rubrics, judge settings, the two gate files of Example 2, and the task files, because a task file chooses its scorer. The first step then also finds a changed rubric that is not a Python file. New test cases need a pull request of their own, together with new baseline logs from the version that is live now (7.3.4). If they arrive with the feature, the gate stops, because the baseline has no answers for them.
+Keep everything that decides a grade in `evals/`: scorers, rubrics, judge settings, the two gate files of Example 2, and the task files, because a task file chooses its scorer. The first step then also finds a changed rubric that is not a Python file. Keep the system out of this folder: the task file should read its prompt from `prompts/` and call your code in `src/`. If a prompt stands in the task file, one pull request can change the prompt and the scorer, and the first step sees only "grading". New test cases need a pull request of their own, together with new baseline logs from the version that is live now (7.3.4). If they arrive with the feature, the gate stops, because the baseline has no answers for them.
 
 Two GitHub rules matter when a check is required ([documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)):
 
 - **Do not add a `paths` filter.** If a pull request touches none of the listed files, GitHub skips the workflow. The check then stays "Pending", and nobody can merge. To save money, put an `if:` on the eval steps.
 - **If a required job `needs` another job, require both.** When the first job fails, GitHub skips the second one, and a skipped job may not block the merge. In 7.3.1, `core-evals` needs `fast-evals`.
 
-`--max-retries 5` matters too. By default, Inspect repeats a failed API call without end, so an outage would keep the job busy until GitHub stops it. With a limit, the lost case has no score, and the gate sees the lower coverage.
+`--max-retries 5` matters too. By default, Inspect repeats a failed API call without end, so an outage would keep the job busy until GitHub stops it. With a limit, the lost case has no score, and the gate sees the lower coverage. Do not set this limit together with `--batch` (Example 3). There it also counts for sending a batch and for fetching its results. Five retries last less than two minutes. After that, every case in the batch is lost, and you still pay for a batch that was sent.
 
 Fifty cases catch only large failures. With a 5-point margin, this step blocks when at least 6 of the 50 cases get worse and none improve, which is an observed drop of 12 points. It does not enforce "accuracy ≥ 85%", because a system that is exactly at 85% would fail that check about half the time on 50 cases.
 
@@ -1862,7 +1874,7 @@ FIXED = {"answer", "choice", "exact", "f1", "includes", "match", "math", "patter
 
 
 def as_number(value):
-    """A verdict as a number from 0 to 1. None means: this is not a verdict."""
+    """A verdict as a number from 0 to 1, where 1 must mean good. None means: this is not a verdict."""
     if isinstance(value, str):
         return {"C": 1.0, "P": 0.5, "I": 0.0, "N": 0.0}.get(value)      # Inspect's letter grades
     if isinstance(value, (int, float)) and 0 <= value <= 1:
@@ -1943,7 +1955,7 @@ We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed a
 - **Read logs through `inspect_ai.log`, not as JSON.** Inspect writes binary `.eval` files by default. A script that looks for `*.json` finds nothing, and an average over nothing must not pass.
 - **Do not turn scores into numbers with Inspect's `value_to_float`.** For a score that it cannot read, such as a dictionary or the word "pass", it logs a warning and returns 0. Then both versions score 0 on every case, nothing changes, and the gate passes a version that fails everything.
 - **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the questions, the answer choices and the expected answers. So run the baseline again after you correct an expected answer. The gate does not compare `metadata`, because a solver can write into it. If your scorer reads the right answer from there, as in Module 08 Case Study 5, give a case a new `id` when you change it. Put your prompt in a solver such as `system_message`, not in the sample's input. Otherwise every prompt change looks like a new set of questions.
-- **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed the gate, because the scorer had become too loose in the same change. The same happened when the task file brought its own scorer with the name `match`, because Inspect logs only the name. The first step of Example 1 prevents both. Give `evals/`, `baseline_logs/` and the workflow files an owner who must approve every change.
+- **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed the gate, because the scorer had become too loose in the same change. The same happened when the task file brought its own scorer with the name `match`, because Inspect logs only the name. The first step of Example 1 prevents both, as long as no part of the system lies in `evals/`. That step cannot protect itself, because a pull request can also change the workflow file and remove the step. So give `evals/`, `baseline_logs/` and the workflow files an owner who must approve every change.
 - **Pass a `version` to your scorer in the task file, and raise it with every change**, for example `scorer=quality(version=2, judge="openai/gpt-5.4")`. Inspect logs a scorer's name and the arguments of this call. It does not log a default value such as `def quality(version=2)`, the scorer's code, or a rubric that the code reads from a file. `graded_by` compares the arguments, and it stops if your own scorer has no `version` in the log. Without that comparison, two pull requests can get a worse version through: the first loosens the scorer, the second makes the system worse. After a change of the scorer, grade the stored answers again. Read the cases whose grade changed, then save the new logs as the baseline:
 
   ```bash
@@ -1981,7 +1993,7 @@ jobs:
         run: |
           inspect eval evals/full.py \
             --model anthropic/claude-sonnet-5-6 \
-            --limit 1000 --epochs 3 --batch --max-retries 5 \
+            --limit 1000 --epochs 3 --batch \
             --log-dir "$RUNNER_TEMP/logs" \
             --no-fail-on-error
       - name: Only a PASS counts here
@@ -1992,7 +2004,7 @@ jobs:
         with: { name: full-eval-logs, path: "${{ runner.temp }}/logs" }
 ```
 
-Key idea: PRs run a fast/cheap subset (smoke) for fast feedback; main and nightly runs use the strong-model + larger-N suite to catch subtler regressions, with the cost amortized via Batch APIs (see module 5).
+Key idea: PRs run a fast/cheap subset (smoke) for fast feedback; main and nightly runs use the strong-model + larger-N suite to catch subtler regressions, with the cost amortized via Batch APIs (see module 5). A batch can take up to 24 hours, although most end within one hour ([documentation](https://platform.claude.com/docs/en/build-with-claude/batch-processing)). GitHub stops a job on its own runners after six hours ([limits](https://docs.github.com/en/actions/reference/limits)). Then there is no result. If your batches often take longer, use your own runner, where a job can run for five days.
 
 #### Testing a skill, plugin or MCP server: run the same tasks with and without it
 

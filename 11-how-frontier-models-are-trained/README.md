@@ -714,6 +714,7 @@ What a verifiable reward actually looks like in code:
 
 ```python
 import os
+import signal
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -747,29 +748,40 @@ def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
         compile(solution, "solution.py", "exec")
     except Exception:  # not only SyntaxError: deep nesting gives MemoryError or RecursionError
         return 0.0
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        with open(os.path.join(tmp, "solution.py"), "w") as f:
-            f.write(solution)
-        with open(os.path.join(tmp, "test_solution.py"), "w") as f:
-            f.write(test_suite)
-        try:
-            result = subprocess.run(
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            with open(os.path.join(tmp, "solution.py"), "w") as f:
+                f.write(solution)
+            with open(os.path.join(tmp, "test_solution.py"), "w") as f:
+                f.write(test_suite)
+            run = subprocess.Popen(
                 ["python", "-m", "pytest", "test_solution.py", "-q", "--junitxml=report.xml"],
-                cwd=tmp, capture_output=True, timeout=timeout_s,
+                cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True,  # the solution and all that it starts form one group
             )
-        except subprocess.TimeoutExpired:
-            return 0.0  # it hangs, or the machine is too busy: look at the reference copies
-        report = os.path.join(tmp, "report.xml")
-        if result.returncode != 0 or not os.path.isfile(report):
-            return 0.0  # a test failed, or os._exit(0) left no report, or a pipe that blocks the parser
-        try:
-            suite = ET.parse(report).getroot().find("testsuite")
-            total = int(suite.get("tests"))
-            passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
-        except Exception:
-            return 0.0  # pytest writes a valid report, so the solution wrote this one
-        # Check the total too: a solution can skip one test and add one of its own.
-        return 1.0 if passed == total == n_tests else 0.0
+            try:
+                run.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                return 0.0  # it hangs, or the machine is too busy: look at the reference copies
+            finally:
+                try:
+                    os.killpg(run.pid, signal.SIGKILL)  # a process that lives on slows down the next runs
+                except ProcessLookupError:
+                    pass  # nothing is left
+                run.wait()
+            report = os.path.join(tmp, "report.xml")
+            if run.returncode != 0 or not os.path.isfile(report):
+                return 0.0  # a test failed, or os._exit(0) left no report, or a pipe that blocks the parser
+            try:
+                suite = ET.parse(report).getroot().find("testsuite")
+                total = int(suite.get("tests"))
+                passed = total - sum(int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
+            except Exception:
+                return 0.0  # pytest writes a valid report, so the solution wrote this one
+            # Check the total too: a solution can skip one test and add one of its own.
+            return 1.0 if passed == total == n_tests else 0.0
+    except RecursionError:
+        return 0.0  # up to Python 3.12, the clean-up cannot delete 1,000 nested folders
 
 def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
     """Math variant: exact string match only. "1/2" does not match "0.5",
@@ -785,6 +797,8 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 #    solution's process as JSON and compare plain values, Module 02 §2.2.5)
 #  - Can it call pytest.skip() or pytest.xfail() in the tests that it cannot
 #    pass, or add easy tests? (check both counts, as above)
+#  - Can it leave a process behind? os.killpg does not reach a process that opens
+#    its own session. (delete the whole container after each run)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
 #    (Anthropic hardened ExploitBench against exactly this class:
 #     challenge-response functions replayed across randomized heap
