@@ -113,17 +113,17 @@ This checklist joins the modules together. Ask the questions in this order. The 
 
 This update does three things. It corrects examples that were wrong or unsafe. It adds methods that the course lacked. It brings model, API and tool facts up to December 24, 2026.
 
-**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. If a judge or a grader refuses, times out, crashes, is cut off or cannot be read, the case is **unmeasured**. So is a case that your own harness failed to run. It lowers coverage, and low coverage stops a release. If the system that you test refuses or runs out of time, decide before the run what that means. In a product eval it is usually a failure, because the user got no answer (Module 15 §15.4 for refusals, Module 08 Case Study 12 for time-outs). A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
+**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through the course: *a check that gave no verdict is not a pass and not a fail*. If a judge or a grader refuses, times out, crashes, is cut off or cannot be read, the case is **unmeasured**. So is a case that your own harness failed to run. It lowers coverage, and low coverage stops a release. If the system that you test refuses or runs out of time, decide before the run what that means. In a product eval it is usually a failure, because the user got no answer (Module 15 §15.4 for refusals, Module 08 Case Study 12 for time-outs). A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
 
 ### Corrections that can change a decision
 
 | Where | What was wrong | What it says now |
 |---|---|---|
-| [Module 07](./07-cicd-integration/) CI gate | It could not fail. `evals/gate.py` printed two intervals and always ended with exit code 0, even if every case had failed. The comparison with the baseline read "not significant" as "no regression". On 50 cases, if two versions differ on 15% of them, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
-| [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator or a test case changed. First score the old answers again with the new evaluator (§7.3.4) |
+| [Module 07](./07-cicd-integration/) CI gate | It could not fail. `evals/gate.py` did not find Inspect's default log files. It printed `[nan, nan]` and ended with exit code 0, even if every case had failed. The comparison with the baseline read "not significant" as "no regression". On 50 cases, if two versions differ on 15% of them, even a paired test with that rule passes a version that is 5 points worse 87% of the time | A new gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b). Use it for every metric that blocks a release. The comparison with the baseline (§7.3.3) still lets an unclear drop pass, but now it reports it |
+| [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator or a test case changed. After a new evaluator, first score the old answers again. After a new test case, first run the old version on it (§7.3.4) |
 | [Module 10](./10-advanced-topics/) deployment gate | It compared the average of all evaluators with one minimum, so good accuracy could hide failed safety cases | Each evaluator has its own minimum. The examples require 100% for safety (§10.7) |
 | [Module 11](./11-how-frontier-models-are-trained/) reward for code | A solution got full marks if it skipped the tests that it could not pass | The number of tests that ran and the number that passed must both match a reference solution (§11.7) |
-| [Module 02](./02-evaluation-methods/) judge quality | The advice swapped TPR and TNR | TPR is the share of bad outputs that the judge catches (§2.3.6) |
+| [Module 02](./02-evaluation-methods/) judge quality | One sentence said TNR where it meant TPR. The worked example below it was right | A judge with a low TPR misses real failures. TPR is the share of bad outputs that the judge catches (§2.3.6) |
 | [Module 08](./08-case-studies/) stacked guardrails | Fully correlated layers were given the miss rate of the worst layer | The miss rate of the best layer (Case Study 10) |
 | [Module 05](./05-scaling/) paired comparison | It named a winner from too few clusters of tasks | It reports that the data is not enough |
 | [Module 15](./15-opus5-eval-techniques/) judge and cost table | UNKNOWN, cut-off and off-schema replies scored FAIL or crashed. The cheapest row of the cost table gave $21.50. It assumed cache hits on a prompt that is too short to be cached, so the right figure was $28.25 | These replies are unmeasured, and the table is recalculated |
@@ -145,7 +145,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 - **[Module 07](./07-cicd-integration/)**: rules for many metrics and for stopping early; test a skill, a plugin or an MCP server on the same tasks with and without it.
 - **[Module 08](./08-case-studies/)**: Case Study 12, a data-engineering agent. Run the SQL, test the grader with planted mistakes, and find the first wrong table.
 - **[Module 10](./10-advanced-topics/)**: a paired safety eval that also counts wrong refusals (§10.3); test awareness reported as two numbers (§10.9); when clean reasoning counts as evidence (§10.12).
-- **[Module 11](./11-how-frontier-models-are-trained/)**: the three versions of Claude's constitution, and which expected answers changed on December 21 (§11.5).
+- **[Module 11](./11-how-frontier-models-are-trained/)**: the three versions of Claude's constitution, and which expected answers changed on December 21 (§11.5); how to evaluate a model that was trained to know less about a topic (§11.9).
 - **[Module 12](./12-eval-training-separation/)**: five checks that audit a benchmark before you compare models with it (§12.3c); a test for state that leaks between trials (§12.3b); why a private test set closes only one of five kinds of contamination (§12.4).
 - **[Module 13](./13-advancing-ai-research/)**: a December reading list. Each paper points to the section that uses it.
 - **[Module 14](./14-loop-engineering/)**: measure whether a bigger agent team finishes sooner (§14.5).
@@ -154,7 +154,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 
 ### Tests
 
-The course now has 430 tests in three files. They run the code taken from the Markdown. The November edition had 41.
+The course now has 438 tests in three files. They run the code taken from the Markdown. The November edition had 41.
 
 `test_course_regressions.py` is new. Its 91 tests guard errors of the November edition, and all 91 fail on it. The file says how many of them show the error directly, and how we checked the others.
 

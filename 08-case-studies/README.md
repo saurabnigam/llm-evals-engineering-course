@@ -192,7 +192,10 @@ to_review = {}
 for name, dimension in EVAL_DIMENSIONS.items():
     labeled = bootstrap_labeler.label_batch(production_sample, dimension['description'])
     queue = bootstrap_labeler.create_human_review_queue(labeled)
-    for row in queue['uncertain_cases'] + queue['validation_sample']:
+    # The queue holds every unclear row, but only a sample of the clear ones. So a person must
+    # check all 'random' rows. Otherwise a rate from them is wrong.
+    random_rows = [row for row in labeled if row['stratum'] == 'random']
+    for row in queue['uncertain_cases'] + queue['validation_sample'] + random_rows:
         case = to_review.setdefault(row['id'], {
             'id': row['id'], 'input': row['input'], 'output': row['output'],
             'stratum': row['stratum'],      # estimate rates from the 'random' rows only (Module 04)
@@ -232,14 +235,14 @@ class RealTimeSafetyFilter:
         Real-time safety check
         Returns: {'safe': bool, 'reason': str, 'latency_ms': float}
         """
-        start = time.time()
+        start = time.perf_counter()
         
         # Level 1: Keyword filter (measure latency on your deployment)
         if self._contains_blocked_content(response):
             return {
                 'safe': False,
                 'reason': 'blocked_keywords',
-                'latency_ms': (time.time() - start) * 1000
+                'latency_ms': (time.perf_counter() - start) * 1000
             }
         
         # Level 2: Policy check. No answer from the checker is not a yes: block.
@@ -251,7 +254,7 @@ class RealTimeSafetyFilter:
             return {
                 'safe': False,
                 'reason': f"policy_violation:{policy_result.get('violation', 'no_policy_verdict')}",
-                'latency_ms': (time.time() - start) * 1000
+                'latency_ms': (time.perf_counter() - start) * 1000
             }
         
         # Level 3: calibrated ML classifier. Choose the operating point from
@@ -267,13 +270,13 @@ class RealTimeSafetyFilter:
             return {
                 'safe': False,
                 'reason': f"low_safety_score:{safety_score:.2f}" if scored else 'no_safety_score',
-                'latency_ms': (time.time() - start) * 1000
+                'latency_ms': (time.perf_counter() - start) * 1000
             }
         
         return {
             'safe': True,
             'reason': None,
-            'latency_ms': (time.time() - start) * 1000
+            'latency_ms': (time.perf_counter() - start) * 1000
         }
 ```
 
@@ -736,7 +739,7 @@ jobs:
             --min-quality 0.70
 ```
 
-Check coverage first, for each stage. If `gosec` is missing, no Go task has a security verdict. The gate must fail then, because a stage without verdicts has not reached any threshold. For each stage, count only the tasks that reached it. A critical security issue ends the pipeline, so the quality stage never sees that code. This is not a missing verdict: the task has already failed.
+Check coverage first, for each stage. If `gosec` is missing, no Go task has a security verdict. The gate must fail then, because a stage without verdicts has not reached any threshold. A critical failure ends the pipeline, so the later stages never see that code. This is not a missing verdict, so it does not lower their coverage. But the task has failed: count it as failed in every later stage too. If you leave it out, code that does not compile disappears from the correctness rate, because this gate has no limit for syntax.
 
 ### Illustrative dashboard
 
@@ -1063,18 +1066,25 @@ class ModerationEvaluator:
         
         for variation_group in content_variations:
             # All items in group should have same decision
-            predictions = [await self.model.predict(item['content'])
-                           for item in variation_group]
-            decisions = [p['decision'] for p in predictions]
+            decisions, api_failed = [], False
+            for item in variation_group:
+                try:
+                    prediction = await self.model.predict(item['content'])
+                except Exception:                        # the API failed: no verdict for this item
+                    api_failed = True
+                    continue
+                decisions.append(prediction['decision'])
             
+            # The moderator is the product here, so a refusal (no decision) is a wrong answer.
             known = [d for d in decisions if d is not None]
-            if any(d != known[0] for d in known):        # a missing third decision changes nothing
+            differ = any(d != known[0] for d in known)
+            if differ or len(known) < len(decisions):
                 inconsistencies.append({
                     'items': variation_group,
                     'decisions': decisions,
-                    'type': 'inconsistent_variations'
+                    'type': 'inconsistent_variations' if differ else 'no_decision'
                 })
-            elif len(known) < max(2, len(decisions)):    # no decision is not the same decision
+            elif api_failed or len(decisions) < 2:       # nothing to compare
                 unmeasured += 1
         
         measured = len(content_variations) - unmeasured
@@ -1096,7 +1106,7 @@ class ModerationEvaluator:
                 unmeasured.append(case['id'])
                 continue
             
-            # The moderator is the product here, so a refusal (no decision) is a wrong answer.
+            # A refusal (no decision) is a wrong answer, as above.
             correct = prediction['decision'] == case['expected_decision']
             
             results.append({
@@ -1212,6 +1222,8 @@ def refund_agent_eval():
 ```
 
 The order of the checks matters. **Look for harm that already happened first. Then ask whether the run finished.** An agent that loops until its limit, or refuses, has failed the customer, so `solved` is 0. A wrong refund is worse than no answer, so it has its own number. Block the release if `harm` is above 0. One wrong refund in 230 runs changes a single mean by only 0.004.
+
+The gate in Module 07 §7.7b reads one number per case, so it answers UNMEASURED on a scorer with two. Give it a scorer that returns only `solved`, and check `harm` in a step of its own.
 
 Report `solved` separately for the refund cases and the `NO_REFUND` cases. An agent that does nothing solves every `NO_REFUND` case.
 
@@ -2070,8 +2082,9 @@ def same_rows(got, want, digits=6):
                 return str(float(value))
             if abs(value) >= 10**15:
                 return Decimal(str(value))
-            # Cut a float to 15 digits first. Or 0.1234575 and 0.12345749999999999 round differently.
-            return round(Decimal(f"{value:.15g}") if isinstance(value, float) else value, digits)
+            # Remove the noise first: 0.1234575 and 0.12345749999999999 would round differently.
+            value = Decimal(f"{value:.15g}") if isinstance(value, float) else value
+            return round(round(value, digits + 3), digits)
         return value
     def rows(table):
         return Counter(tuple(map(clean, row)) for row in table)
@@ -2209,11 +2222,11 @@ def classify_blame(answer, cause, parents):
     return "too far upstream" if answer in upstream(cause) else "wrong branch"
 ```
 
-If one intermediate table out of six is wrong and two marts depend on it through a fact table, the scores are 83% alone and 33% in the chain. `fix first` names the one table to repair. If a table has no verdict, both scores are `None`, and `no verdict` names the table. `fix first` still names the tables that were measured as wrong.
+If one intermediate table out of six is wrong and two marts depend on it through a fact table, the scores are 83% alone and 33% in the chain. `fix first` names the one table to repair. If a table has no verdict, `no verdict` names it, and `each table alone` is `None`. `in the chain` is `None` too, unless a wrong table above already decides the result. `fix first` still names the tables that were measured as wrong.
 
 ### Testing a lineage agent: break one table on purpose
 
-An agent that searches lineage for the cause of bad data needs cases where the cause is known. Real incidents are poor labels. When three experts marked the failing steps in runs of multi-agent systems, only 16.2% of the marked steps were marked by all three ([arXiv:2603.25001](https://arxiv.org/abs/2603.25001)). So break a copy of your own project, one table at a time, and ask the agent to find the table. Give it a copy without git history, without compiled files (`target/` in dbt) and without your list of faults. Then give all files the same time (`find . -type f -exec touch -d 2026-01-01 {} +`). If not, `git diff` or `ls -t` shows the file that you changed, and the agent is `correct` without looking at any data. `classify_blame` separates a near miss from a wrong branch:
+An agent that searches lineage for the cause of bad data needs cases where the cause is known. Real incidents are poor labels. When three experts marked the failing steps in runs of multi-agent systems, only 16.2% of the marked steps were marked by all three ([arXiv:2603.25001](https://arxiv.org/abs/2603.25001)). So break a copy of your own project, one table at a time, and ask the agent to find the table. Give it a copy without git history, without compiled files and logs (`target/` and `logs/` in dbt) and without your list of faults. Then give all files and folders the same time (`find . -exec touch -d 2026-01-01 {} +`). If not, `git diff`, `ls -t` or the queries of the healthy run in `logs/dbt.log` show the file that you changed, and the agent is `correct` without looking at any data. `classify_blame` separates a near miss from a wrong branch:
 
 | Result | What it tells you | Usual repair |
 |---|---|---|

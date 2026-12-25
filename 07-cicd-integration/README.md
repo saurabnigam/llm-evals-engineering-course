@@ -241,7 +241,9 @@ jobs:
           name: core-results
           path: results/core.json
       
+      # Also after a red run. Otherwise a new start asks again until a lucky answer passes.
       - name: Upload cache
+        if: ${{ !cancelled() }}
         run: |
           aws s3 sync ./eval_cache s3://$EVAL_CACHE_BUCKET/cache
         env:
@@ -350,7 +352,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import math
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
@@ -561,14 +562,16 @@ class EvalRunner:
     
     @staticmethod
     def is_measured(verdict: Optional[dict]) -> bool:
-        """A verdict needs a real score and a pass/fail decision.
+        """A verdict needs a score from 0 to 1 and a pass/fail decision.
 
-        NaN is not a score. One NaN would make the average NaN, and
-        `nan < threshold` is false, so the whole suite would pass.
+        NaN, a word and a number off the scale are not scores. One NaN would make
+        the average NaN, and `nan < threshold` is false, so the whole suite would
+        pass. One 85 in place of 0.85 would hide many failures in the average.
         """
-        score = (verdict or {}).get('score')
-        return (score is not None and math.isfinite(score)
-                and verdict.get('passed') is not None)
+        if not isinstance(verdict, dict) or not isinstance(verdict.get('passed'), bool):
+            return False
+        score = verdict.get('score')
+        return isinstance(score, (int, float)) and 0 <= score <= 1
     
     def _aggregate_results(self, results: List[dict]) -> dict:
         """Compute aggregate metrics"""
@@ -667,9 +670,10 @@ def main():
     
     results = asyncio.run(runner.run())
     
-    # Save results
+    # Save results. A fresh checkout has no results/ folder.
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, 'w') as f:
-        json.dump(results, f, indent=2)
+        json.dump(results, f, indent=2, default=str)    # an unreadable verdict must not lose the run
     
     # Show the failures first: a missing verdict must not hide them.
     failing = []
@@ -1853,6 +1857,9 @@ import sys
 from inspect_ai.log import list_eval_logs, read_eval_log
 from release_gate import release_gate, worst_case          # §7.4.2b
 
+# Inspect's own scorers that use no judge. Their code changes only with the Inspect version.
+FIXED = {"answer", "choice", "exact", "f1", "includes", "match", "math", "pattern"}
+
 
 def as_number(value):
     """A verdict as a number from 0 to 1. None means: this is not a verdict."""
@@ -1873,9 +1880,9 @@ def case_scores(log_dir, scorer):
         for sample in log.samples or []:
             score = (sample.scores or {}).get(scorer)
             usable = score is not None and not sample.error and not sample.invalidation
-            # Question and expected answer are part of the key. An id alone could pair two different cases.
+            # An id alone could pair two different cases, so the question, choices and answer are in the key.
             question = sample.input if isinstance(sample.input, str) else [m.text for m in sample.input]
-            key = (log.eval.task, sample.id, str(question), str(sample.target))
+            key = (log.eval.task, sample.id, str(question), str(sample.choices), str(sample.target))
             epochs = runs.setdefault(key, {})
             if sample.epoch in epochs:
                 sys.exit(f"UNMEASURED: {log_dir} holds two runs of the same case")
@@ -1887,17 +1894,21 @@ def case_scores(log_dir, scorer):
 
 
 def graded_by(log_dir, scorer):
-    """The arguments of this scorer. Its judge must be one of them."""
+    """The arguments that the task gave to this scorer. They must name its version or its judge."""
     graders = set()
+    needed = "model" if scorer.startswith("model_graded") else "version"
     for info in list_eval_logs(log_dir):
         spec = read_eval_log(info, header_only=True).eval
-        if "grader" in (spec.model_roles or {}):
-            sys.exit("UNMEASURED: name the judge in the arguments of the scorer, not in the role 'grader'")
         for s in spec.scorers or []:
-            if s.name.split("/")[-1] == scorer:
-                # As text, because the command line stores version=2 and Python code may store version="2".
-                options = {name: str(value) for name, value in (s.options or {}).items()}
-                graders.add(json.dumps(options, sort_keys=True))
+            if s.name.split("/")[-1] != scorer:
+                continue
+            options = s.options or {}
+            if "grader" in (spec.model_roles or {}) or options.get("model_role"):
+                sys.exit("UNMEASURED: name the judge in the arguments of the scorer, not in a role")
+            if scorer not in FIXED and options.get(needed) is None:       # Inspect does not log a default value
+                sys.exit(f"UNMEASURED: the task file must call {scorer}({needed}=...)")
+            # As text, because the command line stores version=2 and Python code may store version="2".
+            graders.add(json.dumps({name: str(value) for name, value in options.items()}, sort_keys=True))
     return graders
 
 
@@ -1927,20 +1938,20 @@ passed = gate["status"] == worst["status"] == "PASS"
 sys.exit(not passed if args.release else gate["status"] == "BLOCK")
 ```
 
-We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. When 6 cases of the new version had no verdict, the pull request passed with a note, and `--release` failed. The gate stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a folder with 7 cases without a verdict, a folder with other questions, a folder with two runs, a baseline from another scorer version, and a judge in the role `grader`. Eight details matter:
+We ran this gate on Inspect logs of 120 cases with a 5-point margin. It passed an unchanged version, blocked one with 40 new failures, and left one with 4 new failures UNRESOLVED. When 6 cases of the new version had no verdict, the pull request passed with a note, and `--release` failed. The gate stopped with "UNMEASURED" on an empty folder, a log that ended in an error, a wrong scorer name, a folder with 7 cases without a verdict, a folder with other questions or other answer choices, a folder with two runs, a baseline from another scorer version, a scorer that was called without a version, and a judge in a role. Eight details matter:
 
 - **Read logs through `inspect_ai.log`, not as JSON.** Inspect writes binary `.eval` files by default. A script that looks for `*.json` finds nothing, and an average over nothing must not pass.
 - **Do not turn scores into numbers with Inspect's `value_to_float`.** For a score that it cannot read, such as a dictionary or the word "pass", it logs a warning and returns 0. Then both versions score 0 on every case, nothing changes, and the gate passes a version that fails everything.
-- **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the questions and the expected answers. So run the baseline again after you correct an expected answer. Put your prompt in a solver such as `system_message`, not in the sample's input. Otherwise every prompt change looks like a new set of questions.
+- **Give every sample a fixed `id`.** Without one, Inspect numbers the samples by their position. If someone adds a question at the top of the file, each number means a different question. This gate then stops, because it also compares the questions, the answer choices and the expected answers. So run the baseline again after you correct an expected answer. The gate does not compare `metadata`, because a solver can write into it. If your scorer reads the right answer from there, as in Module 08 Case Study 5, give a case a new `id` when you change it. Put your prompt in a solver such as `system_message`, not in the sample's input. Otherwise every prompt change looks like a new set of questions.
 - **Change the scorer and the system in separate pull requests.** In our test, a version that got every answer wrong passed the gate, because the scorer had become too loose in the same change. The same happened when the task file brought its own scorer with the name `match`, because Inspect logs only the name. The first step of Example 1 prevents both. Give `evals/`, `baseline_logs/` and the workflow files an owner who must approve every change.
-- **Give your scorer a `version` argument, and raise it with every change.** Inspect logs a scorer's name and its arguments. It does not log the scorer's code, or a rubric that the code reads from a file. `graded_by` compares the arguments. Without that comparison, two pull requests can get a worse version through: the first loosens the scorer, the second makes the system worse. After a change of the scorer, grade the stored answers again. Read the cases whose grade changed, then save the new logs as the baseline:
+- **Pass a `version` to your scorer in the task file, and raise it with every change**, for example `scorer=quality(version=2, judge="openai/gpt-5.4")`. Inspect logs a scorer's name and the arguments of this call. It does not log a default value such as `def quality(version=2)`, the scorer's code, or a rubric that the code reads from a file. `graded_by` compares the arguments, and it stops if your own scorer has no `version` in the log. Without that comparison, two pull requests can get a worse version through: the first loosens the scorer, the second makes the system worse. After a change of the scorer, grade the stored answers again. Read the cases whose grade changed, then save the new logs as the baseline:
 
   ```bash
   inspect score <log> --scorer evals/scoring/quality.py@quality -S version=2 -S judge=<model> --action overwrite --overwrite
   ```
 
-  This command runs the scorer file that you name. Use it only on logs and files that you trust. It also deletes the verdicts of all other scorers in the log. If your task has more than one scorer, work on a copy, and keep one baseline folder for each scorer.
-- **Name the judge in the scorer's arguments, not in a role.** If you grade a log again with another judge in the role `grader`, Inspect uses the new judge, but the log keeps the old name (version 0.3.298). In our test, a version that got every answer wrong then passed with `--release`. So this gate refuses logs with that role. If you name no judge at all, Inspect's `model_graded_qa` uses the model under test. Then each new model grades itself.
+  Use the same arguments in the task file. This command runs the scorer file that you name. Use it only on logs and files that you trust. It also deletes the verdicts of all other scorers in the log. If your task has more than one scorer, work on a copy, and keep one baseline folder for each scorer.
+- **Name the judge in the scorer's arguments, not in a role.** If you grade a log again with another judge in the role `grader`, Inspect uses the new judge, but the log keeps the old name (version 0.3.298). In our test, a version that got every answer wrong then passed with `--release`. So this gate refuses logs with that role, and a scorer with a `model_role` argument. It cannot see a role that your own scorer reads in its code. If you name no judge at all, `model_graded_qa` uses the model under test. Then each new model grades itself, so the gate refuses that too.
 - **Keep one run per folder.** The gate averages the epochs of a case. It stops if a case has the same epoch twice, because the folder may hold two versions. Without this check, one log of the old version turned a BLOCK into UNRESOLVED in our test. `logs/` is Inspect's default folder, so a log from somebody's computer can end up in the repository. That is why the workflows write to a new folder.
 - **Decide what an error and a refusal mean.** By default, the first error in a sample stops the whole eval. With `--no-fail-on-error` the run goes on, and this gate counts the sample as a case without a verdict. A refused answer is not an error for Inspect: the scorer gets it like any other answer, and `match` marks it wrong. If a refusal is not a valid answer in your eval, add `--fail-on-refusal`. If refusals are normal for your cases, count them apart, and set a limit for their share before the run.
 

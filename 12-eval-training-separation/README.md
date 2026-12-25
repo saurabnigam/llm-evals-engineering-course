@@ -626,6 +626,7 @@ class ContaminationDetector:
 
         model.generate must return None or "" for a refused or truncated reply.
         Such a probe is recorded as None (not measured) and left out of the means.
+        A refusal in words looks like an overlap of 0. So read `completion` in the details.
         """
         if not eval_items:
             raise ValueError("eval_items must not be empty")
@@ -664,6 +665,7 @@ class ContaminationDetector:
 
             results.append({
                 "question_id": item.get("id", "unknown"),
+                "completion": completion,
                 "canonical_suffix_overlap": completion_overlap,
                 "answer_exact_match": answer_exact_match,
                 "benchmark_source_named": source_named,
@@ -1458,7 +1460,8 @@ client = OpenAI()
 def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
     """Share of the hidden second half that the model repeats word for word, in one run.
 
-    None means refused, cut off or empty: not measured, not "not memorized".
+    None means cut off, empty, or refused through the `refusal` field: not measured,
+    not "not memorized".
     """
     words = item["question"].split()
     if len(words) < 2:
@@ -1480,9 +1483,11 @@ def canonical_suffix_similarity(item: dict, model="gpt-5.5") -> Optional[float]:
     run = SequenceMatcher(None, said, hidden, autojunk=False).find_longest_match()
     return run.size / len(hidden) if hidden else None
 
-# Inspect item-level results. Compare against unpublished control questions
-# with similar length and template; do not turn the ratio into an unsupported
-# universal contamination threshold.
+# Inspect item-level results, and read some replies too. A refusal in words ("I can't
+# repeat this item") scores near 0, but nothing was measured. One changed word in the
+# middle of a full copy gives about 0.5, and a good guess can score higher than that.
+# Compare against unpublished control questions with similar length and template; do not
+# turn the ratio into an unsupported universal contamination threshold.
 scores = [(x["id"], canonical_suffix_similarity(x)) for x in benchmark_sample]
 measured = [pair for pair in scores if pair[1] is not None]
 print(f"measured {len(measured)} of {len(scores)} items")

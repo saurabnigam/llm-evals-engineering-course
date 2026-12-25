@@ -937,15 +937,15 @@ def can_promote(candidate: dict, baseline: dict, guardrails: dict, policy: dict)
             raise ValueError(f"{name}: direction must be 'min' or 'max'")
         if known(bound) and known(limit) and (bound < limit if direction == "min" else bound > limit):
             return False, f"guardrail breach: {name} = {bound:.3f}, {direction} {limit:.3f}"
-    needed = [candidate["holdout_score"], baseline["holdout_score"],
-              policy["minimum_effect"], candidate["holdout_delta_ci_low"],
+    # Also before the gaps: a version that gets nothing right has an infinite cost_per_accepted (14.4).
+    new, old, least = candidate["holdout_score"], baseline["holdout_score"], policy["minimum_effect"]
+    if known(new) and known(old) and known(least) and new - old < least - 1e-9:   # 0.85 - 0.80 is 0.04999999999999993
+        return False, "no material gain on frozen holdout"
+    needed = [new, old, least, candidate["holdout_delta_ci_low"],
               candidate["cost_per_accepted"], baseline["cost_per_accepted"],
               *(x for bound, limit, _ in guardrails.values() for x in (bound, limit))]
     if not all(map(known, needed)):
         return False, "unmeasured: a score, cost, or guardrail is missing or not finite"
-    delta = candidate["holdout_score"] - baseline["holdout_score"]
-    if delta < policy["minimum_effect"] - 1e-9:      # 0.85 - 0.80 is 0.04999999999999993
-        return False, "no material gain on frozen holdout"
     if candidate["holdout_delta_ci_low"] <= 0:
         return False, "quality gain is uncertain: paired interval crosses zero"
     # Written as `not a <= b`, because every comparison with NaN is false.

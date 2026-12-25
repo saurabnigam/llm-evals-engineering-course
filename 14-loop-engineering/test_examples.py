@@ -617,6 +617,13 @@ class PromotionGateExampleTests(unittest.TestCase):
         self.assertFalse(run(good, minimum_coverage=nan))
         self.assertFalse(run(good, max_cost_multiplier=nan))
 
+        # A gap must not hide a failure. A version that gets nothing right has an infinite cost.
+        worse = {"holdout_score": 0.0, "holdout_delta_ci_low": -0.9, "cost_per_accepted": float("inf")}
+        for guardrails, changes in ((good, worse), (good, {"holdout_score": 0.40, "cost_per_accepted": nan}),
+                                    ({"complaints": (nan, 0.01, "max")}, {"holdout_score": 0.40})):
+            self.assertEqual(reasons(guardrails, **changes), (False, "no material gain on frozen holdout"))
+        self.assertIn("unmeasured", reasons(good, cost_per_accepted=float("inf"))[1])
+
         # A value exactly at a limit is allowed, except an interval that touches zero.
         self.assertTrue(run(good, minimum_effect=0.05))          # 0.85 - 0.80 is 0.04999999999999993
         self.assertFalse(run(good, minimum_effect=0.051))

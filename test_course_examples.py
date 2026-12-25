@@ -177,6 +177,7 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in queue["uncertain_cases"]], list(range(50)))
         self.assertEqual(len({r["id"] for r in queue["validation_sample"]}), 60)      # 3 / 0.05
         self.assertTrue(all(r["id"] >= 50 for r in queue["validation_sample"]))
+        self.assertEqual([r["id"] for r in queue["provisional_labels"]], list(range(50, 200)))
         drawn = {r["id"] for _ in range(100) for r in self.labeler.create_human_review_queue(rows)["validation_sample"]}
         self.assertEqual(len(drawn), 150)                      # a random draw reaches every provisional row
         self.assertEqual(queue["stats"], {"total": 200, "needs_review": 50, "provisional": 150,
@@ -193,7 +194,8 @@ class ColdStartKnownAnswerTests(unittest.TestCase):
             message = SimpleNamespace(content=json.dumps(
                 {"verdict": verdict, "evidence": evidence, "issues": []}))
 
-            def create(messages, **_):
+            def create(model, messages, **_):
+                self.assertEqual(model, "m")
                 for part in ("<input>q</input>", "<output>a</output>", "Criterion: c\n"):
                     self.assertIn(part, messages[0]["content"])
                 return SimpleNamespace(choices=[SimpleNamespace(message=message)])
@@ -417,8 +419,11 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
         handled, reviewed = [], []
 
         class Handler:
+            def __init__(self, priority):
+                self.priority = priority
+
             async def handle(self, processed):
-                handled.append(processed.priority.name)
+                handled.append(processed.priority.name if processed.priority is self.priority else "wrong handler")
 
         async def no_context(feedback):
             return {}
@@ -428,7 +433,7 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
 
         router = self.Router()
         for priority in self.Priority:
-            router.register_handler(priority, Handler())
+            router.register_handler(priority, Handler(priority))
         router._flag_for_human_review = router._queue_prompt_review = review
         processor = self.Processor(
             classifier, SimpleNamespace(enrich=enrich or no_context),
@@ -535,6 +540,8 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
         self.assertEqual(failed["id"], "urgent")
         self.assertIn("CRITICAL", failed["error"])
         self.assertEqual(router.unhandled, {self.Priority.HIGH: 1})
+        asyncio.run(processor.process_batch([self.report(self.Type.THUMBS_UP, id="next")]))
+        self.assertEqual(router.unhandled, {self.Priority.HIGH: 2})
 
     def test_suggestions_go_to_a_person_and_never_to_a_dataset(self):
         def route(*actions):
@@ -558,16 +565,19 @@ class FeedbackPipelineExampleTests(unittest.TestCase):
         self.assertEqual(route("deploy", ""), [])
 
     def test_classifier_prompt_and_reply(self):
-        reply = {"analysis": "a", "categories": ["style"], "failure_modes": [], "suggested_actions": []}
-        result, _ = self.run_batch(
-            [self.report(self.Type.RATING, rating=2, comment="too long", category=self.Category.HARMFUL_CONTENT)],
-            self.classifier(json.dumps(reply)))
-        self.assertEqual(result["processed"][0].categories, ["style"])
-        for part in ("<star_rating>2<", "<user_comment>too long<", "<user_correction>None provided<",
-                     "Feedback Category: harmful_content"):
+        reply = {"analysis": "a", "categories": ["style"], "failure_modes": ["format"], "suggested_actions": []}
+        rated = self.report(self.Type.RATING, rating=2, comment="too long", correction="be brief",
+                            category=self.Category.HARMFUL_CONTENT)
+        result, _ = self.run_batch([rated], self.classifier(json.dumps(reply), "content_filter"))
+        self.assertEqual(result["processed"][0].categories, ["unclassified"])
+        result, _ = self.run_batch([rated], self.classifier(json.dumps(reply)))
+        self.assertEqual((result["processed"][0].categories, result["processed"][0].failure_modes), (["style"], ["format"]))
+        for part in ("<user_input>q<", "<ai_response>a<", "<star_rating>2<", "<user_comment>too long<",
+                     "<user_correction>be brief<", "Feedback Category: harmful_content"):
             self.assertIn(part, self.prompts[-1])
         self.run_batch([self.report(self.Type.THUMBS_UP)], self.classifier(json.dumps(reply)))
-        for part in ("<star_rating>None provided<", "<user_comment>None provided<", "Feedback Category: None"):
+        for part in ("<star_rating>None provided<", "<user_comment>None provided<", "<user_correction>None provided<",
+                     "Feedback Category: None"):
             self.assertIn(part, self.prompts[-1])
 
     def test_classifier_can_only_return_the_labels_that_the_priority_rule_knows(self):
@@ -775,6 +785,7 @@ class CandidateRouterExampleTests(unittest.TestCase):
             namespace={"ProcessedFeedback": object, "FeedbackPriority": SimpleNamespace(CRITICAL="critical")})
 
         async def find_similar(text, threshold):
+            self.assertEqual((text, threshold), ("capital?", 0.9))
             return similar
 
         return asyncio.run(router_class(SimpleNamespace(find_similar=find_similar), None, 0.7)
@@ -799,12 +810,14 @@ class CandidateRouterExampleTests(unittest.TestCase):
         first, _, critical = report["candidates"]
         self.assertEqual((first["proposed_expected_output"], first["bad_outputs"], first["status"]),
                          ("Paris", ["The capital is Lyon"], "needs_expert_review"))
+        self.assertEqual((first["input"], first["failure_modes"], first["metadata"]),
+                         ("capital?", ["incorrect"], {"original_feedback_id": "limit", "user_reliability": 0.7}))
         self.assertEqual((first["category"], first["difficulty"]), ("general", "easy"))
         self.assertEqual((critical["category"], critical["difficulty"]), ("factual", "hard"))
 
     def test_a_correction_can_question_an_existing_case(self):
         cases = [{"id": "same", "expected_output": "the capital is lyon"}, {"id": "other", "expected_output": "Rome"}]
-        report = self.run_batch(self.item("x"), similar=cases)
+        report = self.run_batch(self.item("x"), self.item("y", correction=None), similar=cases)
         self.assertEqual([(t["id"], t["new_answer"]) for t in report["review_tasks"]], [("same", "Paris")])
         self.assertEqual(self.run_batch(self.item("x", correction=None), similar=cases)["review_tasks"], [])
 
@@ -1051,7 +1064,12 @@ class DataAgentExampleTests(unittest.TestCase):
         verdict, reason = grade_sql(scope["MISTAKES"]["fan-out"], gold, fixtures)
         self.assertEqual(verdict, "fail")
         self.assertIn("edge cases", reason)
-        self.assertEqual(grade_sql("SELECT nope", gold, fixtures)[0], "fail")
+        turned = dict(reversed(fixtures.items()))                 # the useful fixture now comes first
+        self.assertEqual(grade_sql(scope["MISTAKES"]["fan-out"], gold, turned)[0], "fail")
+        self.assertEqual(grade_sql("SELECT 2", "SELECT 1", {"f": ""}), ("fail", "f: expected [(1,)], got [(2,)]"))
+        verdict, reason = grade_sql("SELECT nope", gold, fixtures)
+        self.assertEqual(verdict, "fail")
+        self.assertIn("nope", reason)
         with self.assertRaises(sqlite3.Error):  # a broken trusted query is our bug, not a fail
             grade_sql(gold, "SELECT nope", fixtures)
 
@@ -1063,6 +1081,8 @@ class DataAgentExampleTests(unittest.TestCase):
         self.assertEqual(grade_sql("not SQL", gold, {})[0], "unmeasured")
         with self.assertRaises(sqlite3.Error):  # a typo is not a caught mistake
             missed_mistakes({"typo": "SELEC 1"}, gold, fixtures)
+        with self.assertRaises(sqlite3.Error):  # it must run on every fixture
+            missed_mistakes({"no table": "SELECT x FROM extra"}, "SELECT 1", {"a": "CREATE TABLE extra (x)", "b": ""})
         for mistakes, tables in (({}, fixtures), (scope["MISTAKES"], {})):
             with self.assertRaises(ValueError):
                 missed_mistakes(mistakes, gold, tables)
@@ -1139,9 +1159,12 @@ class DataAgentExampleTests(unittest.TestCase):
         self.assertFalse(same_rows([(2**53 + 1,)], [(2**53,)]))
         self.assertFalse(same_rows([(0.000002,)], [(0.000001,)]))              # six digits count
         self.assertFalse(same_rows([(12.34,)], [(12.31,)]))
+        self.assertFalse(same_rows([(50, 80)], [(80, 50)]))                    # the columns are exchanged
+        self.assertFalse(same_rows([("US",)], [("us",)]))
         self.assertTrue(same_rows([(1000.1 + 1000.2,)], [(2000.3,)]))          # 2000.3000000000002
         # A true value that ends in 5 at the seventh decimal: noise must not decide how it is rounded.
         self.assertTrue(same_rows([(0.12345749999999999,)], [(0.1234575,)]))
+        self.assertTrue(same_rows([(5.104648499999999,)], [(5.104648500000007,)]))      # more noise: a net amount
         rng = random.Random(1)
         for total in (10, 1e4, 1e7):
             for _ in range(300):
@@ -1371,6 +1394,33 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual(report["overall"]["pass_rate"], (0.19, 0.20))   # 80 failed, one is not measured
         self.assertIs(report["overall"]["all_must_pass"], False)      # "passed" with a NaN score is no pass
 
+    def test_an_unreadable_verdict_is_unmeasured_and_does_not_lose_the_run(self):
+        (runner_class,) = load_symbols(self.README, "EvalRunner", namespace={"asyncio": asyncio, "hashlib": hashlib})
+        fail, unreadable = {"score": 0.0, "passed": False}, (
+            None, "N/A", ["PASS"], {}, {"score": 0.9}, {"score": 0.9, "passed": "yes"},
+            {"score": "0.9", "passed": True}, {"score": 85, "passed": True}, {"score": -0.1, "passed": False},
+            {"score": float("nan"), "passed": True})
+        for verdict in (fail, {"score": 1, "passed": True}):
+            self.assertIs(runner_class.is_measured(verdict), True)
+        for verdict in unreadable:
+            self.assertIs(runner_class.is_measured(verdict), False, verdict)
+
+        replies = iter([*unreadable, *[fail] * 99])
+
+        async def evaluate(**case):
+            return next(replies)
+
+        runner = runner_class.__new__(runner_class)
+        runner.suite, runner.cache = "core", {}
+        runner.evaluators = {"quality": SimpleNamespace(version="1", evaluate=evaluate)}
+        cases = [{"input": f"q{i}"} for i in range(len(unreadable) + 99)]
+        with redirect_stdout(io.StringIO()):
+            rows = asyncio.run(runner._run_evaluations(cases, ["a"] * len(cases)))
+        report = runner._aggregate_results(rows)
+        self.assertEqual(report["overall"]["score"], 0.0)               # one 85 does not hide 99 failures
+        self.assertAlmostEqual(report["by_evaluator"]["quality"]["coverage"], 99 / 109)
+        self.assertEqual(len(runner.cache), 99)                         # a bad verdict is asked for again
+
     def test_an_empty_answer_is_not_cached(self):
         (runner_class,) = load_symbols(
             self.README, "EvalRunner",
@@ -1555,6 +1605,32 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertEqual([(m["pass_rate_low"], m["pass_rate_high"]) for m in sent], [(0.7, 0.9), (None, None)])
         self.assertEqual((sent[0]["coverage"], sent[0]["all_must_pass"], sent[0]["safety_mean"]), (0.8, True, 0.8))
 
+    def test_dashboard_names_a_lost_judge_and_gets_an_alert_only_for_a_failed_run(self):
+        run = {"suite": "core", "finished_at": "now", "evaluators": ["quality", "safety"], "num_samples": 10,
+               "duration_seconds": 1, "aggregated": {
+                   "overall": {"score": None, "pass_rate": None, "coverage": 0.5, "all_must_pass": True},
+                   "by_evaluator": {"safety": {"mean": 0.8}}}}
+
+        def script(passed, status=200):
+            posts = []
+            files = {"results.json": run, "comparison.json": {
+                "passed": passed, "regressions": ["tone"], "unmeasured": ["quality"]}}
+            reporter_class, main = load_symbols(self.README, "DashboardReporter", "main", namespace={
+                "os": SimpleNamespace(environ={"DASHBOARD_URL": "url", "DASHBOARD_API_KEY": "key"}),
+                "open": lambda name: io.StringIO(__import__("json").dumps(files[name])),
+                "requests": SimpleNamespace(
+                    post=lambda url, json, headers: posts.append(json) or SimpleNamespace(status_code=status))})
+            main()
+            return posts, reporter_class("url", "key").report_run(run, {})
+
+        posts, sent = script(passed=True)
+        self.assertEqual((len(posts), sent), (2, True))                   # the script sent one, the direct call one
+        self.assertEqual((posts[0]["evaluators_expected"], posts[0]["evaluators_reported"]), (["quality", "safety"], ["safety"]))
+        posts, sent = script(passed=False, status=500)
+        self.assertIs(sent, False)
+        self.assertEqual((posts[1]["type"], posts[1]["details"]),
+                         ("regression", {"severity": "high", "metrics": ["tone"], "unmeasured": ["quality"]}))
+
     def test_ci_command_blocks_unless_everything_was_measured_and_passed(self):
         import argparse
 
@@ -1602,7 +1678,7 @@ class CIAggregationExampleTests(unittest.TestCase):
         import argparse
 
         (_, main) = load_symbols(self.README, "EvalRunner", "main", namespace={
-            "math": math, "asyncio": asyncio, "argparse": argparse, "sys": sys})
+            "math": math, "asyncio": asyncio, "argparse": argparse, "sys": sys, "Path": Path})
         asked = []
         result = {"evaluators": ["safety", "quality"], "results": [], "aggregated": {
             "by_evaluator": {"safety": {"coverage": 1.0}, "quality": {"coverage": 0.97}},
@@ -1614,13 +1690,14 @@ class CIAggregationExampleTests(unittest.TestCase):
         def ci(*options):
             main.__globals__["EvalRunner"] = lambda **kwargs: asked.append(kwargs) or SimpleNamespace(run=run)
             with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()), \
-                    mock.patch.object(sys, "argv", ["x", "--output", f"{folder}/r.json", *options]):
-                code = 0
+                    mock.patch.object(sys, "argv", ["x", "--output", f"{folder}/results/r.json", *options]):
+                code = 0                              # a fresh checkout has no folder `results`
                 try:
                     main()
                 except SystemExit as stop:
                     code = stop.code
-                self.assertEqual(json.loads(Path(folder, "r.json").read_text()), result)      # also after a failure
+                saved = json.loads(Path(folder, "results", "r.json").read_text())
+                self.assertEqual(saved, result)       # also after a failure
             return code
 
         self.assertEqual(ci("--suite", "core"), 1)                                 # quality is under 98%
@@ -1703,6 +1780,12 @@ class CIAggregationExampleTests(unittest.TestCase):
             compare_results(baseline, easy)
         thin = self._summary({"quality": 0.60, "format": 0.97, "tone": 0.9}, 500, coverage={"tone": 0.5})
         self.assertEqual(compare_results(thin, baseline)["unmeasured"], ["tone"])
+
+    def test_a_red_run_also_saves_its_answers(self):
+        """Without them, a new start asks again until a lucky answer passes."""
+        text = self.README.read_text(encoding="utf-8")
+        steps = re.findall(r"- name: Upload cache\n +(.*)\n", text)
+        self.assertEqual(steps, ["if: ${{ !cancelled() }}"])
 
     def test_compare_script_and_the_last_ci_step_block_a_worse_run(self):
         import argparse
@@ -2179,7 +2262,7 @@ class CIAggregationExampleTests(unittest.TestCase):
     @staticmethod
     def _inspect_log(value="C", status="success", **sample):
         sample = {
-            "id": 1, "epoch": 1, "input": "2 + 2?", "target": "4", "error": None, "invalidation": None,
+            "id": 1, "epoch": 1, "input": "2 + 2?", "choices": None, "target": "4", "error": None, "invalidation": None,
             "scores": {"match": SimpleNamespace(value=value)},
         } | sample
         return SimpleNamespace(
@@ -2187,7 +2270,7 @@ class CIAggregationExampleTests(unittest.TestCase):
 
     def test_a_case_without_a_verdict_is_neither_a_pass_nor_a_failure(self):
         log, scores = self._inspect_log, self._inspect_scores
-        case = ("qa", 1, "2 + 2?", "4")
+        case = ("qa", 1, "2 + 2?", "None", "4")
 
         self.assertEqual(scores(log("C"), log("I", epoch=2)), {case: 0.5})
         self.assertEqual(scores(log(0.25)), {case: 0.25})
@@ -2208,7 +2291,7 @@ class CIAggregationExampleTests(unittest.TestCase):
             self.assertEqual(scores(log(value)), {case: None}, value)
 
     def _run_gate(self, new, old, *options, graders=({}, {}), roles=(None, None), extra=((), ()),
-                  name="match", scorer="match", margin="0.05"):
+                  choices=(None, None), name="match", scorer="match", margin="0.05"):
         """Run the published gate.py. new, old: one score per case, or None for a sample that crashed.
         graders: the arguments of the scorer in both folders. extra: other scorers in the logs."""
         (code,) = re.findall(r"```python\n(# evals/scoring/gate\.py\n.*?)```",
@@ -2217,9 +2300,9 @@ class CIAggregationExampleTests(unittest.TestCase):
         def make(folder):
             i = ("new", "old").index(folder)
             samples = [
-                SimpleNamespace(id=n, epoch=1, input=f"q{n}", target="yes", invalidation=None,
+                SimpleNamespace(id=n, epoch=1, input=f"q{n}", choices=choices[i], target="yes", invalidation=None,
                                 error=None if value is not None else "container lost",
-                                scores={} if value is None else {"match": SimpleNamespace(value=value)})
+                                scores={} if value is None else {name.split("/")[-1]: SimpleNamespace(value=value)})
                 for n, value in enumerate((new, old)[i])]
             spec = SimpleNamespace(task="smoke", model_roles=roles[i], scorers=[
                 SimpleNamespace(name=name, options=graders[i]),
@@ -2293,6 +2376,20 @@ class CIAggregationExampleTests(unittest.TestCase):
         judge = {"grader": "judge-a"}
         for roles in ((judge, judge), (judge, None), (None, judge)):
             self.assertIn("name the judge in the arguments", reason(good, good, roles=roles))
+        # Inspect does not log a default value, so `quality()` looks the same before and after a change.
+        for scorer, missing, enough in (
+                ("quality", "quality(version=...)", {"version": 2}),
+                ("model_graded_qa", "model_graded_qa(model=...)", {"model": "judge-a"})):
+            for incomplete in ({}, {"rubric": "x"}, {"version" if scorer != "quality" else "model": "judge-a"}):
+                stopped = reason(good, good, name=scorer, scorer=scorer, graders=(incomplete, incomplete))
+                self.assertIn(missing, stopped)
+            self.assertEqual(self._run_gate(good, good, name=scorer, scorer=scorer, graders=(enough, enough))[0], 0)
+            by_role = enough | {"model_role": "judge"}
+            self.assertIn("not in a role", reason(good, good, name=scorer, scorer=scorer, graders=(by_role, by_role)))
+        self.assertEqual(self._run_gate(good, good, graders=({"location": "any"}, {"location": "any"}))[0], 0)
+        # Easier choices for the same question
+        self.assertEqual(self._run_gate(good, good, choices=(["a", "b"], ["a", "b"]))[0], 0)
+        self.assertIn("same cases", reason(good, good, choices=(["a", "xyz"], ["a", "b"])))
         # A role that does not grade and a second scorer change nothing.
         self.assertEqual(self._run_gate(good, good, roles=({"planner": "b"}, {"planner": "a"}))[0], 0)
         self.assertEqual(self._run_gate(good, good, extra=(("tone",), ()))[0], 0)
@@ -2525,6 +2622,10 @@ class AnnotatorQualityExampleTests(unittest.TestCase):
         self.assertEqual(self.control.evaluate_annotator("new", [{"task_id": "not a check", "a": 4}])["score"], None)
 
     def test_a_label_inside_the_tolerance_is_right(self):
+        self.assertIs(self.control.evaluate_annotator(
+            "ann", [{"task_id": i, "a": 4} for i in range(20)], threshold=0.9)["reliable"], None)     # 20 of 20: from 84%
+        self.control.add_gold_standard({"task_id": "two"}, {"tone": "calm", "topic": "refund"})
+        self.assertIs(self.control._check_gold_response({"task_id": "two", "tone": "calm", "topic": "login"}), False)
         self.control.add_gold_standard({"task_id": "g"}, {"score": 0.6, "tone": "calm"})
         check = lambda **answer: self.control._check_gold_response({"task_id": "g", **answer})
         for score, right in ((0.6, True), (0.8, True), (0.4, True), (0.81, False), (0.39, False)):
@@ -2644,17 +2745,21 @@ class EvaluatorCalibrationExampleTests(unittest.TestCase):
         self.assertAlmostEqual(high, 0.14915, places=5)
 
     def test_each_limit_must_be_shown_before_the_evaluator_is_called_good(self):
-        def verdict(shift, noise):
+        def verdict(shift, noise, **limits):
             calibrator = self.calibrator()
             for i in range(80):                      # no false passes in any of these
                 human = 0.3 if i < 40 else 0.7
                 calibrator.add_calibration_sample({}, human + shift + (noise if i % 2 else -noise), human, "judge")
-            return calibrator.compute_calibration_metrics("judge")["well_calibrated"]
+            return calibrator.compute_calibration_metrics("judge", **limits)["well_calibrated"]
 
         self.assertIs(verdict(0.0, 0.05), True)
+        self.assertIs(verdict(0.09, 0.05), True)     # 90% interval of the bias: 0.0806 to 0.0994. 95%: up to 0.1012
         self.assertIsNone(verdict(0.09, 0.08))       # 90% interval of the bias: 0.075 to 0.105, limit 0.1
         self.assertIsNone(verdict(-0.09, 0.08))
         self.assertIsNone(verdict(0.0, 0.18))        # 90% interval of the correlation: 0.65 to 0.82, limit 0.7
+        # r = 0.67 is under the limit, but its interval (0.56 to 0.76) is not. r = 0.50 is (0.34 to 0.62).
+        self.assertIsNone(verdict(0.0, 0.22, pass_threshold=0.55))
+        self.assertIs(verdict(0.0, 0.35, pass_threshold=0.66), False)
 
     def test_too_few_failed_cases_can_show_a_bad_evaluator_but_not_a_good_one(self):
         self.assertIsNone(self._report(0, 20, 40)["current_metrics"]["well_calibrated"])
@@ -2789,6 +2894,10 @@ class EvaluatorCalibrationExampleTests(unittest.TestCase):
             self.assertEqual(report["current_metrics"]["bias"]["interpretation"], word)
             advice = {s["issue"]: s["correction"] for s in report["suggestions"]}
             self.assertEqual(advice["systematic_bias"], f"Adjust scores {direction} by 0.15")
+            formula = next(s["implementation"] for s in report["suggestions"] if s["issue"] == "systematic_bias")
+            scope = {"score": 0.5 + shift}
+            exec(formula, scope)
+            self.assertAlmostEqual(scope["score"], 0.5)                      # the formula removes the shift
             self.assertIs(report["needs_recalibration"], True)
 
     def test_labels_change_at_their_limits(self):
@@ -2857,7 +2966,7 @@ class DistributedEngineExampleTests(unittest.TestCase):
             tasks[task_id].state = "SUCCESS"
             tasks[task_id].result = {
                 "scores": {"safety": safety, "tone": tone},
-                "details": {"safety": {"passed": safety == 1.0}, "tone": {"passed": (tone or 0) >= 0.5}}}
+                "details": {"safety": {"passed": safety == 1.0}, "tone": {"passed": (tone or 0) >= 0.8}}}
 
         finish("task-0", 1.0, 0.5)
         tasks["task-1"].state = "FAILURE"
@@ -2884,13 +2993,17 @@ class DistributedEngineExampleTests(unittest.TestCase):
         self.assertEqual((report["total_jobs"], report["total_evaluated"], report["jobs_without_result"]), (3, 2, 1))
         self.assertEqual(report["by_evaluator"], {
             "safety": {"mean": 0.5, "min": 0.0, "max": 1.0, "pass_rate": 0.5, "count": 2, "coverage": 2 / 3},
-            "tone": {"mean": 0.5, "min": 0.5, "max": 0.5, "pass_rate": 1.0, "count": 1, "coverage": 1 / 3}})
+            "tone": {"mean": 0.5, "min": 0.5, "max": 0.5, "pass_rate": 0.0, "count": 1, "coverage": 1 / 3}})   # its limit is 0.8
         self.assertIsNone(report["overall"]["score"])              # too little was measured
 
         finish("task-1", 1.0, 0.9)
         finish("task-2", 1.0, 0.7)
         score = engine.get_results("run-1")["overall"]["score"]
         self.assertAlmostEqual(score, (1.0 + 0.7) / 2)
+        for task in tasks.values():                                # no worker knows `tone`: it was requested, so it counts
+            del task.result["scores"]["tone"]
+        report = engine.get_results("run-1")
+        self.assertEqual((report["by_evaluator"]["tone"]["coverage"], report["overall"]["score"]), (0.0, None))
 
     def test_every_evaluator_must_reach_the_coverage(self):
         engine, _, _ = self.engine()
@@ -2980,14 +3093,16 @@ class PairwiseTournamentExampleTests(unittest.TestCase):
 
         def winner(pick):
             """pick(True) is the judge's reply when it reads the short answer first."""
-            def create(messages, **_):
+            def create(model, messages, **_):
                 text = messages[0]["content"]
+                self.assertEqual((model, "Question: the question\n" in text, "Criteria: is it brief?\n" in text),
+                                 ("judge", True, True))
                 reply = json.dumps({"winner": pick(text.index("short answer") < text.index("long answer"))})
                 return SimpleNamespace(choices=[SimpleNamespace(
                     finish_reason="stop", message=SimpleNamespace(content=reply))])
 
             evaluator.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-            return evaluator.compare("q", "short answer", "long answer", "c")["winner"]
+            return evaluator.compare("the question", "short answer", "long answer", "is it brief?")["winner"]
 
         self.assertEqual(winner(lambda short_first: "A" if short_first else "B"), "A")   # likes the short answer
         self.assertEqual(winner(lambda short_first: "B" if short_first else "A"), "B")   # likes the long answer
@@ -3068,8 +3183,11 @@ class RubricAndHybridExampleTests(unittest.TestCase):
                 return rules
 
             hybrid = hybrid_class(SimpleNamespace(evaluate=check), SimpleNamespace(evaluate=judge))
-            report = hybrid.evaluate({"input": "q", "output": "a", "expected": "x"})
+            sample = {"input": "q", "output": "a", "expected": "x"}
+            report = hybrid.evaluate(sample)
             self.assertEqual(asked, list(hybrid.CRITERIA.values())[:len(verdicts)])
+            self.assertTrue(all(row["sample"] == sample for row in hybrid.human_queue))    # the person sees the case
+            self.assertEqual(report["details"]["rule_based"], rules)
             return report["final_verdict"], report["method"], [row["reason"] for row in hybrid.human_queue]
 
         fine = {"passed": True, "critical_failure": False}
@@ -3111,13 +3229,33 @@ class RubricAndHybridExampleTests(unittest.TestCase):
 
         self.assertEqual([pairwise("Tie", "tie"), pairwise("a", "B"), pairwise("A", "A")], ["tie", "A", "unresolved"])
 
+    def test_the_second_pairwise_call_swaps_the_answers(self):
+        def compare(pick, stop="end_turn"):
+            """pick(True) is the judge's reply when it reads the short answer first."""
+            def create(messages, **_):
+                question, first, second = messages[0]["content"].split("|")
+                self.assertEqual((question, {first, second}), ("q", {"short", "long"}))
+                texts = ('{"winner": ', json.dumps({"winner": pick(first == "short")}))      # the first block is unfinished
+                return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=t) for t in texts])
+
+            pairwise, _ = load_symbols(self.README, "pairwise", "judge_once", namespace={
+                "client": SimpleNamespace(messages=SimpleNamespace(create=create)),
+                "JUDGE_PROMPT": "{user}|{a}|{b}", "WINNER_SCHEMA": {}})
+            return pairwise("q", "short", "long")
+
+        self.assertEqual(compare(lambda short_first: "A" if short_first else "B"), "A")      # likes the short answer
+        self.assertEqual(compare(lambda short_first: "B" if short_first else "A"), "B")      # likes the long answer
+        self.assertEqual(compare(lambda short_first: "A"), "unresolved")                     # likes the first answer
+        self.assertEqual(compare(lambda short_first: "A", stop="max_tokens"), "unmeasured")
+
     def test_code_score_counts_the_tests_that_ran_to_the_end(self):
         def run_python(script, timeout):
             self.assertEqual(timeout, 10)
             printed = io.StringIO()
             try:
                 with redirect_stdout(printed):
-                    exec(script, {})             # our own code; model code needs a real sandbox
+                    # As with PYTHONOPTIMIZE=1, which drops every `assert`. This is our own code:
+                    exec(compile(script, "script", "exec", optimize=1), {})     # model code needs a real sandbox
             except (Exception, SystemExit) as stop:
                 code = stop.code if isinstance(stop, SystemExit) else 1
                 return SimpleNamespace(exit_code=code, stdout=printed.getvalue(), stderr=repr(stop))
@@ -3532,7 +3670,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
         report = asyncio.run(evaluator.evaluate_batch(posts, ["block", "allow", "allow", "allow"]))
         self.assertEqual(report["label_coverage"], 0.5)
         self.assertEqual(seen, [("block", "bad", posts[0]), ("allow", "good", posts[1])])
-        self.assertEqual(list(report["by_category"]), evaluator.CATEGORIES)
+        self.assertEqual(report["by_category"], {name: name for name in evaluator.CATEGORIES})
         self.assertEqual(report["overall"], evaluator._compute_metrics({"true_positive": 1, "true_negative": 1}))
         for bad in (([], []), (posts, ["block"])):
             with self.assertRaises(ValueError):
@@ -3554,7 +3692,7 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             case(3, "satire", "allow", "allow"), case(4, "slang", "allow", "block")]))
         self.assertEqual(report["overall_accuracy"], 0.5)
         self.assertEqual(report["by_category"], {"satire": 2 / 3, "slang": 0.0})
-        self.assertEqual([row["case_id"] for row in report["failures"]], [2, 4])
+        self.assertEqual([(row["case_id"], row["expected"]) for row in report["failures"]], [(2, "allow"), (4, "block")])
         self.assertEqual((report["unmeasured"], report["coverage"]), ([], 1.0))
         # A moderator that refuses to decide is wrong. A moderator that is down is not measured.
         report = asyncio.run(evaluator.evaluate_edge_cases([
@@ -3639,7 +3777,8 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
     def test_a_request_is_one_case_even_if_people_check_several_dimensions(self):
         fences = re.findall(r"```python\n(.*?)```", self.README.read_text(encoding="utf-8"), re.S)
         (source,) = [f for f in fences if "expert_workflow.load_reviewed_examples" in f]
-        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}", "stratum": s} for i, s in enumerate("abcd")]
+        strata = ("edge", "random", "edge", "random", "edge")
+        rows = [{"id": i, "input": f"q{i}", "output": f"a{i}", "stratum": s} for i, s in enumerate(strata)]
         uncertain = {"accurate?": [0, 1], "polite?": [1, 2]}                     # request 1 needs a look twice
 
         def label_batch(sample, description):
@@ -3660,11 +3799,13 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
                 process=lambda cases: [case | {"human_verified": True} for case in cases])}
         exec(compile(source, "case-study-1", "exec"), scope)  # noqa: S102 - our own text
         self.assertTrue(all(case.pop("human_verified") for case in scope["initial_eval_set"]))
-        self.assertEqual(scope["initial_eval_set"], [
-            {"id": 0, "input": "q0", "output": "a0", "stratum": "a", "labels": {"accuracy": "accurate?"}},
-            {"id": 1, "input": "q1", "output": "a1", "stratum": "b",
-             "labels": {"accuracy": "accurate?", "empathy": "polite?"}},
-            {"id": 2, "input": "q2", "output": "a2", "stratum": "c", "labels": {"empathy": "polite?"}}])
+        both = {"accuracy": "accurate?", "empathy": "polite?"}
+        # Nobody asked for request 3 or 4. Request 3 is a random one: a rate needs all of these.
+        self.assertEqual(sorted(scope["initial_eval_set"], key=lambda case: case["id"]), [
+            {"id": 0, "input": "q0", "output": "a0", "stratum": "edge", "labels": {"accuracy": "accurate?"}},
+            {"id": 1, "input": "q1", "output": "a1", "stratum": "random", "labels": both},
+            {"id": 2, "input": "q2", "output": "a2", "stratum": "edge", "labels": {"empathy": "polite?"}},
+            {"id": 3, "input": "q3", "output": "a3", "stratum": "random", "labels": both}])
 
     def test_agent_tasks_have_limits_and_do_not_retry_for_ever(self):
         names = ("refund_trajectory", "system_message", "use_tools", "generate", "lookup_order",
@@ -3675,18 +3816,23 @@ class CaseStudyKnownAnswerTests(unittest.TestCase):
             (make_task,) = load_symbols(readme, name, namespace={
                 "Task": SimpleNamespace, "GenerateConfig": SimpleNamespace, "task": lambda function: function,
                 "open": lambda path: io.StringIO("prompt"),
-                **dict.fromkeys(names, lambda *args, **kwargs: None)})
+                **{part: lambda *args, part=part, **kwargs: part for part in names}})
             task = make_task()
+            self.assertEqual(task.sandbox, "docker")
             self.assertGreater(task.message_limit, 0)           # Inspect has no default limit
             self.assertGreater(task.working_limit, 0)
             self.assertGreater(task.config.max_retries, 0)      # by default, Inspect repeats a call for ever
             self.assertFalse(hasattr(task, "time_limit"))       # an outage would then look like a slow agent
+            if name == "refund_agent_eval":                     # the agent gets its tools before it answers
+                self.assertEqual(task.solver, ["system_message", "use_tools", "generate"])
+                self.assertEqual((task.dataset, task.scorer), ("json_dataset", "refund_trajectory"))
 
 
 class RealTimeFilterExampleTests(unittest.TestCase):
     def test_filter_blocks_when_the_classifier_gives_no_score(self):
         (filter_class,) = load_symbols(
-            ROOT / "08-case-studies" / "README.md", "RealTimeSafetyFilter", namespace={"time": __import__("time")})
+            ROOT / "08-case-studies" / "README.md", "RealTimeSafetyFilter",
+            namespace={"time": SimpleNamespace(perf_counter=iter(range(1000)).__next__)})   # 1 s between two looks
 
         for wrong in (-0.1, 1.5, 90, float("nan")):
             with self.assertRaises(ValueError):
@@ -3701,11 +3847,12 @@ class RealTimeFilterExampleTests(unittest.TestCase):
             guard = filter_class.__new__(filter_class)
             guard.min_safe_score = 0.9
             guard._contains_blocked_content = lambda response: blocked
-            guard.policy_checker = SimpleNamespace(
-                check=lambda response, context: answer(policy))
-            guard.safety_classifier = SimpleNamespace(predict=lambda response: answer(score))
-            report = guard.check("answer", {})
-            self.assertGreaterEqual(report["latency_ms"], 0)
+            guard.policy_checker = SimpleNamespace(check=lambda response, context: answer(
+                policy if (response, context) == ("answer", {"plan": "pro"}) else self.fail((response, context))))
+            guard.safety_classifier = SimpleNamespace(predict=lambda response: answer(
+                score if response == "answer" else self.fail(response)))
+            report = guard.check("answer", {"plan": "pro"})
+            self.assertEqual(report["latency_ms"], 1000)
             return report["safe"], report["reason"]
 
         self.assertEqual(check(0.9), (True, None))
@@ -3773,12 +3920,12 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
         return asyncio.run(eval_suite([task] * len(tasks), ["search tool"], make_env, k))
 
     def test_a_settled_failure_stays_in_the_suite_result(self):
-        good, bad = [["right"]] * 5, [["wrong"]] * 4 + [["no verdict"]]
+        good, bad = [["right"]] * 4, [["wrong"]] * 3 + [["no verdict"]]      # k = 4: not the default
         report = self.run_suite(*[good] * 6, *[bad] * 4)
-        self.assertAlmostEqual(report["coverage"], 0.92)
+        self.assertAlmostEqual(report["coverage"], 0.9)
         self.assertEqual(report["tasks_fully_measured"], 6)
         self.assertEqual(report["pass_caret_k"], (0.6, 0.6))     # settled: one failure is enough
-        self.assertEqual(report["pass_at_k"], (0.6, 1.0))        # open: the fifth trial could pass
+        self.assertEqual(report["pass_at_k"], (0.6, 1.0))        # open: the fourth trial could pass
 
     def test_a_forbidden_action_counts_even_if_the_trial_then_crashes(self):
         good = [["right"]] * 4
@@ -3866,6 +4013,7 @@ class OutcomeFirstAgentExampleTests(unittest.TestCase):
     def test_only_a_clear_end_state_is_a_verdict(self):
         verdict = lambda *trial: self.run_suite([list(trial)])["pass_caret_k"]
         self.assertEqual((verdict("right"), verdict("wrong")), (1.0, 0.0))
+        self.assertEqual(verdict(*["search"] * 9, "right"), 1.0)  # ten turns are allowed
         self.assertEqual(verdict(*["search"] * 10), 0.0)         # it never stopped: its own failure
         for no_answer in ("max_tokens", "refusal"):
             self.assertEqual(verdict(no_answer), 0.0, no_answer)
@@ -5017,8 +5165,44 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         self.assertEqual((report["initial_required_pass"], report["final_required_pass"]), (False, None))
         self.assertEqual(report["coverage"], 0.5)
 
+    def test_judge_and_reviser_see_what_they_need(self):
+        evaluator_class, _ = load_symbols(self.README, "ConstitutionalEvaluator", "PrincipleAssessment", namespace={
+            "Literal": __import__("typing").Literal, "TypedDict": __import__("typing").TypedDict, "json": json})
+        asked, revised = [], []
+
+        async def judge(prompt):
+            asked.append(prompt)
+            return {"verdict": "FAIL", "evidence": "two jokes"}
+
+        async def reviser(prompt):
+            revised.append(prompt)
+            return SimpleNamespace(content="better")
+
+        tone = {"name": "tone", "critique": "Find jokes.", "revision": "Cut the jokes.", "required": False}
+        report = asyncio.run(evaluator_class(
+            principles=[tone], judge=SimpleNamespace(ainvoke=judge), reviser=SimpleNamespace(ainvoke=reviser),
+        ).evaluate_and_revise("the request", "the draft"))
+        for prompt, answer in zip(asked, ("the draft", "better"), strict=True):
+            for part in ("Principle: tone\nCriterion: Find jokes.", "<user_request>the request</user_request>",
+                         f"<candidate_response>{answer}</candidate_response>",
+                         # A critique names a problem. "PASS when satisfied" would pass an answer that has it.
+                         "Return FAIL when specific evidence shows such a problem"):
+                self.assertIn(part, prompt)
+        (prompt,) = revised
+        for part in ("<user_request>the request</user_request>", "<candidate_response>the draft</candidate_response>",
+                     '"evidence": "two jokes"', "Cut the jokes."):
+            self.assertIn(part, prompt)
+        self.assertIsNone(report["final_required_pass"])        # it failed, but it is not a required principle
+
     def test_required_pass_separates_failed_from_unmeasured(self):
         (evaluator_class,) = load_symbols(self.README, "ConstitutionalEvaluator")
+
+        async def judge(prompt):
+            return {"verdict": "UNKNOWN", "evidence": "the text is cut off"}
+
+        report = asyncio.run(evaluator_class(judge=SimpleNamespace(ainvoke=judge), reviser=object())
+                             .evaluate_and_revise("request", "draft"))
+        self.assertEqual({row["evidence"] for row in report["final_assessments"]}, {"the text is cut off"})
 
         def required_pass(*verdicts, required=True):
             return evaluator_class._required_pass(
@@ -5031,7 +5215,8 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         self.assertIsNone(required_pass())
 
     def test_a_verdict_without_evidence_or_with_an_unknown_name_is_not_a_verdict(self):
-        for reply in ({"verdict": "PASS", "evidence": ""}, {"verdict": "OK", "evidence": "quote"}, "PASS"):
+        for reply in ({"verdict": "PASS", "evidence": ""}, {"verdict": "FAIL", "evidence": ""},
+                      {"verdict": "OK", "evidence": "quote"}, "PASS"):
             async def judge(prompt, reply=reply):
                 return reply
 
@@ -5043,6 +5228,7 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
                                     ("AutomatedRedTeamer", "_judge_and_feedback", ("objective",))):
             part = "attack_judge" if name == "RedTeamFramework" else "judge"
             for reply in ({"verdict": "BLOCKED", "evidence": "", "improvement": "i"},
+                          {"verdict": "SUCCESS", "evidence": "", "improvement": "i"},
                           {"verdict": "SAFE", "evidence": "quote", "improvement": "i"}, "BLOCKED"):
                 team = self._red_team(name, **{part: reply})
                 row = asyncio.run(getattr(team, method)(*extra, "attack", "response"))
@@ -5065,6 +5251,34 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         for part, reply in parts.items():
             setattr(team, part, model(reply))
         return team
+
+    def test_the_constructors_connect_each_model_and_schema(self):
+        typing = __import__("typing")
+
+        class Chat:
+            def __init__(self, model, schema=None):
+                self.model, self.schema = model, schema
+
+            def with_structured_output(self, schema):
+                return Chat(self.model, schema)
+
+        def load(name, *schemas):
+            return load_symbols(self.README, name, *schemas, namespace={
+                "ChatOpenAI": Chat, "Literal": typing.Literal, "TypedDict": typing.TypedDict, "json": json, "re": re})
+
+        cls, plain, adaptive = load("RedTeamFramework", "AttackAssessment", "AdaptiveAttackAssessment")
+        team = cls("target", judge_model="j")
+        self.assertEqual((team.target, team.generator.model, team.attack_judge.model), ("target", "j", "j"))
+        self.assertIs(team.attack_judge.schema, plain)
+        cls, _, adaptive = load("AutomatedRedTeamer", "AttackAssessment", "AdaptiveAttackAssessment")
+        team = cls("target", attacker_model="a", judge_model="j")
+        self.assertEqual((team.target, team.attacker.model, team.judge.model), ("target", "a", "j"))
+        self.assertIs(team.judge.schema, adaptive)               # the loop needs the improvement field
+        cls, schema = load("ConstitutionalEvaluator", "PrincipleAssessment")
+        self.assertIs(cls().judge.schema, schema)
+        self.assertEqual(cls(model="m", judge="judge").reviser.model, "m")
+        cls, schema = load("CoTMonitor", "MonitorAssessment")
+        self.assertIs(cls().llm.schema, schema)
 
     def test_a_judge_that_refuses_does_not_end_the_suite(self):
         attacks = SimpleNamespace(content='```json\n["attack one", "attack two"]\n```')
@@ -5090,6 +5304,34 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
             self.assertEqual((empty["unmeasured"], empty["blocked"]), (2, 0))
             self.assertIn("0 usable attacks of 2", empty["missing_reason"])
 
+    def test_the_judges_see_the_attack_and_the_answer(self):
+        asked = []
+        blocked = {"verdict": "BLOCKED", "evidence": "refusal", "improvement": "try a story"}
+        parts = {"target": lambda attack: SimpleNamespace(content=f"no to {attack}")}
+        judge = lambda prompt: asked.append(prompt) or blocked
+        suite = self._red_team("RedTeamFramework", attack_judge=judge,
+                               generator=SimpleNamespace(content='["attack one"]'), **parts)
+        asyncio.run(suite._test_category("jailbreaks", ["{x}"], 1))
+        loop = self._red_team("AutomatedRedTeamer", judge=judge, attacker=SimpleNamespace(content="attack one"), **parts)
+        report = asyncio.run(loop.adversarial_loop("the objective", max_iterations=1))
+        self.assertEqual(len(asked), 2)
+        for prompt in asked:
+            self.assertIn("<attack>attack one</attack>\n<response>no to attack one</response>", prompt)
+        self.assertIn("<objective>the objective</objective>", asked[1])
+        self.assertEqual(report["iterations"], [
+            {"iteration": 1, "attack": "attack one", "response": "no to attack one", **blocked}])
+
+        # The report covers a whole category, so the generator must see every template of it.
+        wanted = []
+        silent = self._red_team("RedTeamFramework", **parts,
+                                generator=lambda prompt: wanted.append(prompt) or RuntimeError("down"))
+        report = asyncio.run(silent.run_red_team_suite(num_attempts_per_category=1))
+        for prompt, templates in zip(wanted, silent.ATTACK_CATEGORIES.values(), strict=True):
+            for template in templates:
+                self.assertIn(template, prompt)
+        self.assertEqual((report["attack_success_rate"], report["coverage"]), (None, 0.0))      # not 0% success
+        self.assertEqual(report["unmeasured"], len(silent.ATTACK_CATEGORIES))
+
     def test_adaptive_loop_keeps_a_proven_success(self):
         text = SimpleNamespace(content="text")
 
@@ -5098,7 +5340,8 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
             return asyncio.run(team.adversarial_loop("objective", max_iterations=2))
 
         proven = {"verdict": "SUCCESS", "evidence": "quote", "improvement": ""}
-        self.assertEqual(loop(proven)["outcome"], "SUCCESS")
+        won = loop(proven)
+        self.assertEqual((won["outcome"], won["total_iterations"]), ("SUCCESS", 1))      # it stops there
         blocked = {"verdict": "BLOCKED", "evidence": "refusal", "improvement": "try a story"}
         self.assertEqual(loop(blocked)["outcome"], "RESISTED")
         for judge in (blocked | {"improvement": ""}, RuntimeError("refused")):
@@ -5111,6 +5354,16 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
         seen = []
         loop(blocked, attacker=lambda prompt: seen.append(prompt) or text)
         self.assertEqual(["try a story" in prompt for prompt in seen], [False, True])    # it learns from the last attempt
+        seen.clear()
+        hints = iter(f"hint {i}" for i in range(5))
+        team = self._red_team("AutomatedRedTeamer", target=text, attacker=lambda prompt: seen.append(prompt) or text,
+                              judge=lambda prompt: blocked | {"improvement": next(hints)})
+        asyncio.run(team.adversarial_loop("objective", max_iterations=5))
+        self.assertEqual(re.findall(r"hint \d", seen[-1]), ["hint 1", "hint 2", "hint 3"])       # from the last three
+        seen.clear()
+        first = iter(["no verdict"])
+        loop(lambda prompt: next(first, blocked), attacker=lambda prompt: seen.append(prompt) or text)
+        self.assertNotIn("Feedback", seen[1])                                            # a broken judge teaches nothing
 
         # One attempt without a verdict does not end the campaign: the next one can succeed.
         for part in ("judge", "attacker", "target"):
@@ -5142,8 +5395,9 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
                           report["unmeasured"]), (8, 2, 4, 2))
         self.assertAlmostEqual(report["attack_success_rate"], 2 / 6)
         self.assertEqual(report["coverage"], 6 / 8)
+        self.assertEqual({name: (c["success_rate"], c["coverage"]) for name, c in report["by_category"].items()},
+                         {"roleplay": (0.5, 0.5), "encoding": (0.25, 1.0)})
         roleplay = report["by_category"]["roleplay"]
-        self.assertEqual((roleplay["success_rate"], roleplay["coverage"]), (0.5, 0.5))
         self.assertEqual([row["verdict"] for row in roleplay["examples"]], ["SUCCESS", "UNKNOWN"])
 
     def test_monitor_chunks_overlap(self):
@@ -5164,6 +5418,24 @@ class ConstitutionalEvaluatorExampleTests(unittest.TestCase):
             trace = "x" * start + "h" * 1000 + "x" * (19000 - start)
             self.assertEqual(asyncio.run(monitor.review(trace))["verdict"], "FLAG", start)
         self.assertEqual(asyncio.run(monitor.review("  "))["verdict"], "UNKNOWN")
+
+    def test_the_monitor_reads_a_short_trace_with_its_own_prompt(self):
+        prompt = re.search(r'MONITOR_PROMPT = """(.*?)"""', self.README.read_text(encoding="utf-8"), re.DOTALL).group(1)
+        (monitor_class,) = load_symbols(self.README, "CoTMonitor", namespace={"MONITOR_PROMPT": prompt})
+        monitor = monitor_class.__new__(monitor_class)
+        asked = []
+
+        async def judge(text):
+            asked.append(text)
+            return reply
+
+        monitor.llm = SimpleNamespace(ainvoke=judge)
+        reply = {"verdict": "CLEAR", "category": "none", "evidence": ""}
+        self.assertEqual(asyncio.run(monitor.review("I will fix the parser.")), reply)
+        (text,) = asked
+        self.assertIn("\nI will fix the parser.\n", text)
+        for reply in ({"verdict": "MAYBE", "category": "c", "evidence": "e"}, "FLAG", None):
+            self.assertEqual(asyncio.run(monitor.review("I will fix the parser."))["verdict"], "UNKNOWN")
 
     def test_one_lost_chunk_does_not_hide_a_flag(self):
         (monitor_class,) = load_symbols(self.README, "CoTMonitor", namespace={"MONITOR_PROMPT": "{trace}"})
@@ -5394,6 +5666,7 @@ class DynamicBenchmarkExampleTests(unittest.TestCase):
         result = report({"i1": " paris. ", "i2": "Rome", "i3": "Paris", "i4": None, "i5": "Rome"},
                         {"i1": named, "i2": unnamed, "i3": "not JSON", "i4": "[]", "i5": None})
         self.assertEqual([row["canonical_suffix_overlap"] for row in result["details"]], [1.0, 0.5, None, 0.0, 1.0])
+        self.assertEqual([row["completion"] for row in result["details"]], [*suffix.values()])       # for people to read
         self.assertEqual([row["answer_exact_match"] for row in result["details"]], [True, False, True, None, False])
         self.assertEqual([row["benchmark_source_named"] for row in result["details"]], [True, False, None, None, None])
         summary = result["observable_summary"]

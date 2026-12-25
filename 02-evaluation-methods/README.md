@@ -272,7 +272,8 @@ class CodeExecutionEvaluator:
 # Test case
 result = {test['function_call']}
 expected = {test['expected']!r}
-assert result == expected, f"Expected {{expected}}, got {{result}}"
+if not result == expected:      # no `assert`: Python drops it if PYTHONOPTIMIZE is set
+    raise AssertionError(f"Expected {{expected}}, got {{result}}")
 print("\\n{token}")
 """
             success, output, error = self._run_code(test_script)

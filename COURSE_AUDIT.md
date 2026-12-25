@@ -156,12 +156,12 @@ There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 4
 |---|---|---|---|---|---|
 | 00 Prerequisites | 13 | 13 | 0 | 0 | A refused or malformed judge reply is reported as unmeasured, and the run is marked incomplete |
 | 01 Fundamentals | 9 | 9 | 0 | 0 | A safety failure stays a failure when another criterion is unmeasured |
-| 02 Evaluation Methods | 60 | 59 | 1 | 0 | TPR and TNR were swapped in the advice on judge quality |
+| 02 Evaluation Methods | 60 | 59 | 1 | 0 | One sentence on judge quality said TNR where it meant TPR |
 | 03 Pipeline Architecture | 45 | 45 | 0 | 0 | An evaluator that crashed on every case no longer disappears from the report |
 | 04 Cold Start | 27 | 26 | 1 | 0 | Generated cases fill every cell of the grid, and repeated rows no longer inflate the sample |
 | 05 Scaling | 32 | 32 | 0 | 0 | A format check can only fail a case. It used to end the cascade with a pass |
 | 06 Feedback Loops | 22 | 22 | 0 | 0 | Quality alerts and drift checks say "unmeasured" when a time window has too little data |
-| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one could not fail: it always ended with exit code 0 |
+| 07 CI/CD Integration | 41 | 41 | 0 | 0 | The release gate was rebuilt. The old one could not fail: it did not find Inspect's default log files, and it ended with exit code 0 |
 | 08 Case Studies | 30 | 28 | 0 | 2 | Correlated guardrail layers used the wrong bound |
 | 09 LangChain Examples | 27 | 26 | 1 | 0 | An agent trial that was cut off is a failure in a product eval, a crash is unmeasured, and a forbidden action always fails the trial |
 | 10 Advanced Topics | 24 | 23 | 0 | 1 | A rejected approval now blocks a deployment that had an older approval |
@@ -180,28 +180,31 @@ The four open findings:
 
 ### Result of the reviews
 
-701 findings in four rounds. All were corrected.
+766 findings in 5 rounds. Each one was corrected, or another new test covers it.
 
 | Round | What it read | Findings | Serious | Moderate | Small |
 |---|---|---|---|---|---|
-| 1 | The first draft: Modules 00 to 12 and 15. Three of the nine reviewers stopped early | 261 | 29 | 127 | 105 |
-| 2 | What round 1 did not read (Modules 09 and 13, README, tests), and its corrections | 154 | 24 | 74 | 56 |
+| 1 | The first draft, without Modules 09 and 13. Three of the nine reviewers stopped before the end | 261 | 29 | 127 | 105 |
+| 2 | What round 1 did not read (Modules 09 and 13, the rest of 03, 12 and the README), the corrections of round 1, and a part of the tests | 154 | 24 | 74 | 56 |
 | 3 | The corrections of round 2, and a part of the tests | 124 | 6 | 66 | 52 |
-| 4 | The corrections of round 3, and the rest of the tests | 162 | 3 | 97 | 62 |
+| 4 | The corrections of round 3, and the rest of the tests | 201 | 3 | 125 | 73 |
+| 5 | The corrections of round 4, the README, this file and the text of the pull request | 26 | 2 | 15 | 9 |
 
 Many of these errors were not in the November edition. Earlier drafts of this edition added them while they corrected others. The ones that could have changed a decision:
 
 | Where | What an earlier draft did | What it does now |
 |---|---|---|
-| 02 `ppi_rate` | It crashed for a judge that is almost always right. After that correction, the interval was too narrow if judge and human rarely disagreed: in four simulated cases it held the true rate in 78% to 94% of the runs, not in 95% | The variance is computed from the differences between human and judge labels, and a few disagreements widen the interval. In the same four cases it holds the true rate in 98% or more |
+| 02 `ppi_rate` | It could crash with a judge that is almost always right. After that correction, the interval was too narrow if judge and human rarely disagreed: in four simulated cases it held the true rate in 78% to 94% of the runs, not in 95% | The variance is computed from the differences between human and judge labels, and a few disagreements widen the interval. In the same four cases it holds the true rate in 98% or more |
 | 03, 08, 11 code written by an agent | The new rule "a timeout is unmeasured" was also used for code that the agent wrote. An agent whose code hangs then lost no points | The question of the eval decides. In a product eval, code that hangs is a failure |
-| 05 paired comparison, 06 share of spend | A missing or NaN result was read as "no difference" or as "no" | It lowers coverage or widens the interval |
+| 05 paired comparison | One NaN score gave "no detectable difference", also for a clear winner | A task without a score is counted as unpaired, and the answer is "incomplete" |
+| 06 share of the cost | Traces without a verdict were left out, and the interval did not show it | The interval is wider: each one could be a yes or a no |
 | 06 feedback pipeline | The published block did not import `json`, also in November, so it crashed. The new error handling hid the crash: each report was "unclassified", and none was checked for harm | The import is there. Each batch lists the reports that got no classification. A test checks the imports of every code block in the course |
 | 06 replay | It called a replay "not faithful" when there were only too few cases | It answers "faithfulness unknown", and the text says how many cases to plan |
 | 07 release gate and runner | One NaN score, or a scorer that returns several values, could pass a version that failed every case. A crash of one judge lost the whole run | Such a score is unmeasured. The run goes on, and the gate stops the release |
 | 07 `compare_means` | It said "cannot tell" when every case went from right to wrong | It reports a regression |
 | 07 gate on Inspect logs | It trusted the judge name in the log. Inspect keeps the old name when another judge grades a log again. A version with every answer wrong passed. The gate also averaged two versions that were saved in one folder | It refuses a judge that is named only in a role, and a folder with two runs of one case |
-| 08 Case Study 12, SQL grader | It passed any query if the folder with the test data was empty. A typo in a planted mistake counted as a caught mistake. A right query could fail because of rounding noise | An empty folder gives "unmeasured". A planted query that does not run stops the check. Numbers are compared with 15 significant digits |
+| 08 Case Study 12, SQL grader | It passed any query if the folder with the test data was empty. A typo in a planted mistake counted as a caught mistake. A right query could fail because of rounding noise | An empty folder gives "unmeasured". A planted query that does not run stops the check. The noise is removed before the numbers are rounded |
+| 08 code pipeline | It told the reader to count only the tasks that reached a stage. Code that does not compile then disappeared from the correctness rate | Such a task counts as failed in every later stage |
 | 10 deployment gate | It approved every model if the policy named no evaluator | An empty policy is a violation, and each evaluator has its own minimum |
 | 12 memorization probes | They compared the whole reply with the hidden text. A word-for-word copy in quotation marks scored lower than a guess | They measure the longest unbroken run of shared words |
 | 15 cheaper effort level | Missing answers were dropped before the comparison | The cheaper level must also hold if every missing answer is counted as wrong |
@@ -245,12 +248,12 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - The system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6.
 - Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse. Facts that rest on them date from November 11, 2026 or earlier. The one exception is METR's update of November 20, which is cited through Anthropic's posts.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
-- The corrections of round 4. The tests cover the corrected code, but no reviewer has read the new text again.
+- The corrections of the last round. The tests cover the corrected code, but no reviewer has read the new text again.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 430 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 438 tests. With only `pytest`, `numpy` and `scipy` installed, two are skipped because they need `pandas` or `pydantic`, and all others pass.
 - All 91 tests in `test_course_regressions.py` fail on the November edition.
 - 3,001 errors were planted in 176 published functions, one at a time (for example `<` for `<=`, or another number). The tests notice 2,405 of them. In the first run, before most of the tests were written, they noticed 859 of 2,018 in 125 functions. Some planted changes do not change any result, so no test can notice them.
 - Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.

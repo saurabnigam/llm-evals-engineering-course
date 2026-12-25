@@ -1038,7 +1038,6 @@ class StreamingEvalPipeline:
 ```
 
 ```python
-import math
 
 class PanelEvaluator:
     """Fit MultiJudgePanel (Module 2, section 2.3.2) to this pipeline."""
@@ -1100,8 +1099,8 @@ class HierarchicalPipeline:
         for name, evaluator in evaluators.items():
             try:
                 score = evaluator.evaluate(sample)['score']
-                # `nan < threshold` is False, so a NaN would pass the safety veto
-                scores[name] = score if score is not None and math.isfinite(score) else None
+                # NaN and a number off the 0 to 1 scale are not scores: both could pass the safety veto
+                scores[name] = score if score is not None and 0 <= score <= 1 else None
             except Exception as e:
                 logger.warning(f"Evaluator {name} failed: {e}")
                 scores[name] = None

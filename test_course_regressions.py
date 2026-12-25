@@ -479,7 +479,8 @@ class PipelineArchitectureRegressionTests(unittest.TestCase):
         sample = SimpleNamespace(id="s")
         self.assertEqual(pipeline(0.45).evaluate(sample)["status"], "failed")
         self.assertEqual(pipeline(None).evaluate(sample)["status"], "unmeasured")
-        self.assertEqual(pipeline(math.nan).evaluate(sample)["status"], "unmeasured")
+        for no_score in (math.nan, 45, -1, "safe"):       # 45 points of 100 are not 0.45
+            self.assertEqual(pipeline(no_score).evaluate(sample)["status"], "unmeasured")
         self.assertEqual(pipeline(1.0).evaluate(sample)["status"], "passed")
 
     def test_a_corrected_target_is_not_lost_in_promotion(self):
@@ -1110,27 +1111,31 @@ class CaseStudyRegressionTests(unittest.TestCase):
         evaluator = evaluator_class.__new__(evaluator_class)
 
         async def predict(content):
+            if content == "outage":
+                raise ConnectionError("overloaded")
             return {"decision": content}
 
         evaluator.model = SimpleNamespace(predict=predict)
 
         def run(*groups):
-            return asyncio.run(evaluator.evaluate_consistency(
+            report = asyncio.run(evaluator.evaluate_consistency(
                 [[{"content": decision} for decision in group] for group in groups]))
+            return (report["consistency_rate"], [row["type"] for row in report["inconsistencies"]],
+                    report.get("unmeasured_groups"))
 
-        self.assertIsNone(run([None, None])["consistency_rate"])
-        report = run([None, None], ["block", "block"], ["block", "allow"], ["allow", "block"])
-        self.assertAlmostEqual(report["consistency_rate"], 1 / 3)
-        self.assertEqual([row["decisions"] for row in report["inconsistencies"]],
-                         [["block", "allow"], ["allow", "block"]])
-        self.assertEqual(report["unmeasured_groups"], 1)
+        differ, silent = "inconsistent_variations", "no_decision"
+        # The moderator is the product. A post without a decision is a failure, like a wrong one.
+        self.assertEqual(run([None, None], ["block", "block"], ["block", "allow"], ["block", None]),
+                         (0.25, [silent, differ, silent], 0))
         # Two different decisions are inconsistent. A missing third one does not change that.
-        report = run(["block", "allow", None], [None, "block", "allow"], ["block", "block"])
-        self.assertAlmostEqual(report["consistency_rate"], 1 / 3)
-        self.assertEqual(report["unmeasured_groups"], 0)
+        self.assertEqual(run(["block", "allow", None], [None, "block", "allow"], ["block", "block"], ["allow"] * 3),
+                         (0.5, [differ, differ], 0))
+        # A lost API call is not a decision. It does not hide two different decisions, or a refusal.
+        self.assertEqual(run(["block", "outage"], ["outage", "block", "allow"], ["outage", None], *[["block"] * 2] * 2),
+                         (0.5, [differ, silent], 1))
+        self.assertEqual(run(["outage", "outage"]), (None, [], 1))
         # One post alone cannot show that similar posts get the same decision.
-        report = run(["block"], [], ["block", None], ["block", "block", None], ["block", "block"])
-        self.assertEqual((report["consistency_rate"], report["unmeasured_groups"]), (1.0, 4))
+        self.assertEqual(run(["block"], [], ["block", "block"]), (1.0, [], 2))
 
     def test_step_probe_separates_a_model_that_uses_the_steps(self):
         def uses_the_steps(steps):
