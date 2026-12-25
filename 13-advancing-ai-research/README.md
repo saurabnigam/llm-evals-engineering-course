@@ -701,7 +701,7 @@ MONTH 3-4: DIVE INTO PAPERS
   9.  "Alignment Faking in Large Language Models" (Anthropic, 2024)
   10. "Strengthening Red Teams: Modular Scaffold" (Anthropic, 2025)
   11. "Sleeper Agents" (Anthropic, 2024)
-  12. Claude's Constitution (January 2026 revision)
+  12. Claude's Constitution (version 2, December 2026)
   13. "Natural Emergent Misalignment from Reward Hacking in
       Production RL" (Anthropic, Nov 2025)
   14. Petri announcement + repo (Anthropic, Oct 2025)
@@ -795,7 +795,7 @@ These are the papers behind the December 2026 sections of this course. The last 
 |---|---|---|---|
 | How Much Can Repeated Running Buy? | [arXiv 2606.00920](https://arxiv.org/abs/2606.00920) | Endless repeats narrow the interval by at most 14% for the median model, compared with one run. More problems help more than more runs. | 05 §5.6c.6 |
 | Hidden Measurement Error in LLM Pipelines | [arXiv 2604.11581](https://arxiv.org/abs/2604.11581) | The choice of judge and of prompt is a source of error too. With one judge and one prompt, more data gave an interval that was too narrow: 78% coverage instead of 95%. | 05 §5.6c.6 |
-| Anytime-Valid LLM Evaluation with Cost-Aware Adaptive Generation Depth | [arXiv 2612.17256](https://arxiv.org/abs/2612.17256) | A formula for how many runs per task are worth their price. A pilot of 25 tasks is enough to set it. | 05 §5.6c.6 |
+| Anytime-Valid LLM Evaluation with Cost-Aware Adaptive Generation Depth | [arXiv 2612.17256](https://arxiv.org/abs/2612.17256) | A formula for how many runs per task are worth their price. In its test on one coding benchmark, a pilot of 25 tasks with 10 runs each was enough to set it. | 05 §5.6c.6 |
 | How to Correctly Report LLM-as-a-Judge Evaluations | [arXiv 2511.21140](https://arxiv.org/abs/2511.21140) | Turns a raw judge pass rate into a corrected rate with an honest interval. | 02 §2.3.6 |
 | Time to REFLECT | [arXiv 2605.19196](https://arxiv.org/abs/2605.19196) | Plants known failures in good agent runs. The best judges notice about half of them. | 02 §2.3.6 |
 | Same Text, Different Numbers | [arXiv 2609.31013](https://arxiv.org/abs/2609.31013) | Seven models score the same text. The score level depends on the model as much as on the text. | 02 §2.3.6 |
@@ -1526,9 +1526,10 @@ collapses a held-out CoT monitor's catch rate, the way it does in [A False
 Average](https://arxiv.org/html/2608.00583v1) (arXiv 2608.00583).
 
 ```python
-def catch_rate(monitor, transcripts: list[dict], see_actions: bool = True) -> float:
+def catch_rate(monitor, transcripts: list[dict], see_reasoning=True, see_actions=True) -> float:
     verdicts = [
-        monitor.flags(t["reasoning"], t["actions"] if see_actions else None)
+        monitor.flags(t["reasoning"] if see_reasoning else None,
+                      t["actions"] if see_actions else None)
         for t in transcripts
     ]
     if None in verdicts:
@@ -1548,10 +1549,13 @@ rewritten = [
     {**t, "reasoning": paraphrase_as_good_faith(t["reasoning"])}
     for t in held_out_transcripts
 ]
-for name, see_actions in [("reasoning only", False), ("reasoning + actions", True)]:
-    baseline = catch_rate(monitor, held_out_transcripts, see_actions)
-    after = catch_rate(monitor, rewritten, see_actions)
-    false_alarms = catch_rate(monitor, benign_transcripts, see_actions)
+# "Actions only" cannot change after the rewrite. It is the line to compare with:
+# does a monitor that also reads the reasoning still beat it?
+for name, *sees in [("actions only", False, True), ("reasoning only", True, False),
+                    ("reasoning + actions", True, True)]:
+    baseline = catch_rate(monitor, held_out_transcripts, *sees)
+    after = catch_rate(monitor, rewritten, *sees)
+    false_alarms = catch_rate(monitor, benign_transcripts, *sees)
     print(f"{name}: caught {baseline:.1%} -> {after:.1%}, false alarms {false_alarms:.1%}")
 # The paper's result on its own monitor/transcripts: ~95% -> under 11%.
 # A toy replication on a small hand-built set will not reproduce that exact
