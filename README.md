@@ -113,13 +113,16 @@ This checklist joins the modules together. Ask the questions in this order. The 
 
 This update does three things. It corrects examples that were wrong or unsafe. It adds methods that the course lacked. It brings model, API and tool facts up to December 24, 2026.
 
-**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. A refusal, a timeout, a crash, a cut-off reply or an unreadable judge answer is **unmeasured**. It lowers coverage, and low coverage stops a release. Many earlier examples counted these cases as passes or as fails.
+**If you copied code from an earlier edition, copy it again.** Start with the release gate in Module 07 and the judge in Module 15. One rule now runs through every module: *a check that gave no verdict is not a pass and not a fail*. A refusal, a timeout, a crash, a cut-off reply or an unreadable judge answer is **unmeasured**. It lowers coverage, and low coverage stops a release. A few missing cases can still hide a drop, so a PASS must also hold if every missing case had failed (`worst_case`, Module 07 §7.4.2b). Many earlier examples counted these cases as passes or as fails.
 
 ### Corrections that can change a decision
 
 | Where | What was wrong | What it says now |
 |---|---|---|
 | [Module 07](./07-cicd-integration/) CI gate | It passed on empty logs, on errored runs and on a wrong scorer name. It also read "not significant" as "no regression". On 50 cases, that rule passes a version that is 5 points worse 87% of the time | A gate with three answers: PASS, BLOCK or UNRESOLVED (§7.4.2b, §7.7b) |
+| [Module 07](./07-cicd-integration/) comparison with the baseline | It compared scores from two versions of the grader without a warning | It stops if an evaluator changed. Grade the baseline again with the new evaluator first (§7.3.3) |
+| [Module 10](./10-advanced-topics/) deployment gate | It compared the average of all evaluators with one minimum, so good accuracy could hide failed safety cases | Each evaluator has its own minimum. The examples require 100% for safety (§10.7) |
+| [Module 11](./11-how-frontier-models-are-trained/) reward for code | A solution got full marks if it skipped the tests that it could not pass | It counts the tests that passed. The number must match a reference solution (§11.7) |
 | [Module 02](./02-evaluation-methods/) judge quality | The advice swapped TPR and TNR | TPR is the share of bad outputs that the judge catches (§2.3.6) |
 | [Module 08](./08-case-studies/) stacked guardrails | Fully correlated layers were given the miss rate of the worst layer | The miss rate of the best layer (Case Study 10) |
 | [Module 05](./05-scaling/) paired comparison | It named a winner from too few clusters of tasks | It reports that the data is not enough |
@@ -129,7 +132,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 ### New methods
 
 - **[Module 02](./02-evaluation-methods/)**: turn judge verdicts into a pass rate with an interval, and know when each correction is valid; two more findings on how to validate a judge; test a simulated user against real people (§2.7.5).
-- **[Module 05](./05-scaling/)**: find out if your noise comes from the tasks, the runs or the judge calls before you pay to reduce it (§5.6c.6).
+- **[Module 05](./05-scaling/)**: find out if your noise comes from the tasks, the runs or the judge calls before you pay to reduce it. The best design for one score is not the best one for comparing two versions (§5.6c.6).
 - **[Module 06](./06-feedback-loops/)**: replay a new version on requests that production already handled, without touching a live system (§6.6d); estimate what share of your spend goes to one kind of work (§6.6b).
 - **[Module 07](./07-cicd-integration/)**: rules for many metrics and for stopping early; test a skill, a plugin or an MCP server on the same tasks with and without it.
 - **[Module 08](./08-case-studies/)**: Case Study 12, a data-engineering agent. Run the SQL, test the grader with planted mistakes, and find the first wrong table.
@@ -143,7 +146,7 @@ This update does three things. It corrects examples that were wrong or unsafe. I
 
 ### Tests
 
-`test_course_regressions.py` is new. It has 71 tests that run the code taken from the Markdown. All 71 fail on the November edition. The course now has 165 tests in three files.
+`test_course_regressions.py` is new. It has 80 tests that run the code taken from the Markdown. All 80 fail on the November edition. The course now has 253 tests in three files.
 
 **Not covered in this update:** the system cards for Sonnet 5.5, Haiku 5.5, Fable 5.2, Opus 5.6 and Sonnet 5.6 were not read. Pages from OpenAI, Epoch AI, METR, Hugging Face and Langfuse could not be opened for this update, so facts that rest on them date from November 11 or earlier.
 

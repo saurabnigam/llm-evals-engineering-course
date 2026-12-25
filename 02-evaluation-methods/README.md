@@ -248,9 +248,10 @@ class CodeExecutionEvaluator:
     Docker sandbox is one concrete implementation (see Example C below).
 
     The random token below stops code that prints "PASS" and exits early. It
-    does not stop code that reads its own script file. If the author of the
-    code may cheat, run it in a separate process and compare the returned
-    value outside the sandbox.
+    does not stop code that reads its own script file, or code that returns an
+    object that is equal to everything (an `__eq__` that always says True). If
+    the author of the code may cheat, run it in a separate process and compare
+    the returned value outside the sandbox.
     """
     
     def __init__(self, sandbox, timeout: int = 10):
@@ -970,8 +971,16 @@ The fix is a small set of human labels next to the large set of judge verdicts. 
 from math import exp, log, sqrt
 
 
+def only_verdicts(values):
+    """An empty cell, NaN or a 1-5 score must not slip in as a pass or a fail."""
+    values = list(values)
+    if not values or any(v not in (0, 1) for v in values):
+        raise ValueError("every verdict must be 0 or 1: take out unmeasured cases and report how many")
+
+
 def judge_quality(calibration):
     """calibration: (human, judge) pairs. 1 = pass, 0 = fail."""
+    only_verdicts(verdict for pair in calibration for verdict in pair)
     on_pass = [judge for human, judge in calibration if human == 1]
     on_fail = [judge for human, judge in calibration if human == 0]
     if min(len(on_pass), len(on_fail)) < 10:
@@ -991,6 +1000,7 @@ def logit_interval(rate, se, z=1.96):
 def ppi_rate(calibration, judge_only, z=1.96):
     """PPI++. Valid only if the human-labelled cases are a RANDOM sample of this run."""
     judge_quality(calibration)                 # refuses a sample that is too thin
+    only_verdicts(judge_only)
     m, n = len(calibration), len(judge_only)
     human = sum(h for h, _ in calibration) / m
     judge_here = sum(j for _, j in calibration) / m
@@ -1002,23 +1012,25 @@ def ppi_rate(calibration, judge_only, z=1.96):
     trust = min(1.0, max(0.0, cov / (var_judge * (1 + m / n)))) if var_judge else 0.0
     rate = human + trust * (judge_rest - judge_here)
     rate = min(1 - 0.5 / m, max(0.5 / m, rate))
-    variance = ((human * (1 - human) - 2 * trust * cov + trust ** 2 * var_judge) / m
-                + trust ** 2 * var_judge / n)
+    left = [h - trust * j for h, j in calibration]     # what the judge does not explain
+    centre = sum(left) / m
+    variance = sum((x - centre) ** 2 for x in left) / (m - 1) / m + trust ** 2 * var_judge / n
     return {"rate": rate, "ci95": logit_interval(rate, sqrt(variance), z), "trust": trust,
             "human_only": human,
-            "human_only_ci95": logit_interval(human, sqrt(human * (1 - human) / m), z)}
+            "human_only_ci95": logit_interval(human, sqrt(human * (1 - human) / (m - 1)), z)}
 
 
 def rogan_gladen_rate(calibration, judge_only, z=1.96):
     """Rogan-Gladen with the Lang-Reiczigel interval. For labels taken from another set."""
     q = judge_quality(calibration)
-    if q["J"] <= 0:
-        raise ValueError("the judge is no better than chance, so there is nothing to correct")
+    only_verdicts(judge_only)
     n, good, bad = len(judge_only), q["passes"], q["fails"]
     p = (sum(judge_only) + z * z / 2) / (n + z * z)
     tnr = (good * q["tnr"] + 1) / (good + 2)
     tpr = (bad * q["tpr"] + 1) / (bad + 2)
     j = tpr + tnr - 1
+    if min(q["J"], j) <= 0:
+        raise ValueError("the judge is no better than chance, so there is nothing to correct")
     centre = (p + tpr - 1) / j
     v_good, v_bad = tnr * (1 - tnr) / (good + 2), tpr * (1 - tpr) / (bad + 2)
     shift = 2 * z * z * (centre * v_good - (1 - centre) * v_bad)
@@ -1029,7 +1041,7 @@ def rogan_gladen_rate(calibration, judge_only, z=1.96):
             "ci95": (clip(centre + shift - half), clip(centre + shift + half)), "J": q["J"]}
 ```
 
-Both functions refuse a calibration set with fewer than 10 human passes or 10 human fails. Without that guard, a labelled sample with zero failures returns an interval of zero width, which looks like certainty.
+Both functions refuse a calibration set with fewer than 10 human passes or 10 human fails. The reason: with zero failures in the labelled sample, the usual formula gives an interval of zero width, which looks like certainty. They also refuse a case without a verdict. One empty cell would otherwise turn the whole result into 0%.
 
 **Which one survives?** We simulated 4,000 evals per row: true pass rate 80%, 2,000 judged cases, 200 human labels. Each cell shows how often the 95% interval contained the truth, then the typical half-width in points. A correct method shows about 95%.
 
@@ -1050,7 +1062,7 @@ Read it row by row.
 **What published tests found.**
 
 - On Chatbot Arena data, a corrected judge was *less* precise than the human labels alone for all seven judges tested. On the easier AlpacaEval task, GPT-4.1-mini did clear the bar ([How to Correctly Report LLM-as-a-Judge Evaluations](https://arxiv.org/abs/2511.21140), ICML 2026). That paper uses a Rogan-Gladen correction, which is the wider of the two.
-- On about 400 to 500 real preference votes per model pair with 10% labelled, PPI++ and two related methods gave 90% intervals 0.27 to 0.30 wide. Rogan-Gladen gave 0.76 to 0.96, too wide to use. The raw judge's interval contained the truth 0% of the time in the worst cases ([Efficient Inference for Noisy LLM-as-a-Judge Evaluation](https://arxiv.org/abs/2601.05420), preprint).
+- On about 400 to 500 real preference votes per model pair with 10% labelled, PPI++ and two related methods gave 90% intervals 0.27 to 0.30 wide. Rogan-Gladen gave 0.76 to 0.96, too wide to use. But look at the labelled part: 41 to 49 votes. By our arithmetic, those votes alone give an interval about 0.23 to 0.26 wide. The judges were weak (J from 0.14 to 0.46), so they added nothing here. The raw judge's interval contained the truth 0% of the time in the worst cases ([Efficient Inference for Noisy LLM-as-a-Judge Evaluation](https://arxiv.org/abs/2601.05420), preprint).
 - One comparison flipped. Gemma 3 12B was truly 4.8 points better than Qwen 2.5 7B on MMLU-Pro biology. The raw judge said 12.7 points *worse*. Rogan-Gladen with one shared calibration set made that 33 points worse, with an interval nowhere near zero. With a separate set per model, its interval ran from −64 to +53 points. Only PPI++ with labels from each model got the direction right, and it overshot: +14.9 points, with an interval that still misses the true 4.8 ([Bias and Uncertainty in LLM-as-a-Judge Estimation](https://arxiv.org/abs/2605.06939), preprint).
 
 **What to print beside every judged rate.**
@@ -1059,33 +1071,36 @@ Read it row by row.
 2. The human-only rate with its interval. If the corrected one is not clearly narrower, drop the judge from this number.
 3. TPR, TNR and J, with the number of human passes and fails behind them.
 4. How the labelled cases were drawn, in one sentence.
-5. For a comparison: J for each system separately. If the two values differ clearly, do not report the difference. Label more cases from both systems first.
+5. The number of cases with no judge verdict or no human label. They are unmeasured. If they are more than a few percent, fix that first.
+6. For a comparison: J for each system separately. If the two values differ clearly, do not report the raw difference, or a difference corrected with one shared calibration set. Run `ppi_rate` on each system with its own random labelled sample. The half-width of the difference is about √(a² + b²), where a and b are the half-widths of the two rates. Print the human-only difference next to it.
 
-A judge can be right for one job and wrong for the other. TPR 90% with TNR 60% finds bad traces well enough to feed a review queue you can afford. It cannot tell you your pass rate. Decide which job you are validating before you read the numbers.
+A judge can be right for one job and wrong for the other. TPR 90% with TNR 60% finds most bad traces, but only if someone can afford to read about eight false alarms for each real failure. Its raw score cannot tell you your pass rate. Decide which job you are validating before you read the numbers.
 
 #### Six 2026 findings that change how you validate a judge
 
 The TPR/TNR loop above assumes the judge's verdict tracks the *response*. These findings say that assumption needs its own tests:
 
-1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Some of what looks like judge "signal" is just rubric wording correlating with your label distribution, not the response being graded. Add a **rubric-only baseline** to every judge validation: if a response-blind model predicts the verdicts better than chance on rubrics it has not seen, the rubric is leaking, not the judge grading.
+1. **Rubric-artifact leakage.** A classifier trained on the rubric text alone — never shown the response being graded — predicts the judge's verdict at non-trivial accuracy ([arXiv 2609.02942](https://arxiv.org/html/2609.02942), Sept 2026). Part of the reason is harmless: some criteria are harder to meet than others, so rubric text can predict a perfect judge too. Add a **rubric-only baseline** to every judge validation, and run it twice: once on the judge's verdicts, and once on the human labels of the same cases. It is a warning sign only if the text predicts the judge clearly better than it predicts the humans. Then test directly. Change the response so that it breaks the criterion, and check that the verdict changes. In the paper, it changed as it should in only 37.7% of 493 pairs.
 
 ```python
-# Sketch: rubric-only baseline — quantifies rubric-text leakage (arXiv 2609.02942)
+# Sketch: rubric-only baseline (arXiv 2609.02942)
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold, permutation_test_score
 from sklearn.pipeline import make_pipeline
 
 # rubric_texts: rubric only — NOT the response
-# judge_verdicts: your judge's own PASS/FAIL verdicts on the golden set
-model = make_pipeline(TfidfVectorizer(), LogisticRegression(class_weight="balanced"))
-# The same rubric text never sits in both the train and the test fold.
-folds = list(GroupKFold(5).split(rubric_texts, judge_verdicts, groups=rubric_texts))
-leak, _, p_value = permutation_test_score(
-    model, rubric_texts, judge_verdicts, cv=folds,
-    scoring="balanced_accuracy", n_permutations=500, random_state=0)
-if p_value < 0.05:   # chance level for balanced accuracy is 0.50
-    print(f"rubric leaks verdict signal: balanced accuracy {leak:.2f}, p={p_value:.3f}")
+# judge_verdicts, human_labels: PASS/FAIL for the same golden-set cases.
+# Leave out UNKNOWN and unmeasured cases: a third class moves the chance level.
+for name, labels in (("judge", judge_verdicts), ("humans", human_labels)):
+    model = make_pipeline(TfidfVectorizer(), LogisticRegression(class_weight="balanced"))
+    # The same rubric text never sits in both the train and the test fold.
+    folds = list(GroupKFold(5).split(rubric_texts, labels, groups=rubric_texts))
+    accuracy, _, p_value = permutation_test_score(
+        model, rubric_texts, labels, cv=folds,
+        scoring="balanced_accuracy", n_permutations=500, random_state=0)
+    print(f"rubric text alone predicts the {name}: "
+          f"balanced accuracy {accuracy:.2f} (chance: 0.50), p={p_value:.3f}")
 ```
 
 This check fits per-example rubrics, where most rubrics are different. If many examples share a few rubrics, the p-value is too optimistic.
@@ -1093,7 +1108,7 @@ This check fits per-example rubrics, where most rubrics are different. If many e
 2. **Reliability ≠ validity.** Judge meta-evaluations over-weight raw human agreement as the headline metric ([arXiv 2606.19544](https://arxiv.org/html/2606.19544v1)). A judge can agree well with human labels (good κ, good TPR/TNR) and still be biased in ways the rubric wording predicts (finding 1 above). Agreement and validity are different claims. Where the provider exposes logprobs, report judge **calibration** — ECE or Brier score — as a second axis alongside TPR/TNR/κ, not a replacement for them.
 3. **Self-consistency is not the same claim as human agreement.** A study of two small open judges — LLaMA-3-8B and Qwen2.5-7B — found near-perfect exact self-consistency (97.3% and 92.3%: the judge gave the same verdict on a repeat call almost every time) but only weak correlation with human ratings (r = 0.275 and r = 0.340) ([arXiv 2609.13824](https://arxiv.org/abs/2609.13824), "When Consistency Does Not Mean Reliability," Sept 2026). A judge that agrees with itself is not evidence that it agrees with a human — self-consistency and TPR/TNR-against-humans are two different measurements, and only the second one calibrates the judge. Run both, and don't let a high self-consistency number substitute for step 3 of the loop above.
 4. **Judges prefer their own answers (Nov 2026 addition).** Arena's "Self-Preference of AI Judges" (Sept 30, 2026) reports: "LLM judges prefer their own responses 70% more often than humans do." ([arena.ai/blog](https://arena.ai/blog)). Consequence: when the comparison is close, do not grade a model with a judge from the same family. Use a judge from another family, or a small jury.
-5. **Judges miss most small failures in long agent runs (May 2026).** Researchers planted one failure in a copy of a good run. Then 14 judge models scored both versions. The best judge gave the good run a higher score in only 45.7% of the pairs for reasoning failures, 54.5% for tool use and 47.5% for final reports. A tie counted as a miss. Judging one step or one section at a time beat judging the whole run in all 16 comparisons, by 3 to 34 points ([arXiv 2605.19196](https://arxiv.org/abs/2605.19196)). Some failures, such as an answer that drifts off topic, are easier to see in the whole run. Consequence: let the judge grade one step at a time, and add one check on the whole run. Test the judge in the same way. Take 30 good runs, plant one known failure in a copy of each, and report the detection rate for each type of failure. 30 pairs give a rate within about ±18 points, which is enough to find a blind spot.
+5. **Judges miss most small failures in long agent runs (May 2026).** Researchers planted one failure in a copy of a good run. Then 14 judge models scored both versions. Even the best judge for each type gave the good run a higher score in only 45.7% of the pairs for reasoning failures, 54.5% for tool use and 47.5% for final reports. No judge was the best at all three. A tie counted as a miss. Judging one step or one section at a time beat judging the whole run in all 16 comparisons, by 3 to 34 points ([arXiv 2605.19196](https://arxiv.org/abs/2605.19196)). Some failures, such as an answer that drifts off topic, are easier to see in the whole run. Consequence: let the judge grade one step at a time, and add one check on the whole run. Test the judge in the same way. Take 30 good runs, plant one known failure in a copy of each, and report the detection rate for each type of failure. 30 pairs give a rate within about ±18 points, which is enough to find a blind spot.
 6. **A score level belongs to the judge as well as to the text (Sept 2026).** Seven LLMs scored the same 1,946 earnings calls on 13 measures, with the same prompt. The mean rank correlation between two models was 0.52. Only 34.4% of the variation in scores came from the calls themselves ([arXiv 2609.31013](https://arxiv.org/abs/2609.31013)). This is finance text on numeric scales, so your pass/fail judge may agree more. The rule still holds: never compare a score from one judge with a threshold or a baseline that another judge set. When you change the judge, score the baseline again.
 
 ---
@@ -1234,7 +1249,8 @@ class AnnotationQualityControl:
         center = (accuracy + z**2 / (2 * n)) / (1 + z**2 / n)
         half = z * (accuracy * (1 - accuracy) / n + z**2 / (4 * n**2)) ** 0.5 / (1 + z**2 / n)
         reliable = None
-        if n >= min_gold and center - half >= threshold:
+        # Many skipped checks: not yet known. People skip the questions they find hard.
+        if n >= min_gold and n >= 0.9 * len(checks) and center - half >= threshold:
             reliable = True
         elif n >= min_gold and center + half < threshold:
             reliable = False
@@ -1253,7 +1269,7 @@ class AnnotationQualityControl:
         gold = self.gold_standards[response['task_id']]
         for key, expected_value in gold['expected'].items():
             actual = response.get(key)
-            if actual is None:
+            if actual is None or actual != actual:  # None, or NaN from an empty CSV cell
                 return None  # skipped question: unmeasured
             if isinstance(expected_value, (int, float)):
                 if abs(actual - expected_value) > gold['tolerance']:
@@ -1284,8 +1300,10 @@ class AnnotationQualityControl:
             if len(task_annotations) >= 2:
                 # Compare first two annotators
                 a1, a2 = task_annotations[0], task_annotations[1]
-                if label_key in a1 and label_key in a2:
-                    agreements.append(float(a1[label_key] == a2[label_key]))
+                labels = a1.get(label_key), a2.get(label_key)
+                # Skipped by one of them (None or NaN): neither agreement nor disagreement
+                if all(label is not None and label == label for label in labels):
+                    agreements.append(float(labels[0] == labels[1]))
         
         return sum(agreements) / len(agreements) if agreements else None
 ```
@@ -1419,12 +1437,13 @@ class HybridEvaluator:
         }
         results['llm_based'] = llm_results
         
-        # Stage 3: Route to human if uncertain
-        if self._needs_human_review(llm_results):
+        # Stage 3: Route to human if uncertain, or if the rules could not run
+        rules_unmeasured = rule_results['passed'] is None
+        if rules_unmeasured or self._needs_human_review(llm_results):
             self.human_queue.append({
                 'sample': sample,
                 'llm_results': llm_results,
-                'reason': 'uncertain_score'
+                'reason': 'rules_unmeasured' if rules_unmeasured else 'uncertain_score'
             })
             results['needs_human_review'] = True
         
@@ -1627,10 +1646,12 @@ class AdaptiveEvaluator:
     
     def _check_answer(self, response, expected):
         """Compare the last 'Answer:' line exactly; None if there is none."""
-        found = re.findall(r"(?im)^\s*answer:\s*(.+)$", response)
+        # Models often write "**Answer:** Paris" or "Answer: **Paris**".
+        found = re.findall(r"(?im)^[\s*_#>-]*answer[*_ ]*:\s*(.+)$", response or "")
         if not found:
             return None
-        clean = lambda text: text.lower().strip(" .\t\r")
+        marks = "*_`\"' \t\r"
+        clean = lambda text: text.lower().strip(marks).rstrip(".").strip(marks)
         return clean(found[-1]) == clean(expected)
     
     def _estimate_stable(self, recent):
@@ -1651,7 +1672,7 @@ class DynamicEvaluator:
     """
     
     # Six reframing operations for transforming benchmark items.
-    # Only the first two keep the original answer, and only they are
+    # The first two are meant to keep the original answer, and only they are
     # implemented here. The other four need a new, verified answer.
     REFRAMING_OPS = [
         "paraphrase",           # Same question, different words
@@ -1700,7 +1721,12 @@ class DynamicEvaluator:
             raise NotImplementedError(
                 f"{operation}: write a prompt that also returns the new answer, "
                 "and verify that answer before you use the item")
-        return {**item, "question": llm.generate(prompts[operation])}
+        question = (llm.generate(prompts[operation]) or "").strip()
+        if not question:
+            raise ValueError(f"no rewrite for item {item.get('id')}")
+        # A rewrite can change the answer, or answer the question instead of
+        # rewriting it. Check each one, then set answer_checked to True.
+        return {**item, "question": question, "answer_checked": False}
 ```
 
 ### 2.7.3 Evaluation-Driven Development (EDD)
@@ -1828,7 +1854,7 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 - [SWE-Bench Verified](https://www.swebench.com/) — real GitHub issues, repo-level coding agents. Saturated at the top (Fable 5: 95.0; Mythos 5: 95.5 — [llm-stats](https://llm-stats.com/benchmarks/swe-bench-verified)); now a regression test, not a discriminator. The discriminating successor is [SWE-bench Pro](https://scale.com/blog/swe-bench-pro) (1,865 long-horizon multi-file tasks with a never-released private commercial split).
 - [Terminal-Bench](https://www.tbench.ai/) — end-to-end terminal tasks, each in an isolated Docker container. Version 2.0 had 89 hand-crafted, human-verified tasks; vendors quoted version 4.1 in December 2026. State the version, because scores from different versions are not comparable. The official harness is [Harbor](https://harborframework.com/docs/running-tbench), which can run Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent agents.
 - [GAIA](https://huggingface.co/spaces/gaia-benchmark/leaderboard) — general assistant tasks across web/file/multimodal
-- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues across retail/airline/telecom with **dual control** (both agent and simulated user mutate shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
+- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues: 115 retail, 50 airline and 114 telecom. Only telecom has **dual control** (the simulated user also changes the shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
 - [WebArena](https://webarena.dev/) and [OSWorld](https://os-world.github.io/) — browser/desktop interaction. Note: computer-use agents crossed the OSWorld-Verified human baseline (~72%) in early 2026 ([coverage](https://coasty.ai/blog/osworld-benchmark-results-2026-computer-use-ranked)).
 - [Cybench](https://cybench.github.io/) — cybersecurity CTF agents. Historically important, but saturated: Anthropic dropped it from the Fable 5 cyber suite in favor of harder internal ranges like ExploitBench ([Fable 5 system card §3.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - [SHADE-Arena](https://alignment.anthropic.com/2025/strengthening-red-teams/) — Anthropic's modular control-evaluation scaffold for sabotage/control tests; used in the Fable 5 card's covert-capability evals (§6.5.4).
@@ -1846,9 +1872,9 @@ The simulated user is a hidden setting of the score. Three measurements show how
 
 - **Same agent, same 165 tasks, different user.** The agent succeeded 63.6% of the time with 451 real people, and up to 77.8% of the time with LLM users ([Mind the Sim2Real Gap](https://arxiv.org/abs/2603.11245), COLM 2026). LLM users give all the information at once, stay polite, and work around the agent's mistakes.
 - **Changing only the user model moves the score.** GPT-4o as the agent scored 67.0% with one user model and 75.9% with another, on 115 retail tasks with three runs each ([Lost in Simulation](https://arxiv.org/abs/2601.17087)).
-- **The error changes direction.** In the second study, simulated users made the agent look worse on the hardest tasks and better on moderate ones. An overall average hides that. The simulation was also further from reality for speakers of African American English than for speakers of Standard American English (average error 20.3 points against 11.7).
+- **The error can differ by type of task.** In the second study, simulated users made the agent look better on moderate tasks (60%, against 39.0% with people) and worse on the hardest ones (0%, against 30.8%). An overall average hides that. Part of both gaps comes from the design: the study sorted its tasks by the results of simulated runs. The simulation was also further from reality for speakers of African American English than for speakers of Standard American English (average error 20.3 points against 11.7).
 
-Compare the two kinds of user slice by slice:
+Compare the two kinds of user slice by slice. **Define the slices before you see any result:** by domain, by the number of steps that a task needs, or by a label from an expert. Do not call a task hard because the simulated run failed. We tested that with a perfect simulator and 165 tasks whose pass rates were spread evenly from 0 to 100%. With one run per task, it showed false gaps of about −33 and +33 points. With five simulated runs and three human ones, they were about −9 and +9 points.
 
 ```python
 from math import sqrt
@@ -1862,10 +1888,12 @@ def simulator_gap(people, simulated):
         (a, n), (b, m) = people[name], simulated[name]
         p, q = (a + 1) / (n + 2), (b + 1) / (m + 2)       # Agresti-Caffo: safe at 0% and 100%
         margin = 1.96 * sqrt(p * (1 - p) / (n + 2) + q * (1 - q) / (m + 2))
-        slices[name] = {"gap": b / m - a / n, "clear": abs(q - p) > margin, "share": n / everyone}
+        slices[name] = {"gap": b / m - a / n, "clear": abs(q - p) > margin, "share": n / everyone,
+                        "chance": 0.41 * margin}          # average size of a gap when there is none
     return {"slices": slices,
             "average_gap": sum(s["share"] * s["gap"] for s in slices.values()),       # errors cancel
-            "typical_gap": sum(s["share"] * abs(s["gap"]) for s in slices.values())}  # they do not
+            "typical_gap": sum(s["share"] * abs(s["gap"]) for s in slices.values()),  # they do not
+            "chance_gap": sum(s["share"] * s["chance"] for s in slices.values())}
 ```
 
 An illustration with 200 conversations of each kind per slice:
@@ -1876,18 +1904,21 @@ An illustration with 200 conversations of each kind per slice:
 | Hard tasks | 80 of 200 (40%) | 52 of 200 (26%) | −14 points |
 | **Average gap** | 50% | 50% | **0 points** |
 | **Typical gap** | | | **14 points** |
+| Chance gap | | | 4 points |
 
 The average says that the simulator is perfect. It is wrong by 14 points in both slices.
+
+Compare the typical gap with the chance gap. Chance never cancels, so even a perfect simulator shows a typical gap of about 4 points here, and about 8 points with 50 conversations per slice. The same holds for `clear`: with four slices, a perfect simulator gets at least one `clear` in almost 1 of 5 comparisons.
 
 **Before you report a score with simulated users:**
 
 1. Record the user model, its version and its prompt next to the score. A change to any of them starts a new baseline.
 2. Run the agents under at least two user models. If the order of the agents changes, do not report an order.
-3. Have people complete a smaller set that covers each domain and both easy and hard tasks. To see a 10-point gap in one slice, plan for about 200 human conversations in that slice, even if simulated runs are free. With 50, only a gap of about 20 points is likely to show.
+3. Have people complete a smaller set that covers each domain and both easy and hard tasks. To see a 10-point gap in one slice, plan for about 200 human conversations and about 2,000 simulated ones in that slice. With 200 of each, you find such a gap only half of the time. With 50 human conversations, only a gap of about 20 points is likely to show.
 4. Include the kinds of people that your product serves.
 5. Keep the simulator for what it does well: comparing two versions of your agent on every change, with the simulator fixed.
 
-**Test the grader in the same way.** On 2,160 τ²-bench episodes, an LLM judge gave the same verdict twice 98.2% of the time. It agreed with the benchmark's own database check only 56.2% of the time ([arXiv:2611.14581](https://arxiv.org/abs/2611.14581)). Of the episodes that the database check failed, the judge passed 92.3%. The database check is not the truth either: in the study with 451 people, users called 70.6% of the "failed" conversations successful. If the three disagree, read the transcripts before you choose one.
+**Test the grader in the same way.** On 2,160 τ²-bench episodes, an LLM judge (GPT-4.1-mini) gave the same verdict twice 98.2% of the time. It agreed with the benchmark's own check of the final database state and the required actions only 56.2% of the time ([arXiv:2611.14581](https://arxiv.org/abs/2611.14581)). Which one was right? Two people labelled 120 of the episodes. On whether the task was done correctly, the benchmark's check agreed with them in 81.8% of cases, this judge in 58.4%, and the best judge tested, GPT-5.6 Sol, in 73.7%. Almost every error of the small judge went one way: it passed work that the people failed. So trust a check of the final state before a judge that reads the transcript. The check is not perfect either. In the study with 451 people, users called 70.6% of the "failed" conversations successful. If the two disagree, read the transcripts.
 
 ### 2.7.6 Reasoning-Model Evaluation (CoT faithfulness + monitorability)
 
@@ -2138,7 +2169,7 @@ The cleanest worked example of "LLM judge as triage, human as final arbiter" —
 
 > Step 1's "helpful-only model variants" is no longer current practice: the Claude Opus 5.5 card reverses it — *"we have become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants"* (§2.2.1) — and now elicits dangerous-capability evals on release-variant models instead. See Module 10 for the full trade-off.
 
-2,440 transcripts, 9 human reviews. That ratio — judge breadth, human depth — is the economics of the whole field. It has a gap: reviewing only flagged transcripts does not show what the judge missed. In your own pipeline, also review a random sample of the unflagged ones. Even 0 misses in 100 still allows a miss rate of up to about 3% (95% upper bound).
+2,440 transcripts, 9 human reviews. That ratio — judge breadth, human depth — is the economics of the whole field. It has a gap: reviewing only flagged transcripts does not show what the judge missed. In your own pipeline, also review a random sample of the unflagged ones. A small sample proves little here. If you read 100 of the 2,431 unflagged transcripts and find 0 problems, up to about 3% of them can still be problems (95% upper bound). That is about 70 transcripts, against 9 that were flagged. So this sample alone cannot show that the judge catches most problems.
 
 #### Evaluation awareness, measured four ways (card §6.5.1)
 
@@ -2185,7 +2216,8 @@ Design an evaluation using Bloom's taxonomy:
 
 ### Exercise 5: Dynamic Benchmark (New)
 Take 20 items from a public benchmark and:
-- Apply the 2 reframing operations implemented in 2.7.2, then implement the other 4; those change the answer or its form, so verify every new answer
+- Apply the 2 reframing operations implemented in 2.7.2. Read every rewrite: is the original answer still right?
+- Then implement the other 4. Those change the answer or its form, so verify every new answer
 - Compare model scores on original vs reframed items
 - Report the **reframing robustness gap** (how much scores change); do not claim that a drop proves contamination
 

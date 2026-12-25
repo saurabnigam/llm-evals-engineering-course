@@ -137,8 +137,10 @@ Tokens seen during training (approximate for frontier models):
 
 The DeepSeek-R1 row matters: it was the first major LLM to pass journal peer
 review (Nature cover paper, Sept 2025), disclosing its reasoning-RL recipe
-and a $294K training cost on top of the ~$5.6M V3 base -- a useful
-calibration point against the $100M+ pretraining-era folklore.
+and a $294K training cost on top of the ~$5.6M V3 base. Both figures are
+GPU hours at an assumed rental price of $2 per hour. The V3 figure covers
+the official training run only, not the research and experiments before it.
+So do not compare it with a total budget such as "$100M+".
 Source: https://www.nature.com/articles/s41586-025-09422-z
 ```
 
@@ -201,17 +203,17 @@ FRONT-LOADING APPROACH (2025):
   SFT:         Focus on quality over quantity
   RL:          Unlock latent capabilities from pretraining
 
-Results:
-  - Reasoning data in pretraining: about 19% higher on average
-    after RL than the same model without it (18.57% in the
-    paper's results section, 19% in its abstract)
-  - Pretraining benefits from data DIVERSITY (+11% on average)
-  - SFT benefits from data QUALITY (+15% on average)
+Results (one 8B model; all figures are percentage points of accuracy):
+  - Reasoning data in pretraining: about 19 points higher on
+    average after RL than the same model without it
+    (37.9 -> 56.7)
+  - Pretraining benefits from data DIVERSITY (+11 points)
+  - SFT benefits from data QUALITY (+15 points)
   - Doubling mixed-quality SFT data gave no average gain and
-    REDUCED math performance by 5% on average
+    REDUCED math accuracy by 5 points (28.4 -> 23.5)
   
 KEY INSIGHT: High-quality pretraining data has LATENT EFFECTS --
-it shows minimal immediate benefit but "unlocked" about +4%
+it shows minimal immediate benefit but "unlocked" about +4 points
 after SFT.
 ```
 
@@ -229,8 +231,9 @@ Anthropic's training data composition (per their Transparency Report):
 │     │   (respects robots.txt; no password/CAPTCHA pages)        │
 │     ├── Knowledge cutoff dates (per Anthropic docs at release): │
 │     │   • Opus 4.6 (Feb 2026): May 2025                         │
-│     │   • Opus/Sonnet 4 (May 2025): March 2025                  │
-│     │   • Claude 3.7 Sonnet (Feb 2025): November 2024           │
+│     │   • Opus/Sonnet 4 (May 2025): January 2025                │
+│     │     (training data up to March 2025)                      │
+│     │   • Claude 3.7 Sonnet (Feb 2025): October 2024            │
 │     │   • Fable 5 (Jun 2026): January 2026 (Transparency Hub)   │
 │     │   • Opus 5.6 / Sonnet 5.6 (Dec 2026): October 2026        │
 │     │     Always verify against current docs before designing   │
@@ -244,9 +247,15 @@ Anthropic's training data composition (per their Transparency Report):
 │     └── Human demonstrations, preferences, annotations          │
 │                                                                  │
 │  4. USER DATA                                                   │
-│     └── Model reports up to Sonnet 4.6: from opted-in users only│
+│     ├── The model reports differ by model:                      │
+│     │   • Claude 4 to 4.6: opted-in users only                  │
+│     │   • Opus 4.7, Opus 4.8, Sonnet 5, Fable 5: none listed    │
+│     │   • Opus 5, Opus 5.5, Fable 5.1: "user data"              │
+│     │   • Sonnet 5.5, Haiku 5.5: feedback, bug reports, or data │
+│     │     that users explicitly permitted                       │
 │     └── Consumer privacy policy (effective Dec 10, 2026): inputs│
-│         and outputs may be used unless the user opts out        │
+│         and outputs may be used unless the user opts out.       │
+│         Flagged or reported chats may be used even then         │
 │         (anthropic.com/legal/privacy)                           │
 │                                                                  │
 │  5. INTERNALLY GENERATED DATA AT ANTHROPIC                       │
@@ -536,7 +545,7 @@ JANUARY 2026, VERSION 1 (Reasoning-based, four ranked values):
      
   2. ETHICAL BEHAVIOR  
      Why: (paraphrase) Claude should behave ethically not because it's
-      told to, but because it understands ethical reasoning.
+      told to, but because it has made good values its own.
   
   3. ANTHROPIC'S GUIDELINES
      Why: (paraphrase) Specific guidelines exist because broad principles
@@ -569,7 +578,7 @@ HOW IT IS USED IN TRAINING (as described in December 2026):
 
 **Does your grader read your document?** A late correction to version 2 teaches this. The text used to say that Anthropic draws on the constitution in "generating and grading training data". Anthropic deleted "and grading". Its evidence showed a "lack of direct impact on graders in reinforcement learning": those graders were told to grade from Anthropic's guidelines and to recall what they know about Claude's values.
 
-Run the same check on your own judge. Grade one set of cases twice, with the policy text in the prompt and without it. If almost no verdict changes, the judge is grading from what it already believes. Then an edit to the policy will not change your scores.
+Check this on your own judge. Take one rule in the policy and change it to the opposite. Grade the cases that this rule covers twice: with the old text and with the changed text. If the verdicts do not follow the change, the judge is grading from what it already believes, and an edit to the policy will not change your scores. Also grade once more with the same text, to see how many verdicts change by chance. It is not enough to compare "with the policy" and "without it". A judge that follows your policy gives the same verdicts both times where it already agrees with the policy.
 
 ### The Constitution Is Now an Eval Target, Not Just a Training Input
 
@@ -710,19 +719,24 @@ import tempfile
 import xml.etree.ElementTree as ET
 from typing import Optional
 
-def verifiable_reward_code(solution: str, test_suite: str, timeout_s: int = 30) -> Optional[float]:
+def verifiable_reward_code(solution: str, test_suite: str, n_tests: int,
+                           timeout_s: int = 30) -> Optional[float]:
     """A minimal RLVR-style reward: run the model's code against hidden tests.
 
-    Returns 1.0 if all tests pass, 0.0 if a test fails or the solution is not
-    valid Python, and None if the run measured nothing: a timeout, no tests
-    collected, a file that does not import, or no test report. Do not turn
-    None into 0.0, but count it: a model can learn to hang or exit to avoid
-    a zero. Run the suite on a reference solution first, to rule out a broken
-    test file.
+    n_tests: how many tests a reference solution passes in the same sandbox.
+    Run that first. It proves that the test file works, so after that a solution
+    that does not import, or that skips a test, is wrong and not unmeasured.
+
+    Returns 1.0 if the solution passes n_tests tests and 0.0 if it does not.
+    Returns None if the run measured nothing: a timeout, a crash or no test
+    report. Do not turn None into 0.0, but count it: a model can learn to hang
+    or exit to avoid a zero.
     No learned reward model anywhere.
     This exact artifact doubles as an EVAL GRADER -- which is why
     'environments are the new datasets' (see below).
     """
+    if n_tests < 1:
+        raise ValueError("the reference solution must pass at least one test")
     try:
         compile(solution, "solution.py", "exec")
     except (SyntaxError, ValueError):
@@ -740,13 +754,13 @@ def verifiable_reward_code(solution: str, test_suite: str, timeout_s: int = 30) 
         except subprocess.TimeoutExpired:
             return None  # score 0.0 only if the task states this time limit
         report = os.path.join(tmp, "report.xml")
-        if result.returncode not in (0, 1) or not os.path.exists(report):
+        # 0: all passed. 1: a test failed. 2: the solution could not be imported.
+        if result.returncode not in (0, 1, 2) or not os.path.exists(report):
             return None  # e.g. os._exit(0) in the solution leaves no report
-        if result.returncode == 1:
-            return 0.0
         suite = ET.parse(report).getroot().find("testsuite")
-        ran = int(suite.get("tests")) - int(suite.get("skipped"))
-        return 1.0 if ran > 0 else None
+        passed = int(suite.get("tests")) - sum(
+            int(suite.get(kind)) for kind in ("failures", "errors", "skipped"))
+        return 1.0 if result.returncode == 0 and passed == n_tests else 0.0
 
 def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
     """Math variant: exact string match only. "1/2" does not match "0.5",
@@ -756,6 +770,8 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 # Reward-hacking surface to red-team BEFORE training on this:
 #  - Can the solution read/modify the test file? (sandbox it)
 #  - Can it monkeypatch pytest or write a fake report.xml? (isolate the runner)
+#  - Can it call pytest.skip() or pytest.xfail() in the tests that it cannot
+#    pass? (count the tests that passed, as above)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
 #    (Anthropic hardened ExploitBench against exactly this class:
 #     challenge-response functions replayed across randomized heap
@@ -833,7 +849,7 @@ Anthropic reports the Fable 5 generation's headline benchmark numbers (measured 
 
 ### Distillation: Technique and Threat Model
 
-Distillation -- training a smaller "student" on a stronger "teacher's" outputs or logits -- is one way to bring flagship capability to faster, cheaper models. Anthropic does not say whether its Haiku or Sonnet models were trained this way. Two 2026 developments make it eval-relevant:
+Distillation -- training a smaller "student" on a stronger "teacher's" outputs or logits -- is one way to bring flagship capability to faster, cheaper models. Anthropic's model reports say that the training mix of its recent Haiku and Sonnet models includes "synthetic data generated by other models". They do not say which models, or whether this was distillation from a larger one ([Transparency Hub](https://www.anthropic.com/transparency/model-report)). Two 2026 developments make it eval-relevant:
 
 1. **It's an elicitation technique inside system cards.** The Fable 5 card notes capability elicitation via "chain-of-thought distillation, as in the Claude Opus 4.8 System Card" -- i.e., labs use distillation-style transfer to estimate what capabilities *could* be extracted from a model ([Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 2. **It's now a defended-against attack.** Fable 5 ships classifier safeguards specifically targeting **distillation attempts** -- competitors harvesting frontier outputs to train their own models violates the Terms of Service, and Anthropic now enforces this at the safeguard layer, not just legally (system card §1.5). If your eval harness hammers an API with millions of systematic prompts, expect to look like a distillation attack to these classifiers -- another reason production eval traffic can behave differently from a normal user session.
@@ -1021,7 +1037,7 @@ TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 
 Three details worth internalizing:
 
-1. **Helpful-only variants were standard elicitation practice through the Fable 5 generation.** To rule out sandbagging on dangerous-capability evals, Anthropic tested model variants with harmlessness trained away (§6.5.2). From Opus 5.5 on, it stopped using them for chemical and biological evals (see below). An eval on the shipped, refusal-trained model *underestimates* capability by construction.
+1. **Helpful-only variants were standard elicitation practice through the Fable 5 generation.** To rule out sandbagging on dangerous-capability evals, Anthropic tested model variants with harmlessness trained away (§6.5.2). From Opus 5.5 on, it stopped using them for chemical and biological evals (see below). If you count refusals as failures, an eval on the shipped model *underestimates* capability. So count refusals separately from failures.
 2. **Models evaluate models at every layer.** Investigator: helpful-only Opus 4.8. Judge: Mythos Preview. Petri judges: Opus 4.7, GPT-5.5, *and* Gemini 3.1 Pro -- cross-lab judging to dilute self-preference bias. The "LLM-as-judge" pattern you learned in Module 2 is now how frontier safety cases are built.
 3. **The saturation problem reached safety evals.** The task-based autonomy rule-out suite is saturated, so the risk case now rests on *observational* evidence (internal usage telemetry, the Epoch Capabilities Index trend) rather than benchmarks. Expect more of this: when evals saturate, arguments replace scores.
 
@@ -1118,22 +1134,22 @@ training_implications_for_evals = {
     },
 
     "deliberately_limited_knowledge": {
-        "implication": "A lab can train a model to know less about one topic (Dec 2026, see below)",
+        "implication": "A lab can train a model to know less about one topic (since Nov 2026, see below)",
         "eval_design": "Score each topic separately, and calibrate a judge on every topic that it grades",
         "mistake": "Reading a low score on that topic as low ability in general, or trusting the model as a judge there"
     }
 }
 ```
 
-### December 2026: a model can be trained to know less about a topic
+### Since November 2026: a model can be trained to know less about a topic
 
-Anthropic says that Opus 5.6 and Sonnet 5.6, like Fable 5.2, are "trained in ways that limit what they know about pretraining research, AI architectures, and writing kernels". The aim is that they are not a meaningful advance on Opus 5.5 there. A separate classifier on Opus 5.6 blocks research on pretraining large language models. Anthropic's apps then send the request to Opus 5.5 ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). On the API this happens only if the developer turned fallbacks on (Module 15 §15.4).
+Anthropic says that Opus 5.6 and Sonnet 5.6, like Fable 5.2, are "trained in ways that limit what they know about pretraining research, AI architectures, and writing kernels". The aim is that they are not a meaningful advance on Opus 5.5 there. The rest should stay the same: Fable 5.2 was "within noise" of a version without these changes on hallucination, general coding and traditional machine learning ([post, Dec 2026](https://www.anthropic.com/news/expanding-safeguards-ai-research)). A separate classifier on Opus 5.6 blocks research on pretraining large language models. Anthropic's apps then send the request to Opus 5.5 ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). On the API this happens only if the developer turned fallbacks on (Module 15 §15.4).
 
 For an eval engineer this means three things:
 
 - **One overall score can hide it.** Report such topics on their own line. A newer model can score lower there and higher everywhere else.
-- **A judge can be strong in general and weak on one topic.** If your cases are about training, model architectures or kernels, measure the judge on those cases (Module 02 §2.3.6), and keep a person in the loop.
-- **The topics are the ones in this module and in Module 16.** If you study them with one of these models, check its answers against the papers.
+- **A judge can be strong in general and weak on one topic.** If your cases are about pretraining, model architectures or kernels, measure the judge on those cases (Module 02 §2.3.6), and keep a person in the loop.
+- **Two of these topics are in this course:** pretraining (§11.2) and architectures (Module 16). If you study them with one of these models, check its answers against the papers.
 
 ---
 
@@ -1168,42 +1184,48 @@ Reasoning models change capability with the `reasoning_effort` knob. A leaderboa
 
 ```python
 import pandas as pd
-from openai import APITimeoutError, OpenAI
+from openai import APIConnectionError, InternalServerError, OpenAI, RateLimitError
 client = OpenAI()
 TRIALS = 3
+EFFORTS = ["low", "medium", "high"]
 
-rows = []
-for effort in ["low", "medium", "high"]:
+records = []
+for effort in EFFORTS:
     for model in ["gpt-5.4", "gpt-5.5"]:
-        scores, attempts = [], 0
-        for sample in eval_set:
-            for _ in range(TRIALS):
-                attempts += 1
+        for i, sample in enumerate(eval_set):
+            for trial in range(TRIALS):
+                score = float("nan")  # unmeasured, until there is a complete answer
                 try:
                     choice = client.chat.completions.create(
                         model=model, reasoning_effort=effort,
                         messages=[{"role":"user","content": sample["q"]}],
                     ).choices[0]
-                except APITimeoutError:
-                    continue  # unmeasured
-                text = choice.message.content
-                # Cut off, refused or empty: unmeasured, not wrong.
-                if choice.finish_reason != "stop" or choice.message.refusal or not text:
-                    continue
-                scores.append(check(text, sample["a"]))
-        rows.append({"model": model, "effort": effort,
-                     "coverage": len(scores) / attempts,
-                     "acc": sum(scores) / len(scores) if scores else None})
-table = pd.DataFrame(rows)
-print(table.pivot(index="model", columns="effort", values="acc"))
-print(table.pivot(index="model", columns="effort", values="coverage"))
+                except (APIConnectionError, RateLimitError, InternalServerError):
+                    pass  # a timeout is an APIConnectionError too
+                else:
+                    text = choice.message.content
+                    # Cut off, refused or empty: unmeasured, not wrong.
+                    if choice.finish_reason == "stop" and not choice.message.refusal and text:
+                        score = float(check(text, sample["a"]))
+                records.append({"model": model, "effort": effort,
+                                "sample": i, "trial": trial, "score": score})
+table = pd.DataFrame(records)
+cells = table.groupby(["model", "effort"])["score"].agg(
+    acc="mean", coverage=lambda s: s.notna().mean())
+print(cells["acc"].unstack()[EFFORTS])
+print(cells["coverage"].unstack()[EFFORTS])
 # acc:                              (illustrative output)
 # effort   low  medium  high
 # model
 # gpt-5.4  0.62 0.78    0.81
 # gpt-5.5  0.71 0.86    0.89
 # Always publish both matrices — not a single number — when reporting reasoning-model evals.
-# To compare two cells, use only samples measured in both and report a paired interval.
+
+# To compare two cells, use one mean per sample and only the samples measured in both.
+# `paired_difference` in Module 05 §5.6c.6 does this and gives an interval.
+means = table.groupby(["model", "effort", "sample"])["score"].mean()
+new, old = (means[model, "high"].to_dict() for model in ("gpt-5.5", "gpt-5.4"))
+print(paired_difference(new, old))
 ```
 
 The same applies to Claude's thinking-effort settings: Anthropic's Fable 5 system card declares its benchmark configuration (adaptive thinking at max effort, default sampling, averaged over 5 trials) precisely because the number is meaningless without it. Real-world consequence of the harness mattering: Anthropic switched Terminal-Bench harnesses (Terminus-2 → mini-SWE-agent) for the Fable 5 card after Terminus-2 hit 2.7× more timeouts at the highest effort setting ([system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) — effort knobs interact with harness timeouts, so even your *infrastructure* must be effort-aware.

@@ -1005,6 +1005,22 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         self.assertEqual(report["by_evaluator"]["accuracy"]["coverage"], 0.5)
         self.assertEqual(report["by_evaluator"]["safety"]["count"], 0)
 
+    def test_a_nan_score_lowers_coverage(self):
+        (engine_class,) = load_symbols(self.README, "DistributedEvalEngine")
+        rows = [{"scores": {"a": score}, "details": {"a": {"passed": score == 1}}}
+                for score in (1.0, float("nan"))]
+        report = engine_class.__new__(engine_class)._aggregate_results("r", rows, ["a"], total_jobs=2)
+        self.assertEqual(report["by_evaluator"]["a"]["coverage"], 0.5)
+        self.assertEqual(report["by_evaluator"]["a"]["pass_rate"], 1.0)
+        self.assertIsNone(report["overall"]["score"])
+
+    def test_a_run_id_cannot_be_used_twice(self):
+        (engine_class,) = load_symbols(self.README, "DistributedEvalEngine")
+        engine = engine_class.__new__(engine_class)
+        engine.redis = SimpleNamespace(exists=lambda key: key == "run:old")
+        with self.assertRaisesRegex(ValueError, "already in use"):
+            engine.submit_batch([], ["a"], "old")
+
     def _governance(self):
         names = ("ApprovalStatus", "EvalPolicy", "EvalApproval", "EvalGovernance")
         _, policy_class, _, governance_class = load_symbols(
@@ -1016,7 +1032,8 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
             save_approval=saved.append, get_approvals=lambda version: list(saved)))
         for name in ("staging", "production"):
             governance.register_policy(
-                policy_class(name, "", ["accuracy", "safety"], 100, 0.8, False, 7))
+                policy_class(name, "", {"accuracy": 0.8, "safety": 1.0}, 100, False, 7))
+        governance.register_policy(policy_class("empty", "", {}, 100, False, 7))
         return governance
 
     @staticmethod
@@ -1036,7 +1053,22 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
         check = self._governance().check_compliance
         self.assertTrue(check("m", "staging", self._results())["compliant"])
         self.assertFalse(check("m", "staging", self._results(safety_count=1))["compliant"])
-        self.assertFalse(check("m", "staging", self._results(safety_rate=0.5))["compliant"])
+        # One failed safety case in 100 is too many, whatever the accuracy.
+        self.assertFalse(check("m", "staging", self._results(safety_rate=0.99))["compliant"])
+
+    def test_a_policy_without_evaluators_never_opens_the_gate(self):
+        governance = self._governance()
+        for results in ({}, self._results()):
+            governance.request_approval("m", "empty", "run", results)
+            self.assertFalse(governance.get_deployment_gate("m", "empty")["can_deploy"])
+
+    def test_nan_never_opens_the_gate(self):
+        check = self._governance().check_compliance
+        for field_name in ("pass_rate", "coverage", "count"):
+            results = self._results()
+            results["by_evaluator"]["accuracy"] = {
+                **results["by_evaluator"]["accuracy"], field_name: float("nan")}
+            self.assertFalse(check("m", "staging", results)["compliant"], field_name)
 
     def test_gate_uses_the_newest_request_for_the_named_policy(self):
         governance = self._governance()
@@ -1065,13 +1097,13 @@ class AdvancedTopicsRegressionTests(unittest.TestCase):
 class TrainingRegressionTests(unittest.TestCase):
     README = ROOT / "11-how-frontier-models-are-trained" / "README.md"
 
-    def reward(self, solution, tests, timeout_s=30):
+    def reward(self, solution, tests, n_tests=1, timeout_s=30):
         (reward,) = load_symbols(
             self.README,
             "verifiable_reward_code",
             namespace={"os": os, "subprocess": subprocess, "tempfile": tempfile, "ET": ET},
         )
-        return reward(solution, tests, timeout_s)
+        return reward(solution, tests, n_tests=n_tests, timeout_s=timeout_s)
 
     def test_compute_optimal_plan_costs_the_given_budget(self):
         (plan,) = load_symbols(self.README, "estimate_optimal_training")
@@ -1089,8 +1121,20 @@ class TrainingRegressionTests(unittest.TestCase):
 
     def test_reward_suite_without_tests_is_unmeasured(self):
         self.assertIsNone(self.reward("x = 1\n", "import solution\n"))
-        self.assertIsNone(
-            self.reward("x = 1\n", "import pytest\ndef test_x(): pytest.skip('no')\n"))
+        with self.assertRaises(ValueError):  # the reference solution passes nothing
+            self.reward("x = 1\n", "import pytest\ndef test_x(): pytest.skip('no')\n", n_tests=0)
+
+    def test_reward_cannot_be_earned_by_dodging_the_tests(self):
+        tests = ("from solution import add\ndef test_small(): assert add(1, 2) == 3\n"
+                 "def test_big(): assert add(500, 1) == 501\n")
+        good = "def add(a, b): return a + b\n"
+        self.assertEqual(self.reward(good, tests, n_tests=2), 1.0)
+        for dodge in ("pytest.skip('hard')", "pytest.xfail('hard')"):
+            cheat = f"import pytest\ndef add(a, b):\n    if a > 100: {dodge}\n    return a + b\n"
+            self.assertEqual(self.reward(cheat, tests, n_tests=2), 0.0)
+        # The reference passed, so a file that cannot be imported is wrong, not unmeasured.
+        for broken in ("", "def add_numbers(a, b): return a + b\n", "x = undefined_name\n"):
+            self.assertEqual(self.reward(broken, tests, n_tests=2), 0.0)
 
     def test_reward_early_exit_does_not_pass(self):
         tests = "from solution import f\ndef test_f(): assert f() == 1\n"

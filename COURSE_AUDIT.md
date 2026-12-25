@@ -145,8 +145,9 @@ Standard: the six-point rubric above. This audit and its corrections were made b
 2. **Check each finding again before changing anything.** A finding that did not hold was rejected and the reason recorded.
 3. **Write a test for the corrected behavior.** Each test takes the code from the Markdown file and runs it. A test counts only if it fails on the November edition.
 4. **Check new claims against the primary source**: the paper, the vendor's documentation or the package itself.
+5. **Review the new edition itself.** Nine reviewers got the changes, but not the reasons for them. They compared the claims with the sources, ran the code on bad input and simulated the statistics. The reviewers were also Claude, so this is a second look and not an independent one.
 
-### Result
+### Result of the first pass
 
 There were 436 findings: 354 defects, 69 stale facts and 13 broken references. 429 were corrected, 3 were rejected and 4 are open.
 
@@ -176,9 +177,30 @@ The four open findings:
 - Module 10, the status of one OpenAI model id. OpenAI's pages could not be opened. The text does not call the model current.
 - Module 13, one older Claude model id in an example. The model is still Active, so the code works.
 
+### Result of the second review
+
+Six of the nine reviewers have finished. They reported 233 findings: 25 serious, 113 moderate and 95 small. All were corrected.
+
+Many of these errors were not in the November edition. The first draft of this edition added them while it corrected others. The ones that could have changed a decision:
+
+| Where | What the first draft did | What it does now |
+|---|---|---|
+| 10 deployment gate | It approved every model if the policy named no evaluator | An empty policy is a violation, and each evaluator has its own minimum |
+| 07 release gate and runner | One NaN score, or a scorer that returns several values, could pass a version that failed every case | Such a score is unmeasured, and the run stops |
+| 07 `compare_means` | It said "cannot tell" when every case went from right to wrong | It reports a regression |
+| 08 Case Study 12, SQL grader | It passed any query if the folder with the test data was empty. A typo in a planted mistake counted as a caught mistake | An empty folder gives "unmeasured". A planted query that does not run stops the check |
+| 02 `ppi_rate` | It crashed for a judge that is almost always right | The variance is now computed from the differences between human and judge labels, so it cannot be negative. The interval holds the true rate in 94% of simulated runs |
+| 05 paired comparison, 06 share of spend | A missing or NaN result was read as "no difference" or as "no" | It lowers coverage or widens the interval |
+| 06 replay | It called a replay "not faithful" when there were only too few cases | It answers "faithfulness unknown", and the text says how many cases to plan |
+| 15 cheaper effort level | Missing answers were dropped before the comparison | The cheaper level must also hold if every missing answer is counted as wrong |
+
+The general lesson: a correction is new code. Test it against the same failure that it is meant to prevent.
+
 ### The defect that appeared most often
 
-Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for it: the case is *unmeasured*, it lowers coverage, and low coverage stops a release.
+Many examples gave a result to a case that had none. A refusal, a timeout, a crash, a cut-off reply or an unreadable verdict became a pass, a fail, a zero or a neutral 0.5. The course now has one rule for it: the case is *unmeasured*, it lowers coverage, and low coverage stops a release. Two rules were added after the second review. Harm that already happened counts as a failure even if the run was cut off later. Before you act on a PASS, count every missing case against the new version and check that it still passes.
+
+NaN is the most common way to break the rule in code. Every comparison with NaN is false, so `if score < minimum: stop` lets it through. The course now writes `if not score >= minimum: stop`.
 
 ### Decisions
 
@@ -214,5 +236,6 @@ Many examples gave a result to a case that had none. A refusal, a timeout, a cra
 
 ### Verification evidence
 
-- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 165 tests pass with only `pytest`, `numpy` and `scipy` installed.
-- All 71 tests in `test_course_regressions.py` fail on the November edition.
+- `pytest test_course_examples.py test_course_regressions.py 14-loop-engineering/test_examples.py`: 253 tests. With only `pytest`, `numpy` and `scipy` installed, one is skipped because it needs `pandas`, and all others pass.
+- All 80 tests in `test_course_regressions.py` fail on the November edition.
+- Known answers in the statistics tests come from a second method: brute force, `scipy`, `statsmodels`, published code or a calculation by hand.
