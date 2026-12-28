@@ -337,6 +337,8 @@ class ImplicitFeedbackTracker:
         return mapping.get(event_type)
 ```
 
+**"Nobody objected" is not a label (Dec 2026).** When an agent does the work, its user often does not know which decisions it took. OpenAI studied sessions of its own researchers in October and November. The researchers objected to about 6% of the agent's consequential decisions. But the agent had named just under half of these decisions in its final answer ([Dec 18, 2026](https://openai.com/index/human-oversight-of-ai-research/)). So silence can mean that a decision was good, or that nobody saw it. In a quiz about their own recent sessions, 94 researchers were unsure 43% of the time. They got 45% of the questions that they tried right, with three options per question. Two things to do. Log each consequential decision, with a flag that says if the final answer named it, and read silence as agreement only where it did. And wait: 35% of the objections came more than six hours later. Limits: one company, and a model found and sorted the decisions.
+
 ### 6.2.3 Comparative Feedback
 
 Feedback that compares multiple outputs.
@@ -1605,7 +1607,7 @@ async def promote(trace_id: str, project_id: str, human_label: dict):
 
 ## 6.6d Replay: Test the New Version on Old Requests
 
-*Covers:* running a new version on requests that production has already handled. *Catches:* regressions on real inputs that nobody thought to write a case for, and a test setup that does not behave like production. *Decision enabled:* whether a change may go to a small share of live traffic. *Evidence status:* common practice, with little published proof. Anthropic says its alignment evaluations include "replaying episodes from real internal traffic" ([Dec 21, 2026](https://www.anthropic.com/research/aligning-claude)). One customer in the [Opus 5.6 launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) "replayed nine past production investigations" to compare it with Opus 5.5. Nine cases are an anecdote, not a measurement. We found no controlled study that we could check.
+*Covers:* running a new version on requests that production has already handled. *Catches:* regressions on real inputs that nobody thought to write a case for, and a test setup that does not behave like production. *Decision enabled:* whether a change may go to a small share of live traffic. *Evidence status:* one large test by OpenAI on its own models, described below, and reports from practice: Anthropic says its alignment evaluations include "replaying episodes from real internal traffic" ([Dec 21, 2026](https://www.anthropic.com/research/aligning-claude)). We found no independent test.
 
 A golden set holds the cases you thought of. Replay uses the requests that really arrived. It has one problem that a golden set does not have: **the old version shaped the past.** Choose the replay by what your system does:
 
@@ -1615,6 +1617,23 @@ A golden set holds the cases you thought of. Replay uses the requests that reall
 | Chat | Only the next reply, after the logged history | What happens later. The logged user replied to the old answer, not to the new one |
 | Agent with read-only tools | The task, with the logged tool results | Anything after a call that production never made |
 | Agent that changes things | The task, in a sandbox restored to the state before the request | Little, but it is the most expensive option (Module 05 §5.6c.5) |
+| Agent whose tools you cannot rebuild | The task, with a second model that writes the tool results (see below) | Whether the answer is right, because the tool results are invented |
+
+### How well does a replay predict production? (July 2026)
+
+OpenAI took ChatGPT conversations without personal identifiers, removed the last reply, and let the next model write it. From that it predicted how often 20 kinds of undesired behavior would occur after the release. For GPT-5.4 it wrote the predictions down before the release ([paper](https://arxiv.org/abs/2607.07184), [blog post](https://openai.com/index/deployment-simulation/)).
+
+| Question | Result |
+|---|---|
+| How far off is a predicted rate? | By a factor of 1.5 at the median, over all releases tested. For GPT-5.4 the worst was 21: predicted 1.7 per 100,000, real 35.2 |
+| Does it find the direction of a large change? | In 12 of 13 cases. A set of difficult prompts found 7 of 13 |
+| Is it better than "the rate stays as it is"? | Only where the rate changed by a factor of 1.5 or more: closer in 8 of 11 kinds. For the others, in 3 of 9. The registered test showed no advantage overall (p = 0.66). The blog post reports only the first group |
+| Where do the largest errors come from? | From a replay environment that differs from production. Without that, the largest error would have been about 2.5x |
+| What can it not see? | Behavior rarer than about 1 in 200,000 messages |
+
+Copy three things. **Keep "nothing changes" as the baseline.** A replay that does not beat it is not worth its cost. **Write the prediction down before the release,** and compare it with the live rate afterwards. **Measure your environment on its own:** replay the old version on its own traffic. The gap to its live result is the error of your setup, not of the new version. Limits: one company and its own models. The data is private, so nobody outside can repeat the test.
+
+**When you cannot rebuild the tools, a model can write their results.** OpenAI replayed about 120,000 coding sessions of its own staff this way. The second model could see the original session, run commands in a copy of the repository from that time, look up recorded calls with their results, and read network services without writing to them. A judge then saw one real and one simulated run and had to pick the real one. It picked the simulated one in 11.6% of the pairs without these aids, in 44.1% with the session and the repository, and in 49.5% with all four. 50% is chance. Two limits. Judge and simulator were the same model, and their prompts were tuned against each other. And an invented result can be wrong. So use this to test behavior, such as "does the agent ask before it deletes?", and not to grade facts.
 
 ### Five rules
 
@@ -1680,7 +1699,7 @@ def replay_decision(cases, margin, min_coverage=0.95):
 
 Grade the logged answers again with the same grader that you use for the replays. Old live scores from another judge or rubric are not comparable.
 
-`RecordedTools` raises an error when the agent makes a call that production never made. Stop that case and record `None`. Do not pass the error to the agent, because it would react to a failure that never happened. But first read the call. If it would have refunded the wrong customer, the case is a failure, not a missing result. Look for repeated actions yourself, such as two refunds for one order. `RecordedTools` answers a repeated call with the last recorded result and does not complain. If many cases stop this way, the new version works differently from the old one. Then you need the sandbox, not a recording.
+`RecordedTools` raises an error when the agent makes a call that production never made. Stop that case and record `None`. Do not pass the error to the agent, because it would react to a failure that never happened. But first read the call. If it would have refunded the wrong customer, the case is a failure, not a missing result. Look for repeated actions yourself, such as two refunds for one order. `RecordedTools` answers a repeated call with the last recorded result and does not complain. If many cases stop this way, the new version works differently from the old one. Then you need a sandbox or simulated tools, not a recording.
 
 | Answer | What it means | Next step |
 |---|---|---|

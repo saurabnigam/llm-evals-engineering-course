@@ -378,9 +378,10 @@ CursorBench 4.0, Opus 5.5 scores 57.8% at `max`, 56.0% at `xhigh`/`high`, and
 52.5% at `medium` — a 5.3-point spread across the effort dial alone, on the
 same model. On Terminal-Bench 4.0 (66 tasks, 330 trials), it scores 66.36% at
 `xhigh` versus 64.8% at `max` — a *drop*, but "within noise". The card gives a
-standard error of ±2.6 points, "treating trials as independent". Five trials of
-one task are not independent, so the true error is larger (§15.2). Four lessons
-follow:
+standard error of ±2.6 points, "treating trials as independent". For these same
+66 tasks that is an upper limit. For other tasks of this kind the error is larger,
+because five trials of one task often succeed or fail together (Module 05 §5.6c.6,
+"Cluster the errors"). Four lessons follow:
 
 1. **Effort moves scores** by more than many single-digit "model upgrade" deltas — a harness that doesn't pin and log effort can't tell a real capability change from an effort-default change. The same thing happened again on December 21, 2026: Sonnet 5.5 defaults to `high`, and Sonnet 5.6 defaults to `medium`.
 2. **`max` is not automatically best.** On Terminal-Bench 4.0, `max` scored no higher than `xhigh` (the 1.6-point gap is within noise) while spending more; treat `max` as one point on the cost–quality frontier, not the ceiling.
@@ -568,6 +569,34 @@ def two_reports(rows: list[dict]) -> dict:
 
 For the requested model, a case that fell back is unmeasured, because that model
 declined it. Its coverage drops, and that drop is worth reporting.
+
+**An attacker can cause the fallback on purpose (Nov and Dec 2026).** An agent that
+reads web pages or files also reads what an attacker wrote there. If that text looks
+like hacking, the classifier stops the request, and an older model reads the same
+text. Anthropic measured this on coding agents with an adaptive attacker: 40
+scenarios, 200 attempts each, without the extra probes for injections.
+
+| Requested model | Requests that Opus 4.8 answered | Successful attacks, all requests | Successful attacks, answers of Opus 4.8 | Successful attacks, answers of the requested model |
+|---|---|---|---|---|
+| Fable 5.2 ([card, p. 87](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card)) | 99.46% | 89.82% | 90.31% | 0 of 43 |
+| Opus 5.5 ([card, p. 87–88](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)) | 64% | 54.61% | 85.73% | 0 of 2,872 |
+
+With probes, the totals fall to 28.16% and 11.13%. For Opus 5.6, the card says that
+attackers "were able to induce fallbacks more than 99.5% of the time and achieve
+attack success rates approaching those on the fallback model" ([p. 90](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)).
+Two limits. The attacker trained on the same scenarios, which a real one usually
+cannot do. And the effect is not general: in another test of Sonnet 5.5, attacks
+succeeded in 1 of 777 attempts with a fallback and in 18 of 6,347 without one
+([card, p. 50](https://www.anthropic.com/claude-sonnet-5-5-system-card)).
+
+If your agent reads text from strangers and has a fallback:
+
+1. **Attack the whole route.** Run the injection suite with the product's own `fallbacks` setting. Group the results by the model that `who_answered` returns.
+2. **Attack each fallback model directly.** A determined attacker gets close to that rate.
+3. **Choose the fallback yourself.** Instead of `"default"` you can list up to three models. For Opus 5.6 the [permitted ones](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) are Opus 5.5, Opus 5 and Opus 4.8. Take one that passes your own suite, or none.
+4. **Let a person approve what a fallback answer wants to do.** If `fell_back` is true, do not run tool calls with side effects automatically.
+
+Points 3 and 4 are our advice. We found no published test of them.
 
 **Repeated trials have a trap.** After a fallback, later requests that set
 `fallbacks` and start with the same system prompt, tools and messages can go

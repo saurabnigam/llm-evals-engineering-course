@@ -11,7 +11,7 @@ import asyncio
 from collections import Counter, defaultdict
 from contextlib import closing, redirect_stdout
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from difflib import SequenceMatcher
 from enum import Enum
@@ -7412,6 +7412,150 @@ class ResearchExperimentStatisticsTests(unittest.TestCase):
     def test_runs_of_one_item_are_not_counted_as_items(self):
         with self.assertRaisesRegex(ValueError, "twice"):
             self.analyze([1, 0, 1, 1], [0, 0, 1, 0], ids_b=[0, 1, 1, 2])
+
+
+class AnswerReportExampleTests(unittest.TestCase):
+    """Module 02, section 2.7.4: score a system that may say "I don't know"."""
+
+    README = ROOT / "02-evaluation-methods" / "README.md"
+
+    def report(self, cases, wrong_costs):
+        (function,) = load_symbols(self.README, "answer_report",
+                                   namespace={"Counter": Counter, "isfinite": isfinite})
+        return function(cases, wrong_costs)
+
+    def test_the_printed_result_in_the_text_is_the_result_of_the_code(self):
+        (block,) = [b for b in python_blocks(self.README) if "def answer_report" in b]
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            exec(compile(block, "answer_report", "exec"), {})
+        expected = [line[2:] for line in block.splitlines() if line.startswith(("# old {", "# new {"))]
+        self.assertEqual(len(expected), 2)
+        self.assertEqual(printed.getvalue().splitlines(), expected)
+
+    def test_the_price_of_a_wrong_answer_decides_which_model_leads(self):
+        # Right, wrong and abstained answers of two models in 1,000 questions (the table in the text).
+        first = [(True, "right")] * 692 + [(True, "wrong")] * 198 + [(True, "abstained")] * 110
+        second = [(True, "right")] * 752 + [(True, "wrong")] * 228 + [(True, "abstained")] * 20
+        for costs, want_first, want_second in ((0, 692, 752), (1, 494, 524), (2, 296, 296), (3, 98, 68)):
+            self.assertAlmostEqual(self.report(first, costs)["score"], want_first / 1000)
+            self.assertAlmostEqual(self.report(second, costs)["score"], want_second / 1000)
+        self.assertAlmostEqual(self.report(first, 1)["right_if_answered"], 692 / 890)
+        self.assertAlmostEqual(self.report(second, 1)["needless_abstentions"], 0.02)
+
+    def test_answers_without_a_verdict_lower_only_the_coverage(self):
+        judged = ([(True, "right")] * 5 + [(True, "wrong")] * 2 + [(True, "abstained")]
+                  + [(False, "wrong")] + [(False, "abstained")] * 3)
+        full = self.report(judged, 2)
+        self.assertEqual((full["coverage"], full["right"], full["needless_abstentions"], full["made_up"]),
+                         (1.0, 5 / 8, 1 / 8, 1 / 4))
+        self.assertAlmostEqual(full["score"], (5 - 2 * 3) / 12)
+        partly = self.report(judged + [(True, None)] * 3 + [(False, None)], 2)
+        self.assertEqual(partly.pop("coverage"), 0.75)
+        full.pop("coverage")
+        self.assertEqual(partly, full)
+
+    def test_what_was_not_measured_is_none_and_not_zero(self):
+        nothing = self.report([(True, None), (False, None)], 1)
+        self.assertEqual(nothing.pop("coverage"), 0.0)
+        self.assertEqual(set(nothing.values()), {None})
+        self.assertEqual(set(self.report([], 1).values()), {None})
+        only_answerable = self.report([(True, "abstained")] * 4, 1)
+        self.assertEqual((only_answerable["made_up"], only_answerable["right_if_answered"]), (None, None))
+        self.assertEqual((only_answerable["right"], only_answerable["needless_abstentions"]), (0.0, 1.0))
+
+    def test_impossible_labels_and_prices_are_refused(self):
+        for case in ((False, "right"), (True, "refused"), (True, "Right"), (None, "wrong"), ("yes", "right")):
+            with self.assertRaises(ValueError, msg=case):
+                self.report([(True, "right"), case], 1)
+        for costs in (-1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError, msg=costs):
+                self.report([(True, "right")], costs)
+
+
+class JudgeRetirementExampleTests(unittest.TestCase):
+    """Module 07, section 7.3.4: act before the vendor shuts a pinned judge down."""
+
+    README = ROOT / "07-cicd-integration" / "README.md"
+    TODAY = date(2026, 12, 28)
+
+    @staticmethod
+    def claude(name, lifecycle, retires_at=None):
+        return SimpleNamespace(id=name, lifecycle=lifecycle, retires_at=retires_at,
+                               model_fields_set={"id", "lifecycle", "retires_at"})
+
+    @staticmethod
+    def openai(name, **fields):
+        return SimpleNamespace(id=name, model_fields_set={"id", *fields}, **fields)
+
+    def test_a_judge_is_named_as_soon_as_it_needs_a_successor(self):
+        (retiring,) = load_symbols(self.README, "retiring", namespace={"date": date})
+        due = retiring([
+            self.claude("c-active", "active"),
+            self.claude("c-deprecated", "deprecated", "2027-06-30T00:00:00Z"),       # far away, but act now
+            self.claude("c-without-date", "deprecated"),
+            self.claude("c-retired", "retired", "2026-08-05T00:00:00Z"),
+            self.openai("g-no-date-announced", shutdown_date=None),
+            self.openai("g-field-missing"),
+            self.openai("g-day-90", shutdown_date="2027-03-28"),
+            self.openai("g-day-91", shutdown_date="2027-03-29"),
+            self.openai("g-past", shutdown_date="2026-10-23"),
+        ], self.TODAY)
+        self.assertEqual(sorted(due), ["c-deprecated", "c-retired", "c-without-date",
+                                       "g-day-90", "g-field-missing", "g-past"])
+        self.assertIn("2027-06-30", due["c-deprecated"])
+        self.assertIn("2027-03-28", due["g-day-90"])
+        self.assertIn("read the deprecations page", due["g-field-missing"])
+
+    def exit_code(self, *names):
+        """Run the script with stand-ins for the two API clients. sys.exit(0) means: all is well."""
+        replies = {"claude-a": self.claude("claude-a", "active"),
+                   "claude-b": self.claude("claude-b", "deprecated", "2027-01-31T00:00:00Z"),
+                   "gpt-a": self.openai("gpt-a", shutdown_date=None),
+                   "gpt-b": self.openai("gpt-b", shutdown_date="2000-01-01")}
+
+        def vendor(prefix):
+            def retrieve(name):
+                self.assertTrue(name.startswith(prefix), name)       # each id goes to its own vendor
+                return replies[name]                                 # an unknown id raises, as in the API
+            return lambda: SimpleNamespace(models=SimpleNamespace(retrieve=retrieve))
+
+        modules = {"anthropic": SimpleNamespace(Anthropic=vendor("claude")),
+                   "openai": SimpleNamespace(OpenAI=vendor("gpt"))}
+        (block,) = [b for b in python_blocks(self.README) if "def retiring" in b]
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(sys, "argv", ["script", *names]):
+            with self.assertRaises(SystemExit) as stopped:
+                exec(compile(block, "judge_retirement.py", "exec"), {"__name__": "__main__"})
+        return stopped.exception.code
+
+    def test_the_nightly_job_fails_only_when_a_judge_is_due(self):
+        self.assertEqual(self.exit_code("claude-a", "gpt-a"), 0)
+        message = self.exit_code("claude-a", "claude-b", "gpt-a", "gpt-b")
+        self.assertEqual(len(message.splitlines()), 2)
+        self.assertIn("claude-b: deprecated, retires at 2027-01-31", message)
+        self.assertIn("gpt-b: shuts down on 2000-01-01", message)
+
+    def test_a_job_that_checks_nothing_does_not_pass(self):
+        self.assertIn("Nothing was checked", self.exit_code())
+        with self.assertRaises(KeyError):
+            self.exit_code("gpt-unknown")
+
+
+class BackgroundWindowCostTests(unittest.TestCase):
+    """Module 05, section 5.6c.4: the three costs in the table for agent rollouts."""
+
+    def test_the_table_follows_from_the_list_prices(self):
+        text = (ROOT / "05-scaling" / "README.md").read_text(encoding="utf-8")
+        turns, new, out = 20, 2_000, 500
+        read, write, output = 0.10, 2.00 * 1.25, 10.00                # $ per million tokens
+        earlier = new * turns * (turns - 1) // 2                      # tokens of earlier turns, sent again
+        found = (earlier * read + turns * new * write + turns * out * output) / 1e6
+        lost = ((earlier + turns * new) * write + turns * out * output) / 1e6
+        for row, cost in (("Standard, every turn finds its cache entry", found),
+                          ("8-hour window, every turn finds it", 0.6 * found),
+                          ("8-hour window, no turn finds it", 0.6 * lost)):
+            self.assertIn(f"| {row} | ${cost:.2f} |", text)
+        self.assertAlmostEqual(0.6 * lost / found, 2.9, places=1)     # "almost three times as much"
 
 
 if __name__ == "__main__":

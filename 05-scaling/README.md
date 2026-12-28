@@ -1506,6 +1506,16 @@ Rules the batch lane imposes on the ledger:
 
 OpenAI's batch endpoint has the same 50% discount and takes up to 50,000 requests or 200 MB per batch. Its jobs do not count toward the standard rate limits of a model, but they share one queue limit with background requests that use a 2-hour or 8-hour window ([batch guide](https://developers.openai.com/api/docs/guides/batch)). Gemini's is 50% of standard cost with a 24-hour target turnaround ([Gemini batch](https://aistudio.google.com/docs/batch-api)). The lane design is the same on all three. The limits differ, so keep them in config.
 
+**OpenAI also discounts agent rollouts. Check your cache before you count the discount (November 2026).** A rollout with many turns cannot use a batch endpoint, but it can use OpenAI's background requests. With a 2-hour window the tokens cost 30% less than Standard, with an 8-hour window 40% less, and the follow-up requests of a rollout get the discount too ([background guide](https://developers.openai.com/api/docs/guides/background), public beta for five models). The window is a target for the first response only. If a later turn waits longer than its cache entry lives, you pay again to write the whole conversation into the cache. An entry lives for at least 30 minutes by default ([caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)). Our calculation for one rollout with GPT-6.2 Sol at list prices, with 20 turns, and 2,000 new input tokens and 500 output tokens in each:
+
+| One rollout | Cost |
+|---|---:|
+| Standard, every turn finds its cache entry | $0.24 |
+| 8-hour window, every turn finds it | $0.14 |
+| 8-hour window, no turn finds it | $0.69 |
+
+So the same setting can save 40% or cost almost three times as much. Run 20 rollouts both ways, and compare the cost per rollout and `cached_tokens` in `usage` before you move a suite. These requests share a rate limit with your batch jobs.
+
 ### 5.6c.5 The sandbox lane: agent rollouts
 
 A judge call is a function. An agent rollout is a process: it needs a filesystem, tools, a time limit, and a clean start. Each cell gets its own sandbox, destroyed afterwards.
@@ -1796,6 +1806,8 @@ Escalate 40%   $3.50 + 0.40 × $140 = $59.50
 ```
 
 Making the screen free saves $3.50. Moving the escalation rate from 20% to 10% saves $14. Spend your tuning effort on the acceptance boundary, learned on held-out human labels as 5.6b Example 1 requires.
+
+**A screen that returns a probability (October 2026).** An acceptance boundary needs a number that you can cut. OpenAI's Decisions API returns one for each yes/no question: "an estimate from 0 to 1 that the condition is true" ([guide](https://developers.openai.com/api/docs/guides/decisions)). One request takes up to 400 questions about the same output, so ask one for each criterion. Then choose two limits on your held-out human labels. Accept above the upper limit, reject below the lower one, and send the rest to the arbiter. Now you set the escalation rate yourself, and the labels show how many errors each limit lets through. Know three limits first. OpenAI gives no calibration data, so use the number only to sort the cases until your own labels confirm it. The only model is `gpt-6-luna`. The answer has no reason and no quote, so keep a text judge where a person must check the verdict.
 
 **Five things the table hides.**
 

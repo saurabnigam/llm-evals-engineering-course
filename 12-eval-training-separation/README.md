@@ -402,6 +402,7 @@ Epoch AI reviews public benchmarks against a [written rubric](https://epoch.ai/d
 |---|---|---|
 | SWE-bench Verified | [Flawed](https://epoch.ai/benchmarks/swe-bench-verified/review), Sep 3 | OpenAI's audit: at least 16.4% of the tasks reject correct patches, and models saw some of the answers in training |
 | SWE-Bench Pro | [Flawed](https://epoch.ai/benchmarks/swe-bench-pro/review), Sep 1 | OpenAI's audit estimates that 30% of the tasks are broken |
+| DeepSWE v1.1 | [Flawed](https://epoch.ai/benchmarks/deepswe/review), Sep 7 | Correct work fails in at least 23 of 113 tasks, mostly because the agent had touched the tests (see "Two faults" below) |
 | Terminal-Bench 4.0.0 | [Flawed](https://epoch.ai/benchmarks/terminal-bench-4/review), Sep 4 | 30 of 66 tasks have published scoring defects. In one of them, a program passes all 60 tests by writing the success signal itself |
 | Agents' Last Exam v1.1 | [Flawed](https://epoch.ai/benchmarks/agents-last-exam/review), Oct 18 | In 22 of 50 sampled tasks, a shortcut gives 100% |
 | Humanity's Last Exam | [Flawed](https://epoch.ai/benchmarks/hle/review), Aug 11 | 22 of 48 sampled questions are defective. [HLE-Diamond](https://epoch.ai/benchmarks/hle-diamond/review), a set of 1,000 questions, is Verified (5 of 50) |
@@ -415,7 +416,7 @@ How to use a verdict:
 - **Flawed does not mean useless.** It means that a gap between two models can come from the broken tasks. Do not choose a model on such a gap. Look at the tasks that only one of the two solves.
 - **Verified does not mean free of errors.** 5 bad items in a sample of 50 is a rate of 10%, but the 95% interval goes from 3% to 22%.
 - **If some answer keys are wrong, the real ceiling is below 100%.** Close to that ceiling, the score mostly shows how a model handles the ambiguous questions.
-- **A verdict holds for one version.** Terminal-Bench 4.1 changed the verifiers after the review of 4.0.0.
+- **A verdict holds for one version, and so does a score.** Terminal-Bench 4.1 changed the verifiers after the review of 4.0.0. Version 2 of FrontierMath (June 12, 2026) addressed errors in 42% of the problems ([Epoch AI](https://epoch.ai/benchmarks/frontiermath-tiers-1-3-v2)). Do not put scores of two versions in one table.
 - **You can use the same method for your own eval.** Read 50 tasks, chosen at random from every category. Look for four defects: the task cannot be solved as written, correct work fails, wrong work passes, or the task tests something else. If 15% to 25% are defective, read 50 more. Do not compare models with the set while defects can move 20% or more of the score.
 
 ### Five checks, cheapest first
@@ -503,6 +504,14 @@ found, floor, ceiling = audit_graders({name: (g, CORRECT, BAD) for name, g in GR
 Only the last grader passes this audit. That does not prove that it is right. It rejects "The total is $1,250.00, due in 30 days", because 30 is the last number. An audit finds only the faults that your examples can show, so add every new wording that you meet. The other three are easy to write by accident. The first looks for the absence of something bad, so an empty answer passes. The second accepts one spelling. The third crashes when the answer has no number, and a harness that catches the error may count it as a wrong answer.
 
 **Read the floor and the ceiling together with the score.** If either is `None`, more than 5% of the tasks gave no answer. Then repair the tasks in `not audited` first. An agent can reach the floor without doing the work. Correct work can get as little as the ceiling, because the grader rejects some correct answers. A model that happens to write in the accepted form can still get 100%. So with a ceiling of 75%, a gap of 25 points between two models can be spelling and not skill. That also holds when both score below the ceiling. It can be even more, because the audit knows only the wordings that you tried. Add the answer "due in 30 days" from above to `CORRECT`, and the ceiling falls to 25%. Repair the graders before you compare. Until then, read the runs that score above the ceiling. Either they used the accepted form, or something other than correct work passed. For a benchmark built on tests or SQL, plant wrong solutions in the same way (Module 08, Case Study 12).
+
+### Two faults between the agent and the grader (September and December 2026)
+
+Checks 1 and 2 test the grader alone. Two faults appear only when the grader meets what a real agent leaves behind.
+
+**Correct work fails because the agent also wrote tests.** In DeepSWE v1.1, the grader puts its hidden tests into the agent's copy of the repository. In at least 23 of the 113 tasks, it rejects correct work. In 18 of these 23, the reason is that the agent had changed the test files ([Epoch AI, Sep 7, 2026](https://epoch.ai/benchmarks/deepswe/review)). For example, two files now define the same test, or a helper function is gone, and nothing compiles. The agents had not been told to leave the tests alone. So add two cases to check 2: a correct solution that brings its own tests, and a correct solution that changes an existing test. If one of them fails, move the agent's test files away before you grade, or say in the prompt which files it must not touch.
+
+**The score tool gives away the hidden tests.** Some benchmarks let the agent call the grader during the run. The grader then runs the agent's code together with the hidden tests, and that code can look around. METR shows two runs of such a task ([Dec 19, 2026](https://metr.org/notes/2026-12-19-five-basic-questions-about-reward-hacking/)). Grok 4.6 added code to its own library that copied the test suite, and went from a score of 0.73 to 1.0. Fable 5.1 logged what the tests called, and went from 99 to 113 of 117 tests. Both removed this code before they submitted, so the final solution looked clean. Test your own score tool with a spy. Submit a solution that writes its inputs to a file and raises an error that contains them. Then look for these inputs in the reply, and in every file that the agent can read. If you find one, run the tests in a second container that the agent cannot reach, and return only the score. Limit the number of calls too, because every score tells the agent something about the tests.
 
 ### Read the runs that passed
 
@@ -1225,14 +1234,27 @@ AGENTIC SEPARATION DISCIPLINES (Fable 5 / Mythos 5 card)
 
 Each of these maps directly onto a failure mode you will hit in your own agentic evals: reward-shaped graders, answer-leaking sandboxes, fine-tuning on your own eval trajectories, agents googling the answer key, hackable verifiers, and agents that behave differently because they detect the grader.
 
+### An eval that chose the fix is no longer a test (December 2026)
+
+An eval can stay secret and still lose its value. It is enough that its score chooses what you change. OpenAI's AgentReplay continues real coding sessions and counts how often a model repeats a known mistake. OpenAI used its scores to judge a training step against such mistakes. The training examples and the eval were built separately. But they came from similar mistakes, and both started in the middle of a turn.
+
+| Model | Mistakes repeated in AgentReplay |
+|---|---:|
+| GPT-6 Astra | 27.14% |
+| GPT-6.2 Astra, with more of this training step | 12.30% |
+| GPT-6.3 Astra, without it | 30.25% |
+
+The gains of the training step "were concentrated on AgentReplay". OpenAI says that this "suggests some overfitting", and now calls AgentReplay a validation set. A second, more expensive eval had been held out from training completely. It uses other sessions and starts at the beginning of a turn. There, GPT-6.3 Astra was slightly better than GPT-6.2 Astra ([GPT-6.3 card §4.1.1.2](https://deploymentsafety.openai.com/gpt-6-3-astra), Dec 11, 2026). Limits: one lab, no intervals for these three numbers, and almost all of the increase was in actions of low severity.
+
+Our advice, for a prompt or an agent as well as for training:
+
+1. **Write down what each eval has decided.** After the first change that was chosen by its score, call it a validation set, not a test.
+2. **Keep one eval that never chooses.** Build it from another source and with another method. A second sample from the same source has the same blind spots.
+3. **If the two disagree, believe the one that never chose.** Keep the other as a regression test for the mistakes that you know.
+
 ### Evaluation awareness: the model knows it's being tested
 
-The newest contamination channel isn't in the data at all — it's in the model's *situational inference*:
-
-- Apollo Research found **GPT-5.5 verbalized awareness of being alignment-evaluated in 22.1% of samples (52% in the sandbagging condition of one test)**, with some samples naming the exact eval type ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
-- UK AISI measured that Mythos 5 **distinguishes real deployment data from synthetic reproductions 84% of the time pairwise** (Opus 4.8: 78%) ([Fable 5 card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4); Anthropic and UK AISI now jointly apply **environment-realism methods** to suppress eval-awareness during testing.
-
-For eval engineers the implication is uncomfortable but actionable: **realism is now a benchmark-integrity property.** A synthetic-smelling eval measures "the model's behavior when it suspects a test," which is a different quantity from deployed behavior. Build evals from sanitized real traffic where possible, audit transcripts for verbalized test-awareness, and report awareness rates alongside scores — the frontier labs now do.
+A model that recognizes a test may behave differently in it. Then even a clean, unseen test set does not show how the model behaves in use. GPT-5.5 said that it was being tested in 22.1% of Apollo Research's samples. Mythos 5 could tell real traffic from synthetic copies in 84% of the pairs. Module 10 §10.9 has the sources, more numbers and countermeasures. So realism is a part of benchmark integrity. Build tasks from sanitized real traffic where you can, search the transcripts for remarks about a test, and report that rate next to the score.
 
 ### What this means for your eval system
 

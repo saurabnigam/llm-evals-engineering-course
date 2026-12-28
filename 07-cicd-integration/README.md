@@ -964,6 +964,44 @@ Start it from the root of the repository with `python -m scripts.rescore_baselin
 
 `compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline.
 
+**A judge also changes when the vendor retires its model.** Then the gate stops with an API error. The old judge can no longer score new answers next to its successor, so you cannot see what the change does. Both vendors return the date in their model API: OpenAI as `shutdown_date` ([reference](https://developers.openai.com/api/reference/resources/models/methods/retrieve)), Anthropic as `lifecycle` and `retires_at` ([reference](https://platform.claude.com/docs/en/api/models/retrieve)). So let the nightly job (7.7b, Example 3) check every judge that you have pinned:
+
+```python
+# scripts/judge_retirement.py
+# Nightly: python scripts/judge_retirement.py claude-opus-5-6 gpt-5.5
+import sys
+from datetime import date, timedelta
+
+def retiring(models, today, lead=timedelta(days=90)):
+    """Return {model id: reason} for each pinned model that needs a successor now."""
+    due = {}
+    for model in models:                     # the replies of client.models.retrieve(model_id)
+        if hasattr(model, "lifecycle"):      # Claude API: act as soon as it is not "active"
+            if model.lifecycle != "active":
+                due[model.id] = f"{model.lifecycle}, retires at {model.retires_at}"
+        elif "shutdown_date" not in model.model_fields_set:     # OpenAI API without the field
+            due[model.id] = "no shutdown_date: read the deprecations page"
+        elif model.shutdown_date and date.fromisoformat(model.shutdown_date) - today <= lead:
+            due[model.id] = f"shuts down on {model.shutdown_date}"
+    return due
+
+def client(name):
+    if name.startswith("claude"):
+        from anthropic import Anthropic
+        return Anthropic()
+    from openai import OpenAI
+    return OpenAI()
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or sys.exit("Name the pinned models. Nothing was checked.")
+    due = retiring([client(name).models.retrieve(name) for name in names], date.today())
+    sys.exit("\n".join(f"{name}: {reason}" for name, reason in due.items()) or 0)
+```
+
+OpenAI gives at least 6 months of notice for generally available models ([deprecations](https://developers.openai.com/api/docs/deprecations)). Anthropic gives at least 60 days for publicly released models ([deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations)). When the check names a judge, choose a successor, compare both with your human labels, and score the saved answers again with `rescore_baseline.py`. Do this while the old judge still answers.
+
+The check sees only dates that were announced. It does not see a change behind the same model id. On September 25, 2026, OpenAI repaired a fault in how GPT-6 Sol and GPT-6 Luna read images, and recommended to run evaluations with image inputs again ([changelog](https://developers.openai.com/api/docs/changelog)). So also let the judge score a fixed set of old answers every night, and look at the ones where its verdict changed.
+
 ---
 
 ## 7.4 Handling Non-Determinism
