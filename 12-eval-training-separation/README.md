@@ -259,30 +259,30 @@ One of those gaps is worth a full stop, not a footnote. Scale SEAL's public-set 
 
 *Covers:* an index that is built from many benchmarks, and its slope over time. *Catches:* a trend that comes from the data or the method, not from the models. *Decision enabled:* whether you may act on "we now improve twice as fast". *Evidence status:* one lab's report about its own index, and a check by METR. The checklist is our advice.
 
-Anthropic reports that its best models have improved 2.17 times as fast since about October 2025 as before (95% interval 1.74 to 2.67). The number comes from its own version of the Epoch Capabilities Index, a statistical model that is fitted to 500 versions of 206 benchmarks. The same report prints what else moves the number ([AI R&D Risk Update](https://www.anthropic.com/dec-2026-aird-risk-update) §6.2, Dec 10, 2026):
+Anthropic reports that its best models have improved 2.17 times as fast since about October 2025 as before (95% interval 1.74 to 2.67). The number comes from its own version of the Epoch Capabilities Index, the AECI, a statistical model that is fitted to 500 versions of 206 benchmarks. (The "371 benchmarks" of the Fable 5.2 card were 371 versions of 196 benchmarks.) The same report prints what else moves the number ([AI R&D Risk Update](https://www.anthropic.com/dec-2026-aird-risk-update) §6.2, Dec 10, 2026):
 
 | Change | Result |
 |---|---|
 | None: the published method | 2.17 |
 | Two other curves between the level of a model and its scores | 1.1 and 4.0 |
-| Keep 15 computer-use scores of early models. Anthropic removed them "after seeing its effect" | 1.78 |
-| Use the method of August on the new data | 1.9 |
+| Keep 15 computer-use scores of early models that were hardly trained for such tasks. Anthropic removed them, and decided this "after seeing its effect" | 1.78 |
+| Choose the models and their dates as in August, on the new data | 1.9 |
 | Do both of the last two | about 1.5 to 1.6 |
-| 252 combinations of curve, dates and models, each on 100 random subsets of the benchmarks (data of October) | 1.0 to 3.2 in 95% of the fits |
+| 252 combinations of curve, dates and models, each on 100 random subsets of the benchmarks (data of October) | 1.0 to 3.2 in 95% of the fits, with a median of 2.1 |
 
-So the printed interval answers only one question: what if other benchmarks were in the set? The choice of the method moved the result more. METR found the same on the October data: 1.1 to 2.9, depending on the curve.
+So the printed interval answers only one question: what if other benchmarks were in the set? The choice of the method moved the result more. METR found the same on the October data: 1.1 to 2.9, depending on the curve. Most of its curves fit about equally well. METR still thinks that Anthropic now improves its models about twice as fast as before on well-specified tasks. It would not be surprised by 1.3 or 3 times ([Nov 5, 2026](https://metr.org/blog/2026-11-05-anthropic-ai-rd-acceleration-assessment/)).
 
-The data mattered as much. An audit found "well over 1,000 potential issues, such as grading errors, crashed runs recorded as low scores, and benchmarks that had changed without being renamed". While these were corrected, the result moved from 2.02 to 1.57 and then to 2.17. And at the bend in the trend, the older and the newer models had very few benchmarks in common. So Anthropic ran many of the newer benchmarks on older models.
+The data mattered too. An audit found "well over 1,000 potential issues, such as grading errors, crashed runs recorded as low scores, and benchmarks that had changed without being renamed". While these were corrected, the result moved from 2.02 to 1.57 and then to 2.17. And at the bend in the trend, the older and the newer models had very few benchmarks in common. So Anthropic ran many of the newer benchmarks on older models.
 
 Do you combine your evals into one score over many versions? Check this before you act on its trend:
 
 1. **Common tests.** Do the versions before and after the bend share enough tests? If not, run the new tests on an old version.
 2. **Same settings.** A limit of 128,000 tokens per reply lowered the index of eight recent models by up to about three points on average. Store the limits, the effort and the harness with each score, and do not mix them.
-3. **Crashed runs are not low scores.** They are unmeasured (Module 15 §15.4).
+3. **A run that crashed in the harness, the API or the grader is not a low score.** It is unmeasured. If the tested system itself caused the crash, the run is a failure (Module 01 §1.3b).
 4. **A changed test gets a new name.** Otherwise a repair of the test looks like progress of the model.
-5. **Fit again in another way.** Leave out random subsets of the tests, and use a second curve that is also reasonable. Report this range, not only the interval of one fit.
+5. **Combine the scores in a second way too.** Leave out random subsets of the tests, and use another reasonable method, such as other weights or another curve. Report this range, not only the interval of one method.
 6. **List what you removed after you had seen its effect.** Print the result with and without it.
-7. **Look at the top end.** Only four of Anthropic's benchmarks are harder than the level of its newest internal model. Near this level, the set is "about one-fourth as sensitive to differences in model capability" as at the level where it works best. So a flat end can mean that the tests are full, and not that progress has stopped (§12.5).
+7. **Look at the top end.** Only four of the benchmarks in Anthropic's figure are harder than the level of its newest internal model. Near this level, the set is "about one-fourth as sensitive to differences in model capability" as at the level where it works best. So a flat end can mean that the tests are full, and not that progress has stopped (§12.5).
 
 ---
 

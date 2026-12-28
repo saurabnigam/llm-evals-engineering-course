@@ -591,9 +591,11 @@ attackers "were able to induce fallbacks more than 99.5% of the time and achieve
 attack success rates approaching those on the fallback model" ([p. 90](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)).
 Two limits. The attacker trained on the same scenarios, and sometimes used private
 details that only the user would know. A real one usually cannot do this, and Anthropic
-has replaced this test ([Opus 5.6 card, p. 92](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)). And the size of the effect depends on the test. A fixed set of attacks
-showed none for Sonnet 5.5: it succeeded in 1 of 777 runs with a fallback and in 18 of
-6,347 without one. But the trained attacker succeeded in 12.01% of the requests that
+has replaced this test ([Opus 5.6 card, p. 92](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)). And the size of the effect depends on the test. With a fixed set of
+attacks, the Sonnet 5.5 card sees none: they succeeded in 1 of 777 runs with a fallback
+and in 18 of 6,347 without one. But these two groups hold different tasks. All runs with
+a fallback were coding tasks, and 16 of the 19 successful attacks were in computer use.
+And the trained attacker succeeded in 12.01% of the requests that
 the fallback model Sonnet 5 answered, and in only 4 of the 5,901 that Sonnet 5.5
 answered itself ([card, p. 50–52](https://www.anthropic.com/claude-sonnet-5-5-system-card)).
 So do not test only with a fixed set.

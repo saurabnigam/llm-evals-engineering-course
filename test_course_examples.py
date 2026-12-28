@@ -838,6 +838,34 @@ class CandidateRouterExampleTests(unittest.TestCase):
         self.assertEqual(self.run_batch(self.item("x", correction=None), similar=cases)["review_tasks"], [])
 
 
+class KnownFailureTableTests(unittest.TestCase):
+    README = ROOT / "06-feedback-loops" / "README.md"
+
+    @staticmethod
+    def _passes_again(mean, share_of_mixed_results):
+        """Share of the cases that pass after one failure. The pass rates follow a beta distribution."""
+        def mixed(size):
+            def always(a, b):
+                return prod((a + i) / (a + b + i) for i in range(5))
+            return 1 - always(mean * size, (1 - mean) * size) - always((1 - mean) * size, mean * size)
+
+        low, high = 0.001, 100.0
+        for _ in range(60):
+            size = (low + high) / 2
+            low, high = (size, high) if mixed(size) < share_of_mixed_results else (low, size)
+        return mean * size / (size + 1)            # E[p(1 - p)] / E[1 - p] = a / (a + b + 1)
+
+    def test_an_unchanged_version_passes_old_failures_as_often_as_the_text_says(self):
+        text = self.README.read_text(encoding="utf-8")
+        rows = re.findall(r"^\| (\d+)% \| (\d+)% \|$", text, re.M)
+        self.assertEqual(len(rows), 4)
+        for mixed, passes in rows:
+            self.assertAlmostEqual(100 * self._passes_again(0.8, int(mixed) / 100), int(passes), delta=1)
+        at_90 = re.search(r"passes 90% on average, the first two rows give (\d+)% and (\d+)%", text)
+        for (mixed, _), passes in zip(rows, at_90.groups()):
+            self.assertAlmostEqual(100 * self._passes_again(0.9, int(mixed) / 100), int(passes), delta=1)
+
+
 class OnlineJudgeExampleTests(unittest.TestCase):
     def judge(self, reply, sample_rate=1.0):
         written = []
@@ -2042,6 +2070,88 @@ class CIAggregationExampleTests(unittest.TestCase):
                      for _ in range(600))
         self.assertAlmostEqual(passed / 600, 0.80, delta=0.06)
 
+    def _share_of_passes(self, choose, new_rate, noise, runs=120):
+        """How often the release gate says PASS on 500 cases. The old version passes 90% of real requests.
+
+        `choose(levels, run)` decides from the levels of old, new and an even older version (85%)
+        whether a real request gets into the set.
+        """
+        release_gate, *_ = self._gate_rules()
+        rng = random.Random(6)
+        spread = sqrt(1 + noise**2)
+        levels = [NormalDist().inv_cdf(rate) * spread for rate in (0.90, new_rate, 0.85)]
+
+        def request():
+            shared = sqrt(0.7) * rng.gauss(0, 1)           # what is easy or hard for every version
+            return [level + shared + sqrt(0.3) * rng.gauss(0, 1) for level in levels]
+
+        def run(level):
+            return float(level + noise * rng.gauss(0, 1) > 0)
+
+        count = 0
+        for _ in range(runs):
+            sample = []
+            for number in range(500):
+                found = request()
+                while choose(number, found, run) == "again":
+                    found = request()
+                if choose.keeps(found, run):
+                    sample.append(found)
+            old = {i: run(found[0]) for i, found in enumerate(sample)}     # the old version runs again, too
+            new = {i: run(found[1]) for i, found in enumerate(sample)}
+            count += release_gate(old, new, margin=0.05)["status"] == "PASS"
+        return count / runs
+
+    def test_the_way_cases_get_into_the_set_decides_the_result(self):
+        class Choice:
+            """One case in five must meet `condition`. `keep` can delete a case from the finished sample."""
+
+            def __init__(self, condition=None, keep=None):
+                self.condition, self.keep = condition, keep
+
+            def __call__(self, number, found, run):
+                return "again" if self.condition and number % 5 == 0 and not self.condition(found, run) else "take"
+
+            def keeps(self, found, run):
+                return self.keep is None or self.keep(found, run)
+
+        random_sample = Choice()
+        known_failures = Choice(lambda found, run: not run(found[0]))
+        repaired = Choice(lambda found, run: not run(found[2]) and run(found[0]))
+        failures_deleted = Choice(keep=lambda found, run: run(found[0]))
+
+        # A new version that is 5 points worse. The text says 4% on a random sample,
+        # and 36% to 81% if one case in five is a known failure of the old version.
+        self.assertLess(self._share_of_passes(random_sample, 0.85, 0.25), 0.10)
+        self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.25), 0.81, delta=0.12)
+        self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.50), 0.36, delta=0.14)
+        # A new version that is just as good. 91% to 94% on a random sample, 24% to 55% if the
+        # failures of the old version are deleted, from 27% on if one case in five is a repaired failure.
+        self.assertGreater(self._share_of_passes(random_sample, 0.90, 0.25), 0.85)
+        self.assertAlmostEqual(self._share_of_passes(failures_deleted, 0.90, 0.25), 0.24, delta=0.13)
+        self.assertAlmostEqual(self._share_of_passes(failures_deleted, 0.90, 0.50), 0.55, delta=0.14)
+        self.assertAlmostEqual(self._share_of_passes(repaired, 0.90, 0.25), 0.27, delta=0.13)
+
+    def test_no_missing_case_can_save_a_version_that_is_blocked_in_the_best_case(self):
+        release_gate, *_ = self._gate_rules()
+        rng = random.Random(4)
+        blocked = 0
+        for _ in range(300):
+            cases = rng.randint(12, 30)
+            old = {i: float(rng.random() < 0.9) for i in range(cases)}
+            new = {i: float(rng.random() < rng.uniform(0.1, 0.9)) for i in range(cases)}
+            gaps = [(run, i, best) for run, best in ((old, 0.0), (new, 1.0)) for i in rng.sample(range(cases), 2)]
+            for run, i, best in gaps:
+                run[i] = best                      # every gap counts in favor of the new version
+            if release_gate(old, new, margin=0.05)["status"] != "BLOCK":
+                continue
+            blocked += 1
+            for values in product((0.0, 1.0), repeat=len(gaps)):
+                for (run, i, _), value in zip(gaps, values):
+                    run[i] = value
+                self.assertEqual(release_gate(old, new, margin=0.05)["status"], "BLOCK")
+        self.assertGreater(blocked, 50)
+
     def test_a_drop_cannot_hide_in_the_missing_cases(self):
         (worst_case,) = load_symbols(
             self.README, "worst_case", namespace={"release_gate": self._gate_rules()[0]})
@@ -2099,7 +2209,7 @@ class CIAggregationExampleTests(unittest.TestCase):
         for margin in (3, 0, 1):
             with self.assertRaisesRegex(ValueError, "margin"):
                 release_gate(good, bad, margin=margin)
-        for score in (87.0, -1.0, float("nan"), None):
+        for score in (87.0, 1.5, -1.0, float("nan"), None):
             for pair in ((good, good | {5: score}), (good | {5: score}, good)):
                 with self.assertRaisesRegex(ValueError, "from 0 to 1"):
                     release_gate(*pair, margin=0.03)

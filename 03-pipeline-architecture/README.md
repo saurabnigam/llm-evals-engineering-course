@@ -787,7 +787,7 @@ class BatchEvalPipeline:
         }
 ```
 
-**The "Git push" trigger grew teeth in 2025–2026.** Evals-as-CI-gates is now a first-class product feature rather than a custom script: [Braintrust's GitHub Action](https://www.braintrust.dev/articles/langsmith-vs-braintrust) runs the eval suite on every PR, posts score summaries as PR comments, and blocks merge when scores fall below configured thresholds. The practice pattern that goes with it ([MLAI Digital](https://www.mlaidigital.com/blogs/llm-evaluation-frameworks-2025-vs-2026-what-matters-now-2026)): a golden dataset of roughly 200–500 examples built from real production failures, with automated quality gates per pipeline stage. Treat the eval suite like a test suite — it runs on every change to prompts, retrieval config, or model version, not on a nightly cron alone.
+**The "Git push" trigger grew teeth in 2025–2026.** Evals-as-CI-gates is now a first-class product feature rather than a custom script: [Braintrust's GitHub Action](https://www.braintrust.dev/articles/langsmith-vs-braintrust) runs the eval suite on every PR, posts score summaries as PR comments, and blocks merge when scores fall below configured thresholds. The practice pattern that goes with it ([MLAI Digital](https://www.mlaidigital.com/blogs/llm-evaluation-frameworks-2025-vs-2026-what-matters-now-2026)): a golden dataset of roughly 200–500 examples built from real production failures, with automated quality gates per pipeline stage. Such a set shows whether known failures are repaired. To compare two versions, you also need a random sample of real requests (3.3.4). Treat the eval suite like a test suite — it runs on every change to prompts, retrieval config, or model version, not on a nightly cron alone.
 
 ### 3.3.2 Streaming Evaluation Pipeline
 
@@ -1256,7 +1256,7 @@ class DatasetPromoter:
 
 The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)). This queue holds only traces that the judge failed. They show how often a FAIL is wrong. To find the failures that the judge misses, also label a random sample of the traces that it passed.
 
-**Keep the promoted failures apart from the rest of the golden set.** They have the category `production_failure`. Use them to see whether a known failure comes back. Do not use them to decide whether a new version is better than the version that failed. They show the weak points of the old version, and those that only the new version has are missing (Module 06 §6.5).
+**Keep the promoted failures apart from the rest of the golden set.** They have the category `production_failure`. Use them to see whether a known failure is repaired, and whether it stays repaired. Do not use them to decide which of two versions is better. For that, take only `[s for s in samples if s.category != 'production_failure']`. A version looks worse than it is on its own failures, and better than it is on those that it was released to repair (Module 06 §6.5).
 
 ---
 
@@ -1424,7 +1424,8 @@ class StratifiedSampler:
 
 # Example usage
 sampler = StratifiedSampler(stratify_by=['category', 'difficulty'])
-# Every stratum must hold its share of n, or this raises
+# Every stratum must hold its share of n, or this raises. Leave out promoted
+# failures first: they would be a stratum of their own (3.3.4)
 balanced_sample = sampler.sample(all_samples, n=1000, strategy='balanced')
 ```
 

@@ -337,7 +337,7 @@ Your team built one coding agent and wants to ship it in two products. Same mode
 
 Identical agent, identical eval data — opposite decisions. If Product B really migrates 200 independent repositories, the all-success probability under the same simplifying independence assumption is `0.75^200`, far below pass^3. The three-run number is only a compact reliability diagnostic, not the product-level risk calculation. (Anthropic's agent-evals guide uses the 75% → ~42% pass^3 arithmetic to illustrate the distinction: [source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents).)
 
-**Practical advice for getting started:** begin with 20–50 tasks drawn from real failures, isolate each trial in a clean environment so infra flakiness doesn't correlate across trials, and read the transcripts yourself — Module 2 covers the harness mechanics.
+**Practical advice for getting started:** begin with 20–50 tasks drawn from real failures, isolate each trial in a clean environment so infra flakiness doesn't correlate across trials, and read the transcripts yourself — Module 2 covers the harness mechanics. Such a set shows whether known failures are repaired. To decide which of two versions is better, add a random sample of real requests (Module 06 §6.5).
 
 ---
 

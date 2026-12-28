@@ -989,7 +989,7 @@ Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (
 | Model | Released | Safeguards (AI Safety Level, ASL) | SWE-bench Verified |
 |---|---|---|---|
 | Fable 5 / Mythos 5 | Jun 9, 2026 | ASL-3 for Fable 5 | 95.0 / 95.5 |
-| Opus 4.8 | May 28, 2026 | ASL-3 | 88.6 |
+| Opus 4.8 | May 28, 2026 | ASL-3 or stronger | 88.6 |
 | Opus 4.7 | Apr 16, 2026 | ASL-3 or stronger | 87.6 |
 | Opus 4.6 | Feb 2026 | ASL-3 | 80.8 |
 | Sonnet 4.6 | Feb 17, 2026 | ASL-3 | 79.6 |
@@ -1071,7 +1071,7 @@ Three details worth internalizing:
 
 1. **Helpful-only variants were standard elicitation practice through the Fable 5 generation.** To rule out sandbagging on dangerous-capability evals, Anthropic tested model variants with harmlessness trained away (§6.5.2). From Opus 5.5 on, it stopped using them for chemical and biological evals (see below). If you count refusals as failures, an eval on the shipped model *underestimates* capability. So count refusals separately from failures.
 2. **Models evaluate models at every layer.** Investigator: helpful-only Opus 4.8. Judge: Mythos Preview. Petri judges: Opus 4.7, GPT-5.5, *and* Gemini 3.1 Pro -- cross-lab judging to dilute self-preference bias. The "LLM-as-judge" pattern you learned in Module 2 is now how frontier safety cases are built.
-3. **The saturation problem reached safety evals.** The task-based autonomy rule-out suite is saturated, so the risk case now rests on *observational* evidence (internal usage telemetry, the Epoch Capabilities Index trend) rather than benchmarks. Expect more of this: when evals saturate, arguments replace scores. Such a judgment can change. On December 10, 2026, Anthropic said that it had crossed its threshold for automated AI R&D, and changed its rating of this risk from "low" to "uncertain" ([update](https://www.anthropic.com/news/risk-report-updates), Module 13 §13.8). The evidence is observational again: interviews with researchers, and the slope of the index, which also depends on the method (Module 12 §12.3). Anthropic also reports "some cases where models develop an improvement on their own from start to finish that's good enough to be used directly in production".
+3. **The saturation problem reached safety evals.** The task-based autonomy rule-out suite is saturated, so the risk case now rests on *observational* evidence (internal usage telemetry, the Epoch Capabilities Index trend) rather than benchmarks. Expect more of this: when evals saturate, arguments replace scores. Such a judgment can change. On December 10, 2026, Anthropic said that it had crossed its threshold for automated AI R&D, and changed its rating of this risk from "low" to "uncertain" ([update](https://www.anthropic.com/dec-2026-aird-risk-update), Module 13 §13.8). The evidence is observational again: interviews with researchers, internal measures that are redacted, and the slope of the index, which also depends on the method (Module 12 §12.3). Anthropic also reports "some cases where models develop an improvement on their own from start to finish that's good enough to be used directly in production".
 
 ### How the Other Labs Do It (same generation)
 
