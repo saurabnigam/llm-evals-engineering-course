@@ -1197,7 +1197,7 @@ class EvalSetCandidateRouter:
 
 ### A test set made of old failures cannot compare two versions (December 2026)
 
-*Covers:* golden sets and regression sets that grow from production failures. *Catches:* a "better" or a "worse" that comes from how the cases were chosen. *Decision enabled:* what a score on such a set may prove. *Evidence status:* the table and the simulations are ours. The second effect has one published example.
+*Covers:* golden sets and regression sets that grow from production failures. *Catches:* a "better" or a "worse" that comes from how the cases were chosen. *Decision enabled:* what a score on such a set may prove. *Evidence status:* the tables and the simulation are ours. The second effect has one published example.
 
 The router above collects cases that your current version failed. A test set that grows in this way is not neutral, for three reasons.
 
@@ -1212,14 +1212,26 @@ The router above collects cases that your current version failed. A test set tha
 
 (We assume that the pass rates of the single cases follow a beta distribution. For a version that passes 90% on average, the first two rows give 46% and 77%.)
 
-**Other weak points.** The set shows the weak points of the old version. Those that only the new version has are missing. Anthropic replayed 1,063 cases from the training of other models. In each one, the original model was about to hide a problem. A new model hid the problem less often than the nine others. On cases from its own training, which are its own failures, it was only in the middle. Anthropic considers the second result more representative ([Alignment Risk Update](https://www.anthropic.com/dec-2026-alignment-risk-update) §5.2, Dec 10, 2026). The effect depends on how much the versions differ. If they have almost the same weak points, it goes the other way, and a loss looks bigger than it is.
+**Other weak points.** The set shows the weak points of the old version. Those that only the new version has are missing, so the new version usually looks better than it is. Anthropic replayed 1,063 cases from the training of other models. In each one, the original model was about to hide a problem. A new model hid the problem less often than the nine others. On cases from its own training, which are its own failures, it was only in the middle. Anthropic considers the second result more representative ([Alignment Risk Update](https://www.anthropic.com/dec-2026-alignment-risk-update) §5.2, Dec 10, 2026).
+
+How big is the error? We calculated it for the release gate of Module 07 (§7.4.2b), with 500 cases and a margin of 5 points. The old version passes 90% of the real requests, and the new one 85%. On a random sample, the gate passes the new version in 4% of the runs. Then we replaced one case in five by a case that is there because the old version failed it:
+
+| How similar are the weak points of the two versions? (correlation, 1 = the same) | The gate passes the worse version in |
+|---:|---:|
+| 0.5 | 73% to 98% of the runs |
+| 0.7 | 36% to 81% |
+| 0.9 | 4% to 14% |
+| 0.95 | 1% to 3% |
+| 1 | less than 1% |
+
+The higher number in a row is for versions that seldom change their answer from run to run. In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Leave these cases out.
 
 **Repaired failures.** They work against the new version. Suppose that your live version was released because it passed the known failures. The next version was not chosen in this way, so on these cases it looks worse than it is. In our simulation, one case in five was such a repaired failure. A next version that was as good as the live one passed the release gate of Module 07 in 27% to 75% of the runs, instead of 91% to 98%.
 
 So:
 
 1. **Store with each case how it came into the set, and which version failed it.** The code in Module 03 §3.3.4 uses the category `production_failure`, but it does not store the version. The router above keeps the topic as the category, and the dataset of Module 03 has no field for its `source`. So write both facts into `metadata`.
-2. **Compare two versions without these cases,** on a random sample of real requests. In our simulation, one case in five had been added because the old version failed it. Then the release gate passed a version that was 5 points worse in 36% to 81% of the runs, instead of 4% (Module 07 §7.4.2b). Keep the random sample as it is. The old version fails some of its cases too, and they must stay.
+2. **Compare two versions without these cases,** on a separate random sample of real requests (Module 07 §7.4.2b). Keep this sample as it is. The old version fails some of its cases too, and they must stay.
 3. **Ask the known failures only this:** is the failure repaired, and does it stay repaired? Run both versions on them several times. What the old version now passes of its own failures is chance, not repair, and one pass of the new version can be chance too. If a repaired failure must never come back, make it a must-pass check (Module 07 §7.4.2b).
 4. **After the release, add the failures of the new version** in the same way. Until then, the set does not show them.
 

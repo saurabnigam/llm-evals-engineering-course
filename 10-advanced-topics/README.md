@@ -2255,7 +2255,8 @@ Key principles (2026):
   • Evaluation is continuous infrastructure, not a one-time step
   • Offline and online evals form closed feedback loops
   • Eval datasets grow from production traces: capture → cluster
-    failures → promote to dataset rows → CI regression gates
+    failures → promote to dataset rows → CI regression gates.
+    Compare two versions on a separate random sample (Module 06)
   • Graders converge across eval and training: the same grader
     types produced eval scores AND RL rewards at OpenAI (Evals
     closed on Nov 30, 2026, self-serve fine-tuning on Dec 15)

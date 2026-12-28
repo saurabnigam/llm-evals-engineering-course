@@ -45,7 +45,7 @@ Anthropic reports that Claude Opus 4.5 found a policy loophole while solving a f
 |---|---|---|---|
 | Outcome grader | Whether the requested state was achieved | The benchmark rejected an unexpectedly valid solution | Grade the real environment outcome and repair the task specification |
 | Transcript review | What the agent did, and the reasons that it wrote down | The model had not simply ignored the task; it found a path the grader did not anticipate | Keep trajectory constraints only for genuinely forbidden actions, not one preferred route |
-| Grader calibration | Agreement between automated verdicts and expert review | A false rejection by the checker | Add this case to the grader's regression set and re-measure false rejects |
+| Grader calibration | Agreement between automated verdicts and expert review | A false rejection by the checker | Add this case to the grader's regression set. Measure the rate of false rejects on a random sample, not on that set |
 
 This is the verifier asymmetry in concrete form: a checker can force a capable generator to redo correct work. To evaluate the *loop* rather than only its final answer, add the measurements in the right-hand column:
 

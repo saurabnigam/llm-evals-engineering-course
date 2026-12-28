@@ -2123,10 +2123,20 @@ class CIAggregationExampleTests(unittest.TestCase):
         # A new version that is 5 points worse. The text says 4% on a random sample,
         # and 36% to 81% if one case in five is a known failure of the old version.
         self.assertLess(self._share_of_passes(random_sample, 0.85, 0.25), 0.10)
-        self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.25), 0.81, delta=0.12)
-        self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.50), 0.36, delta=0.14)
-        # With almost the same weak points, the error goes the other way: a loss looks bigger than it is.
-        self.assertLess(self._share_of_passes(known_failures, 0.85, 0.25, common=0.95), 0.06)
+        # The table in Module 06 gives this share for five levels of similarity.
+        course = (self.README.parent.parent / "06-feedback-loops" / "README.md").read_text(encoding="utf-8")
+        table = course.split("How similar are the weak points of the two versions?")[1].split("\n\n")[0]
+        rows = re.findall(r"^\| ([\d.]+) \| (.*?) \|$", table, re.M)
+        self.assertEqual([row[0] for row in rows], ["0.5", "0.7", "0.9", "0.95", "1"])
+        self.assertIn("passed in 36% to 81%", self.README.read_text(encoding="utf-8"))
+        for common, published in rows:
+            numbers = [int(n) / 100 for n in re.findall(r"(\d+)%", published)]
+            low, high = min(numbers), max(numbers)
+            for noise, expected in ((0.50, low), (0.25, high)):
+                with self.subTest(common=common, noise=noise):
+                    share = self._share_of_passes(known_failures, 0.85, noise, runs=80, common=float(common))
+                    self.assertAlmostEqual(share, expected, delta=0.13 if 0.2 < expected < 0.9 else 0.08)
+        # In the last rows the error goes the other way: a loss looks bigger than it is.
         self.assertLess(self._share_of_passes(known_failures, 0.87, 0.25, common=0.98),
                         self._share_of_passes(random_sample, 0.87, 0.25, common=0.98) - 0.10)
         # A new version that is just as good. 91% to 94% on a random sample, 24% to 55% if the

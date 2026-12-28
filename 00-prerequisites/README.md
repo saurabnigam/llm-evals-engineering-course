@@ -603,7 +603,7 @@ Evaluate: Each step AND end-to-end quality
 │                                                                              │
 │  6. ITERATE                                                                  │
 │     └── Continuously improve                                                │
-│         - Add cases from production failures                                 │
+│         - Add production failures as regression tests                        │
 │         - Refine evaluators                                                  │
 │         - Update thresholds                                                  │
 │                                                                              │

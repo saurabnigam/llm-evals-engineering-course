@@ -257,7 +257,7 @@ One of those gaps is worth a full stop, not a footnote. Scale SEAL's public-set 
 
 ### How far can you trust a trend over many benchmarks? (December 2026)
 
-*Covers:* an index that is built from many benchmarks, and its slope over time. *Catches:* a trend that comes from the data or the method, not from the models. *Decision enabled:* whether you may act on "we now improve twice as fast". *Evidence status:* one lab's report about its own index, and a check by METR. The checklist is our advice.
+*Covers:* an index that is built from many benchmarks, and its slope over time. *Catches:* a trend that comes from the data or the method, not from the models. *Decision enabled:* whether you may act on "we now improve twice as fast". *Evidence status:* one lab's report about its own index, and checks by METR. The checklist is our advice.
 
 Anthropic reports that its best models have improved 2.17 times as fast since about October 2025 as before (95% interval 1.74 to 2.67). The number comes from its own version of the Epoch Capabilities Index, the AECI, a statistical model that is fitted to 500 versions of 206 benchmarks. (The "371 benchmarks" of the Fable 5.2 card were 371 versions of 196 benchmarks.) The same report prints what else moves the number ([AI R&D Risk Update](https://www.anthropic.com/dec-2026-aird-risk-update) §6.2, Dec 10, 2026):
 
