@@ -274,13 +274,18 @@ So the printed interval answers only one question: what if other benchmarks were
 
 The data mattered too. An audit found "well over 1,000 potential issues, such as grading errors, crashed runs recorded as low scores, and benchmarks that had changed without being renamed". While these were corrected, the result moved from 2.02 to 1.57 and then to 2.17. And at the bend in the trend, the older and the newer models had very few benchmarks in common. So Anthropic ran many of the newer benchmarks on older models.
 
+Two more comparisons help a reader:
+
+- **With the last report.** In September, the Opus 5.5 card printed 1.53 for the same change of the slope, with an interval of 1.20 to 1.82 ([§2.3.5.3](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)). That interval does not contain 2.17. In between came new models, corrected data, and other choices of models and dates.
+- **With an index from other tests.** METR has one, built from its own tasks. In December, it gave 1.32 for Anthropic's models if the index is fitted to the models of all developers, and 1.77 if it is fitted only to Anthropic's. With end points instead of fitted slopes, the second version gives about 2.1, like Anthropic's index ([Opus 5.6 card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) §2.4.1). METR calls such intervals "extremely wide": for the public models of November, the second version gave 1.46, with an interval of 0.59 to 3.19 ([Nov 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/), Appendix H). So this index points the same way, but it does not show that the speed has doubled.
+
 Do you combine your evals into one score over many versions? Check this before you act on its trend:
 
 1. **Common tests.** Do the versions before and after the bend share enough tests? If not, run the new tests on an old version.
 2. **Same settings.** A limit of 128,000 tokens per reply lowered the index of eight recent models by up to about three points on average. Store the limits, the effort and the harness with each score, and do not mix them.
 3. **A run that crashed in the harness, the API or the grader is not a low score.** It is unmeasured. If the tested system itself caused the crash, the run is a failure (Module 01 §1.3b).
 4. **A changed test gets a new name.** Otherwise a repair of the test looks like progress of the model.
-5. **Combine the scores in a second way too.** Leave out random subsets of the tests, and use another reasonable method, such as other weights or another curve. Report this range, not only the interval of one method.
+5. **Combine the scores in a second way too.** Leave out random subsets of the tests, and use another reasonable method, such as other weights or another curve. Report this range, not only the interval of one method. Then look at your last report: if its interval does not contain the new value, find out what changed, the versions, the data or the method.
 6. **List what you removed after you had seen its effect.** Print the result with and without it.
 7. **Look at the top end.** Only four of the benchmarks in Anthropic's figure are harder than the level of its newest internal model. Near this level, the set is "about one-fourth as sensitive to differences in model capability" as at the level where it works best. So a flat end can mean that the tests are full, and not that progress has stopped (§12.5).
 

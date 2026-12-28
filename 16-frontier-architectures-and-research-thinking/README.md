@@ -477,6 +477,7 @@ The generalized rule is worth stating plainly, because it survives every model g
 > [technical timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline))
 > with two reports of August 26, 2026: [OpenAI's findings](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)
 > and the [independent investigation by METR and Redwood Research](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/).
+> OpenAI's page is a summary. We could not open its full technical report.
 > METR took no payment, but OpenAI gave it about $400,000 of API credits. Its report covers mostly July 7
 > to 13, and does not check the claims in OpenAI's own report. Much of the analysis was done by agents with
 > GPT-5.6 Sol, one of the two models in the attack. They may have made errors that METR did not catch.

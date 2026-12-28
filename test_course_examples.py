@@ -2070,11 +2070,11 @@ class CIAggregationExampleTests(unittest.TestCase):
                      for _ in range(600))
         self.assertAlmostEqual(passed / 600, 0.80, delta=0.06)
 
-    def _share_of_passes(self, choose, new_rate, noise, runs=120):
+    def _share_of_passes(self, choose, new_rate, noise, runs=120, common=0.7):
         """How often the release gate says PASS on 500 cases. The old version passes 90% of real requests.
 
         `choose(levels, run)` decides from the levels of old, new and an even older version (85%)
-        whether a real request gets into the set.
+        whether a real request gets into the set. `common` is the correlation of the weak points of two versions, from 0 to 1.
         """
         release_gate, *_ = self._gate_rules()
         rng = random.Random(6)
@@ -2082,8 +2082,8 @@ class CIAggregationExampleTests(unittest.TestCase):
         levels = [NormalDist().inv_cdf(rate) * spread for rate in (0.90, new_rate, 0.85)]
 
         def request():
-            shared = sqrt(0.7) * rng.gauss(0, 1)           # what is easy or hard for every version
-            return [level + shared + sqrt(0.3) * rng.gauss(0, 1) for level in levels]
+            shared = sqrt(common) * rng.gauss(0, 1)        # what is easy or hard for every version
+            return [level + shared + sqrt(1 - common) * rng.gauss(0, 1) for level in levels]
 
         def run(level):
             return float(level + noise * rng.gauss(0, 1) > 0)
@@ -2125,6 +2125,10 @@ class CIAggregationExampleTests(unittest.TestCase):
         self.assertLess(self._share_of_passes(random_sample, 0.85, 0.25), 0.10)
         self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.25), 0.81, delta=0.12)
         self.assertAlmostEqual(self._share_of_passes(known_failures, 0.85, 0.50), 0.36, delta=0.14)
+        # With almost the same weak points, the error goes the other way: a loss looks bigger than it is.
+        self.assertLess(self._share_of_passes(known_failures, 0.85, 0.25, common=0.95), 0.06)
+        self.assertLess(self._share_of_passes(known_failures, 0.87, 0.25, common=0.98),
+                        self._share_of_passes(random_sample, 0.87, 0.25, common=0.98) - 0.10)
         # A new version that is just as good. 91% to 94% on a random sample, 24% to 55% if the
         # failures of the old version are deleted, from 27% on if one case in five is a repaired failure.
         self.assertGreater(self._share_of_passes(random_sample, 0.90, 0.25), 0.85)
