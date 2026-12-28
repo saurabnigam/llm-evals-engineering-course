@@ -343,7 +343,7 @@ Identical agent, identical eval data — opposite decisions. If Product B really
 
 ## 1.4 The Eval Engineering Mindset
 
-This mindset is now a profession: by 2026, "eval engineer" is a posted job title — OpenAI hires [Software Engineers, Applied Evals](https://openai.com/careers/software-engineer-applied-evals-san-francisco/) and Scale hires [Evals Engineers](https://scale.com/careers/4629589005) to build exactly the systems this course teaches.
+This mindset is now a profession: by 2026, "eval engineer" is a posted job title — OpenAI lists roles such as "Researcher, Safety Training Evals" ([job list](https://openai.com/careers/search/), December 28, 2026) and Scale hires [Evals Engineers](https://scale.com/careers/4629589005) to build exactly the systems this course teaches.
 
 ### Principle 1: Evals are Products
 Treat your evaluation system with the same rigor as your main product. It needs:

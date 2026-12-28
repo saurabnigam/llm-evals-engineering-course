@@ -106,8 +106,9 @@ completion = model.generate(prompt + user_message)
 #      does not eliminate it. Batching, hardware non-determinism, and MoE
 #      routing can still produce different outputs from the same prompt.
 #   2. Support is model-specific. Several current Claude models reject
-#      non-default sampling parameters; other providers/models still expose
-#      some of them. Check the documentation for the exact model you call.
+#      non-default sampling parameters. OpenAI's GPT-6.2 models do not
+#      support temperature, top_p or logprobs. GPT-5.4 accepts them only
+#      with reasoning effort "none". Check the page of your exact model.
 # The modern replacement is statistical: run each case n times and report an
 # interval, not a point estimate. Full treatment in Module 15 §15.2.
 
@@ -664,7 +665,7 @@ response = client.chat.completions.create(
 | **[RAGAS](https://docs.ragas.io/)** | RAG and agent metrics | Low |
 | **[promptfoo](https://www.promptfoo.dev/)** | Fast prompt A/B testing | Low |
 | **[DeepEval](https://github.com/confident-ai/deepeval)** | Pytest-style LLM evals | Low |
-| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, model registry (this open-source repo only; the hosted OpenAI Evals platform had a shutdown date of Nov 30, 2026) | Medium |
+| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, model registry (this open-source repo only; the hosted OpenAI Evals platform shut down on Nov 30, 2026) | Medium |
 
 ---
 

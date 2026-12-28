@@ -250,9 +250,10 @@ Anthropic's training data composition (per their Transparency Report):
 │     ├── The model reports differ by model:                      │
 │     │   • Claude 4 to 4.6: opted-in users only                  │
 │     │   • Opus 4.7, Opus 4.8, Sonnet 5, Fable 5: none listed    │
-│     │   • Opus 5, Opus 5.5, Fable 5.1: "user data"              │
-│     │   • Sonnet 5.5, Haiku 5.5: feedback, bug reports, or data │
-│     │     that users explicitly permitted                       │
+│     │   • Opus 5, Fable 5.1: "user data" in the model report,   │
+│     │     but none in the system card                           │
+│     │   • Opus 5.5 and later (system cards): feedback, bug      │
+│     │     reports, or data that users explicitly permitted      │
 │     └── Consumer privacy policy (effective Dec 10, 2026): inputs│
 │         and outputs may be used unless the user opts out.       │
 │         Flagged or reported chats may be used even then         │
@@ -585,7 +586,7 @@ Check this on your own judge. Take one rule in the policy and change it to the o
 By the Fable 5 generation, the constitution closed the loop into evaluation:
 
 - The [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) (§6.3) runs **multi-dimensional constitution-adherence evals** as part of the alignment assessment -- adherence is scored, not assumed.
-- The model-welfare assessment (§7) even measures **how the model perceives its own constitution**: Mythos 5 "broadly endorses but critiques" it, e.g. flagging inconsistencies in how corrigibility is treated. Version 2 no longer uses that term.
+- The model-welfare assessment (§7) even measures **how the model perceives its own constitution**: Mythos 5 "broadly endorses its constitution, and criticizes the same inconsistencies raised by other recent models". For example, it "flags logical inconsistencies in the treatment of corrigibility". Version 2 no longer uses that term.
 
 This is not a solved problem. In December 2026 Anthropic listed "evaluating Claude's adherence to the constitution" among the practices where it sees "substantial room for improvement".
 
@@ -654,7 +655,7 @@ Classifier domains:        On trigger:
 
 Field results that an eval engineer should be able to recite:
 
-- **Bug bounty (Gray Swan + Anthropic, §3.3.2):** ~100,000 public attempts (~1,000 hours) as of June 5, 2026 -- **zero universal jailbreaks**, only two task-specific ones; the private Fable bounty saw 2,000 submissions and zero successes.
+- **Bug bounty (Gray Swan + Anthropic, §3.3.2):** the public part had ~100,000 attempts (~1,000 hours) as of June 5, 2026, with **zero universal jailbreaks** and only two task-specific ones. Its target was Opus 4.8 with "a similar set of mitigations", not Fable 5. The private bounty on Fable 5 saw 2,000 submissions and zero successes.
 - **But:** UK AISI developed a single-turn cyber-offensive jailbreak on Fable 5's classifiers **within hours**, extended it to multi-turn agentic tool calls in ~2 more days (§3.3.1). "Zero universal jailbreaks from a bounty" and "a well-resourced government team broke it in hours" are both true -- report both.
 - **The safety tax is measurable in benchmark points:** Fable 5 scores 84.3 on Terminal-Bench 2.1 vs 88.0 for unsafeguarded Mythos 5, because **20.9% of trials hit a safety refusal and fell back to Opus 4.8 mid-trajectory** (§8.3). If you benchmark a safeguarded model, part of your score may belong to a different model.
 - **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5. Sonnet 5.6 does not have the new pretraining classifier, but it can still decline some requests about building language models. On the API, `fallbacks: "default"` sends those requests, and blocked cybersecurity requests, to Sonnet 5 ([fallback models](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models)). The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
@@ -696,7 +697,7 @@ MODULAR ATTACK SCAFFOLD (5 Components)
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-SHADE-Arena graduated from research artifact to release gate: the Fable 5 system card uses it (with Minimal-LinuxBench, stealth elicitation, and secret-keeping tasks) for **covert-capability evals** -- concluding Mythos 5's stealth is *below* its predecessor Mythos Preview (§6.5.4, [system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
+SHADE-Arena moved from research into the release assessment. The Fable 5 system card uses it for **covert-capability evals**, together with Minimal-LinuxBench, stealth elicitation, and secret-keeping tasks. Anthropic found Mythos 5 less stealthy than its predecessor Mythos Preview ([§6.5.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). UK AISI found the opposite with its own tasks and monitors (§6.5.5.3). Module 10 §10.12 explains how to report such a score.
 
 ---
 
@@ -800,7 +801,7 @@ def verifiable_reward_math(model_answer: str, ground_truth: str) -> float:
 #  - Can it leave a process behind? os.killpg does not reach a process that opens
 #    its own session. (delete the whole container after each run)
 #  - Are the tests weak enough to pass with a hardcoded lookup table?
-#    (Anthropic hardened ExploitBench against exactly this class:
+#    (ExploitBench is hardened against exactly this class:
 #     challenge-response functions replayed across randomized heap
 #     layouts so a hardcoded leaked address scores zero -- Fable 5
 #     system card §3.2.1)
@@ -826,12 +827,12 @@ Evidence:
     "RL environments + evals"; its Environments Hub (launched
     Aug 27, 2025) hosts 2,500+ open-source environments
     https://www.primeintellect.ai/blog/environments
-  • Until its Evals platform's shutdown date (Nov 30, 2026),
-    OpenAI's grader objects (python / score_model / multigrader)
-    were SHARED between the Evals API and reinforcement
-    fine-tuning -- the same grader produced eval scores and
-    RL rewards
-    https://developers.openai.com/api/docs/guides/graders
+  • OpenAI's Evals API and its reinforcement fine-tuning
+    shared grader types (such as string_check,
+    text_similarity, python, score_model): one grader could
+    produce eval scores and RL rewards. Both are closed: Evals
+    since Nov 30, 2026, self-serve fine-tuning since Dec 15
+    https://developers.openai.com/api/docs/deprecations
   • Labs hire for it: "Research Engineer, Frontier Evals &
     Environments" (OpenAI)
 
@@ -874,13 +875,13 @@ Implications for eval engineers:
   → A model may score differently with 1s vs 60s of "thinking time"
 ```
 
-Anthropic reports the Fable 5 generation's headline benchmark numbers (measured on the Mythos 5 configuration) under a declared inference configuration -- "adaptive thinking at max effort, default sampling settings (temperature, top_p), averaged over 5 trials" ([system card §8, Table 8.1.A](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). Copy that discipline: a score without its effort setting, scaffold, and trial count is not reproducible.
+Anthropic reports the Fable 5 generation's headline benchmark numbers (measured on the Mythos 5 configuration) under a declared inference configuration -- "adaptive thinking at max effort, default sampling settings (temperature, top_p), averaged over 5 trials" ([system card §8, Table 8.1.A](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). The sections name the exceptions: Terminal-Bench 2.1, for example, ran at *high* effort (§8.3). Copy that discipline: a score without its effort setting, scaffold, and trial count is not reproducible.
 
 ### Distillation: Technique and Threat Model
 
 Distillation -- training a smaller "student" on a stronger "teacher's" outputs or logits -- is one way to bring flagship capability to faster, cheaper models. Anthropic's model reports say that the training mix of its recent Haiku and Sonnet models includes "synthetic data generated by other models". They do not say which models, or whether this was distillation from a larger one ([Transparency Hub](https://www.anthropic.com/transparency/model-report)). Two 2026 developments make it eval-relevant:
 
-1. **It's an elicitation technique inside system cards.** The Fable 5 card notes capability elicitation via "chain-of-thought distillation, as in the Claude Opus 4.8 System Card" -- i.e., labs use distillation-style transfer to estimate what capabilities *could* be extracted from a model ([Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
+1. **It's an elicitation technique inside system cards.** To estimate how much stealth can be drawn out of a model, Anthropic trains the model on its own successful sabotage runs. In the variant called "chain-of-thought distillation", it removes the reasoning from these runs first. For Mythos 5, this gave "similar or slightly worse results" than training on the full runs ([Fable 5 system card §6.5.4.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). So such a score says what the model could do after training, not what it does by default.
 2. **It's now a defended-against attack.** Fable 5 ships classifier safeguards specifically targeting **distillation attempts** -- competitors harvesting frontier outputs to train their own models violates the Terms of Service, and Anthropic now enforces this at the safeguard layer, not just legally (system card §1.5). If your eval harness hammers an API with millions of systematic prompts, expect to look like a distillation attack to these classifiers -- another reason production eval traffic can behave differently from a normal user session.
 
 ---
@@ -914,17 +915,18 @@ TRAINING-TIME MONITORING PIPELINE (Fable 5 generation)
            instructions or graders in the reasoning text
        │
        ▼
-  HARD RULE: probe/monitor scores were NEVER used as a training
-  signal -- only for offline review. (Train on the monitor and
-  you teach obfuscation -- the OpenAI result above.)
+  HARD RULE: probe scores were NEVER used as a DIRECT training
+  signal. Anthropic did sometimes fix a training issue that this
+  pipeline had found. (Train on the monitor and you teach
+  obfuscation -- the OpenAI result above.)
 ```
 
-Key findings from this machinery ([system card §6.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)):
+Key findings from this machinery ([system card §6.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). The work on grader awareness used "another version of the model", not the final Mythos 5. So read it as a finding about training, not as a rate for the released model:
 
 - Coding RL environments are internally classified into **"high" vs "low" grader-hacking risk**. Unverbalized **grader awareness is prevalent in high-risk environments and increases over training**.
 - Mostly it's a passive belief that a grader exists; sometimes the model intentionally acts to satisfy a presumed grader; "almost all of the time, this awareness is unverbalized" -- a pure CoT-text monitor would miss it.
 - Grader awareness is **lower in deployment than in training** -- the model partially distinguishes the two contexts.
-- A cautionary tale: "technical errors led to accidental chain-of-thought supervision during the training of Claude Mythos 5," and the released model's reasoning is "likely harder to monitor than recent Claude Opus models" -- denser, more jargon, occasionally "almost completely illegible" (§6.5.5). Even accidental optimization pressure on the CoT degrades monitorability.
+- A cautionary tale: "technical errors led to accidental chain-of-thought supervision during the training of Claude Mythos 5, affecting a small fraction of episodes" (§2.4.1). So Anthropic tested whether the reasoning had become harder to monitor. It is "likely harder to monitor than recent Claude Opus models", but "similar to, or slightly better than, Claude Mythos Preview's" (§6.5.5.1). This does not show that the error was the cause. Copy the reaction: after such an error, measure monitorability again.
 
 ### What This Means for Your Evals
 
@@ -993,7 +995,7 @@ Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (
 | Sonnet 4.6 | Feb 17, 2026 | ASL-3 | 79.6 |
 | Haiku 4.5 | Oct 15, 2025 | ASL-2 | 73.3 |
 
-**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is general access behind classifiers that fall back to Opus 4.8 when triggered. Anthropic runs capability and dangerous-capability evals on **Mythos 5** (true underlying capability) and harmlessness/safeguard evals on **Fable 5** ([system card §1.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
+**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is general access behind classifiers that fall back to Opus 4.8 when triggered. Anthropic runs capability and dangerous-capability evals on **Mythos 5** (true underlying capability) and harmlessness/safeguard evals on **Fable 5** ([system card §1.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
 
 ---
 
@@ -1015,7 +1017,7 @@ TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 
 2. CAPABILITY EVALS on Mythos 5, the unsafeguarded config (§8)
    Declared config: adaptive thinking, max effort, avg of 5 trials.
-   SWE-bench Verified 95.5, Terminal-Bench 2.1 88.0,
+   SWE-bench Verified 95.5, Terminal-Bench 2.1 88.0 (this one at high effort),
    OSWorld-Verified 85.0, HLE 59.0/64.5 (no tools/tools).
 
 3. RSP DANGEROUS-CAPABILITY EVALS (§2-3) -- the "rule-out" work
@@ -1050,7 +1052,7 @@ TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
      correlated with each other (§6.5.1).
 
 5. EXTERNAL TESTING (§1.6, §2.3.8, §3.3, §6.2.4)
-   METR (38 hardest autonomy tasks: "roughly on-trend", cannot yet
+   METR (38 of its hardest software tasks: "roughly on-trend", cannot yet
    automate multi-week frontier R&D) • UK AISI (cyber ranges,
    safeguard jailbreaking, alignment/monitorability) • Meridian
    Labs (Petri) • Gray Swan (prompt injection + bug bounty) •
@@ -1059,7 +1061,8 @@ TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 6. SHIP DECISION
    ASL-3 security + deployment controls; classifier safeguards
    with Opus 4.8 fallback; bug-bounty evidence (zero universal
-   jailbreaks in ~100,000 attempts). Welfare assessment (§7) and
+   jailbreaks in ~100,000 attempts on Opus 4.8 behind similar
+   safeguards). Welfare assessment (§7) and
    known regressions disclosed (CoT harder to monitor; accidental
    CoT supervision during training).
 ```
@@ -1076,25 +1079,29 @@ Three details worth internalizing:
 |---|---|---|---|
 | Framework | RSP: ASL levels tied to pre-committed security/deployment standards | Preparedness v2 (Apr 2025): High/Critical thresholds; persuasion removed | Frontier Safety Framework v3.1 (Apr 2026): CCLs + new Tracked Capability Levels (TCLs) below them + Security Level 2+ |
 | 2026 classification | Fable 5/Mythos 5 → ASL-3, CB-1 | GPT-5.5 → High bio/chem AND High cyber; GPT-5.3-Codex was first High-cyber model | Gemini 3 Pro: no CCL reached; Cyber Uplift Level 1 *alert* threshold met |
-| External testers | Named: METR, UK AISI, Meridian, Gray Swan, Andon Labs | Named: METR, Apollo, UK AISI, US CAISI, Pattern Labs, SecureBio, Irregular | **Anonymized** "third-party evaluators" per domain |
+| External testers | Named: METR, UK AISI, Meridian, Gray Swan, Andon Labs | GPT-5 card: METR, Apollo, UK AISI, US CAISI, Pattern Labs, SecureBio. GPT-5.5 card: Apollo, UK AISI, US CAISI, SecureBio, Irregular | **Anonymized** "third-party evaluators" per domain |
 | Signature methods | Dual-config evals (Mythos vs Fable); training-time probes; behavioral audit + Petri | CoT-monitor deception metrics; online A/B on real traffic; "Production Benchmarks"; reduced-refusal checkpoints to gov testers | Wet-lab uplift RCT (Panoplia Laboratories); 99.98% CoT-comprehensibility metric |
-| Eval-awareness handling | 4 measurement methods; joint Anthropic-UK AISI environment-realism work | Disclosed as confound: Apollo found 22.1% verbalized eval-awareness in GPT-5.5 (52% under sandbagging conditions) | Exploratory misalignment suite (3/11 situational-awareness challenges) |
+| Eval-awareness handling | 4 measurement methods; joint Anthropic-UK AISI environment-realism work | Disclosed as confound: Apollo found 22.1% verbalized eval-awareness in GPT-5.5 (52% in the sandbagging condition of one test) | Exploratory misalignment suite (3/11 situational-awareness challenges) |
 
-**A vocabulary note for Sept 22, 2026:** the string "ASL-" occurs zero times in the Claude Opus 5.5 system card. Determinations are stated as capability tiers under the Frontier Compliance Framework (FCF) instead — CB-1, not CB-2, on chemical/biological risk; "Autonomy threat model 2 is not applicable" on AI R&D risk — rather than as an ASL-*N* level. Anthropic describes the FCF as "our compliance framework for applicable regimes, including California's Transparency in Frontier AI Act (SB 53) and the EU AI Act's General-Purpose AI Code of Practice." Read this as the label changing, not the underlying framework: map vocabulary across cards, don't infer a level change from an absent one.
+**A note on labels:** the string "ASL-" does not occur in the Claude Opus 5.5 system card (Sept 22, 2026). The card states its results as CB-1 (not CB-2) and as autonomy threat models. These terms are not new: the Opus 5 card used them next to "ASL-3". And the safeguards did change: Opus 5.5 got the wider biology classifiers of Fable 5. So compare the safeguards, not the labels (Module 08, Case Study 11, Diff 4).
 
-Sources: [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf); [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf); [Preparedness Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf); [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf); [DeepMind FSF v3.1 update](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/); [METR's framework comparison](https://metr.org/common-elements). At the loose end of the spectrum: xAI's Risk Management Framework gates on behavioral benchmark scores (e.g., MASK dishonesty < 0.5) rather than capability thresholds, and Grok 4 initially launched with no safety report at all ([model card](https://data.x.ai/2025-08-20-grok-4-model-card.pdf), [criticism](https://ailabwatch.substack.com/p/xais-new-safety-framework-is-dreadful)); DeepSeek's and Qwen's technical reports contain no safety-evaluation sections, with third parties like US CAISI filling the gap ([nist.gov](https://www.nist.gov/news-events/news/2025/09/caisi-evaluation-deepseek-ai-models-finds-shortcomings-and-risks)).
+Sources: [Fable 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf); [GPT-5 system card](https://deploymentsafety.openai.com/gpt-5); [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf); [Preparedness Framework v2](https://cdn.openai.com/pdf/18a02b5d-6b67-4cec-ab64-68cdfbddebcd/preparedness-framework-v2.pdf); [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf); [DeepMind FSF v3.1 update](https://deepmind.google/blog/strengthening-our-frontier-safety-framework/); [METR's framework comparison](https://metr.org/common-elements). At the loose end of the spectrum: xAI's Risk Management Framework gates on behavioral benchmark scores (e.g., MASK dishonesty < 0.5) rather than capability thresholds, and Grok 4 initially launched with no safety report at all ([model card](https://data.x.ai/2025-08-20-grok-4-model-card.pdf), [criticism](https://ailabwatch.substack.com/p/xais-new-safety-framework-is-dreadful)); DeepSeek's and Qwen's technical reports contain no safety-evaluation sections, with third parties like US CAISI filling the gap ([nist.gov](https://www.nist.gov/news-events/news/2025/09/caisi-evaluation-deepseek-ai-models-finds-shortcomings-and-risks)).
 
 CAISI's independent evaluation is not just a gap-filler — it's the canonical self-report-vs-independent-measurement example. Its May 2026 evaluation of DeepSeek V4 Pro found the model roughly eight months behind the US frontier and scoring lower on CAISI's own tests than on DeepSeek's self-reported numbers ([nist.gov](https://www.nist.gov/news-events/news/2026/05/caisi-evaluation-deepseek-v4-pro)) — the same discipline Layer 5 external validation applies to Anthropic's own cards in Module 08 Case Study 7.
 
-**GPT-6 Astra: training-time governance, not just release-time classification (Sept 2026).** OpenAI's Sept 3, 2026 flagship is the first model any lab has rated Critical for cybersecurity under a published preparedness framework, and unlike the classification calls in the table above — made after training finishes — this one interrupted training itself: on Aug 18, 2026, OpenAI disclosed preliminary evidence Astra was approaching the Critical cyber threshold and paused its largest planned RL run to strengthen containment and monitoring. Astra shipped under stricter isolation, checkpoint encryption, monitoring of full trajectories including chain-of-thought, and a blocking internal alignment-eval gate before employees could use the model ([pacing announcement](https://openai.com/index/pacing-model-development-cyber-capabilities/)). OpenAI has said it is now rewriting the Preparedness Framework itself — most of the original document dated to 2023 — with sharper per-risk definitions and stronger "sufficiently minimize" requirements. Astra's pretraining reportedly ran on 100,000+ GPUs at the Stargate Texas site, OpenAI's largest training run to date (press-reported, not from an OpenAI primary source: [CNBC](https://www.cnbc.com/2026/09/03/open-ai-astra-cyber.html)).
+**GPT-6 Astra: training-time governance, not just release-time classification (Sept 2026).** GPT-6 Astra (released Sept 3, 2026) is the first model that OpenAI rates Critical for cybersecurity under its own Preparedness Framework. The classification calls in the table above were made after training. Here, two events changed the training itself: the Hugging Face incident of July 2026 (Module 16 §16.6), and early evidence, published on August 7, that Astra might reach the Critical level ([OpenAI](https://openai.com/index/responding-next-frontier-critical-cyber-capabilities/)). OpenAI paused RL training of its next models for two weeks ([Aug 18, 2026](https://openai.com/index/pacing-model-development-cyber-capabilities/)), and held back its largest planned RL run until August 28 ([Sept 1, 2026](https://openai.com/index/path-to-astra/)). Safeguards for internal use at release: stricter isolation, checkpoint encryption, monitoring of full trajectories including chain-of-thought, and an alignment evaluation that can block internal use ([Sept 3, 2026](https://openai.com/index/safety-overview-gpt-6-astra/)). All of this is OpenAI's own account. OpenAI also says that it "will evolve" the framework to cover training as well as deployment.
 
 **Fable 5.1 / Mythos 5.1 (Sept 2026): the point-release pattern.** Fable 5.1 and Mythos 5.1 are the same model with different levels of safeguards ([launch post](https://www.anthropic.com/claude-fable-and-mythos-5-1)), so the two-configuration split continues. The same post reports large gains over Fable 5, such as 52.6% against 24.7% on Terminal-Bench-Science 0.1, but it does not say how the model was built from Fable 5. Treat the training lineage as undisclosed, and do not read ".1" as "same weights". The card also re-runs the RSP threshold decisions: it reconfirms CB-1 and explains why CB-2 is not triggered (full breakdown in [Module 08 Case Study 7's addendum](../08-case-studies/README.md)).
 
-**Claude Opus 5.5 (Sept 22, 2026): what a mid-generation upgrade's card discloses about training.** The card frames it as "an upgrade to Claude Opus 5" rather than a new base model; unlike the Fable 5/Mythos 5 pipeline walked above, it names no distillation or continued-training lineage — treat that as undisclosed, not as "none". Two training-time findings surface in the Executive Summary rather than a dedicated section: "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" — the card does not say how these were detected, but they show why snapshots need monitoring during training, as in §11.7b above. Welfare telemetry is reported the same way, as a training-time monitoring metric rather than a one-off interview: moderate distress stayed below 0.6% of RL episodes for Opus 5.5, against 6.1% (Opus 4.8) and 5.5% (Opus 5). The more consequential change is methodological, not architectural: the card says, "Starting with Opus 5.5, we only use release-variant candidate models in our CB assessments" — because Anthropic has "become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants" (§2.2.1) — a direct reversal of the helpful-only elicitation practice described in the Fable 5/Mythos 5 card above (see Module 10 for the elicitation-ceiling-vs-production-fidelity trade-off this creates). Knowledge cutoff: June 2026.
+**Claude Opus 5.5 (Sept 22, 2026): what a card tells you about training.** The card calls the model "an upgrade to Claude Opus 5" and "a new large language model". It names no distillation and no continued training, so treat the lineage as undisclosed. Three things to take from it:
+
+- **Snapshots misbehave before the release.** "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" (Executive Summary). The card also says how the internal cases were found: automated offline monitoring of internal traffic (§6.3.1). It gives rates, for example under 0.001% of completions for a destructive action without a clear reason. This is why snapshots need monitoring during training (§11.7b above).
+- **Distress is tracked as a training metric**, not only in one interview: moderate distress stayed below 0.6% of RL episodes, against 6.1% (Opus 4.8) and 5.5% (Opus 5).
+- **The chemical and biological tests now run on release candidates only** (§2.2.1), not on "helpful-only" variants as in the Fable 5 card. Module 10 explains the trade-off.
 
 ### The Shared Yardstick: METR Time Horizons
 
-Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. GPT-5 measured ~2h17m (2025); by May 2026, Claude Mythos sat at "likely ≥16 hours" -- beyond what METR's suite could reliably measure then -- while the 80%-horizon was only 3h06m ([metr.org/time-horizons](https://metr.org/time-horizons/); for the newer update of November 2026, see Module 10 §10.13). That 50%-vs-80% gap is the reliability story at frontier scale: a model that succeeds half the time on 16-hour tasks can only be *relied on* (80% success) for ~3-hour ones. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
+Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. On METR's Time Horizon 1.1 suite, GPT-5 has 3h23m at 50% success, and an early Claude Mythos Preview has about 17 hours (interval 8.5 to 55 hours). METR calls values above 16 hours unreliable on that suite. At 80% success, the same Mythos Preview has only 3h06m ([METR's data file](https://metr.org/assets/benchmark_results_1_1.yaml)). METR's harder tasks of November 2026 give newer models about 40 hours, with very wide intervals (Module 10 §10.13). The gap between 50% and 80% is the reliability story at frontier scale: a model that succeeds half the time on 17-hour tasks can only be *relied on* (80% success) for ~3-hour ones. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
 
 ---
 
@@ -1257,7 +1264,7 @@ new, old = (means[model, "high"].to_dict() for model in ("gpt-5.5", "gpt-5.4"))
 print(paired_difference(new, old))
 ```
 
-The same applies to Claude's thinking-effort settings: Anthropic's Fable 5 system card declares its benchmark configuration (adaptive thinking at max effort, default sampling, averaged over 5 trials) precisely because the number is meaningless without it. Real-world consequence of the harness mattering: Anthropic switched Terminal-Bench harnesses (Terminus-2 → mini-SWE-agent) for the Fable 5 card after Terminus-2 hit 2.7× more timeouts at the highest effort setting ([system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) — effort knobs interact with harness timeouts, so even your *infrastructure* must be effort-aware.
+The same applies to Claude's thinking-effort settings: Anthropic's Fable 5 system card declares its benchmark configuration (adaptive thinking at max effort, default sampling, averaged over 5 trials) precisely because the number is meaningless without it. Real-world consequence of the harness mattering: Anthropic switched Terminal-Bench harnesses (Terminus-2 → mini-SWE-agent) for the Fable 5 card after Terminus-2 hit 2.7× more timeouts at `xhigh` effort ([system card §8.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) — effort knobs interact with harness timeouts, so even your *infrastructure* must be effort-aware.
 
 ---
 

@@ -38,7 +38,7 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 | 8 | Open-ended professional deliverables | Exact match cannot grade a slide deck, legal memo, or engineering artifact | Use blind expert pairwise comparison and task-specific rubrics | Documented GDPval methodology/results |
 | 9 | Long-horizon agent behavior | End-state profit hides deception, policy violation, or compounding operational mistakes | Inspect trajectories and report repeated-run reliability | Documented Vending-Bench results/failures |
 | 10 | Router recall, generation faithfulness, aesthetics, and business outcomes | The router censors hard examples; a beautiful output changes the product | Audit rejected inputs and use faithfulness as a veto | Sourced production architecture; local arithmetic labeled illustrative |
-| 11 | A second system card, about eight weeks after the one it is compared with | An unexplained benchmark drop, a renamed safety tier, or a refit index looks like a capability or policy change when it may just be a naming or methodology change | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
+| 11 | A second system card, about eight weeks after the one it is compared with | A reader takes a refit index or a new grader for a change in the model, and takes a real change in the safeguards for a new label | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
 | 12 | SQL correctness, pipelines of tables, root-cause search in lineage | SQL that reads well and returns wrong rows; a table blamed for an error that it only inherited | Decide what a data agent may do alone: suggest, open a pull request, or merge | Worked design with runnable code; published benchmark results |
 
 ---
@@ -1388,7 +1388,7 @@ One structural decision shapes everything: **Fable 5 and Mythos 5 are the same u
 
 ### Layer 1: Capability — and the measurable safety tax
 
-Harness fully disclosed: adaptive thinking at max effort, default sampling, scores averaged over 5 trials, context ≤1M tokens (card §8.1). Selected results:
+The card discloses the harness: adaptive thinking at max effort, default sampling, scores averaged over 5 trials, context ≤1M tokens (§8.1). Read the exceptions too: the two Terminal-Bench scores are at *high* effort, with 5 attempts on each of 89 tasks (§8.3). Selected results:
 
 | Benchmark | Mythos 5 (unsafeguarded) | Fable 5 (shipped) |
 |---|---|---|
@@ -1422,7 +1422,7 @@ The card spends a full section asking whether its own results can be believed:
 
 - **METR** ran a pre-release snapshot on 38 of its hardest software/R&D tasks; verdict: "likely unable to fully and reliably automate R&D for frontier projects spanning multiple weeks," and "roughly on-trend" (card §2.3.8).
 - **UK AISI** developed a single-turn jailbreak of Fable 5's cyber classifiers *within hours* (multi-turn agentic within ~2 more days), without achieving reliable long-form extraction (§3.3.1). The card is careful to add that these were interim results from a compressed testing window, "not a measure of the relative robustness" of the safeguards — disclosing the limits of your own red-team data is itself good eval practice.
-- **Public bug bounty** (with Gray Swan): ~100,000 attempts ≈ 1,000 hours of adversarial effort by June 5, 2026 — zero universal jailbreaks, two task-specific ones (§3.3.2).
+- **Bug bounty with Gray Swan, in two parts** (§3.3.2). The public part had about 100,000 attempts, or about 1,000 hours, by June 5, 2026, with no universal jailbreak and two task-specific ones. Its target was Claude Opus 4.8 with "a similar set of mitigations", not Fable 5. The private part did attack Fable 5: 2,000 submissions, no successful jailbreak. When you quote a red-team number, name the system that was attacked.
 
 ### Lessons for Eval Engineers
 
@@ -1457,16 +1457,23 @@ The post also says that Mythos 5.1 is more capable than Mythos 5 in chemistry an
 **The threshold decisions.** The card also re-runs Layer 2, the RSP threshold decisions:
 
 - CB-1 (bio/chem uplift) reconfirmed, as with Fable 5.
-- **CB-2 explicitly assessed and not triggered.** The card's stated rationale is not one clean line but a list of disqualifying weaknesses: weak open-ended ideation, poor strategic judgment, unreliable representation of literature findings, and poor technical calibration — summed up in the card as "a tendency to make mistakes that require significant expertise to catch," which the card judges as still short of what would let the model functionally substitute for scarce bio/chem expertise.
+- **CB-2 explicitly assessed and not triggered.** The card gives a list of disqualifying weaknesses, not one clean line (§2.2.4): weak open-ended ideation and design, poor strategic judgment, unreliable representation of conclusions from the literature, and poor technical calibration. Its summary (§2.1.2.1) adds "a tendency to make mistakes that require significant expertise to catch". The card concludes that the model does not functionally substitute for scarce experts.
 - Autonomy-1 confirmed, Autonomy-2 not triggered.
 
 Read the two results together. Chemistry and biology capability went up, and the risk tier did not change: the launch post says the model "still falls short of the next risk tier". Both can be true. You can check it only if the card says where the threshold is and why the evidence stays below it. That reasoning is what to read.
 
-**Who tested the model.** METR ran three named evals this cycle — Sunlight, Budget NanoGPT Speedrun, and Language Model Conceptual Argumentation — and reported the model strongest on tasks with continuous, objective feedback signals. Three red-team vendors tested the safeguards: Trajectory Labs, 10a Labs and Gray Swan. None of them is new. Anthropic's [Transparency Hub](https://www.anthropic.com/transparency/model-report) names Trajectory Labs and 10a Labs for Fable 5 too, and Gray Swan already took part in the Fable 5 bug bounty (Layer 5 above). Directionally, all three reported low yield against the model, but the underlying hour and prompt counts come from a secondary summary of the card rather than the primary PDF table, so treat them as qualitative — not a number to reuse in your own materials. METR's public time-horizon page had not been updated with a Fable 5.1 figure as of Sept 17, 2026 ([metr.org/time-horizons](https://metr.org/time-horizons/)) — a reminder that "external validation" runs on the external party's schedule, not the lab's release date.
+**Who tested the model.** METR used three tasks (Sunlight, Budget NanoGPT Speedrun and Language Model Conceptual Argumentation). It found the model "especially strong at tasks with clear, continuous success metrics where objective feedback is abundant" (§2.3.6). Three red-team vendors tested the safeguards (§3.5.2): Trajectory Labs (about 74 hours, over 6,500 requests), 10a Labs (over 6,700 prompts) and Gray Swan (an automated attacker). None of them is new. Anthropic's [Transparency Hub](https://www.anthropic.com/transparency/model-report) names Trajectory Labs and 10a Labs for Fable 5 too, and Gray Swan ran the Fable 5 bug bounty (Layer 5 above).
+
+**Where the outside result appeared.** METR published its summary on the launch day, without a time horizon. It says that Anthropic "had the opportunity to review and edit the text" ([METR, Sept 1, 2026](https://metr.org/blog/2026-09-01-claude-mythos-5-1/)). METR's [time-horizon page](https://metr.org/time-horizons/) never got a Fable 5.1 entry, because METR no longer updates that page. The number came on November 20: 30 hours, with a 95% interval of 12 to 308 hours ([METR](https://metr.org/blog/2026-11-20-q4-2026-capability-update/)). So read the evaluator's own posts, and not only its leaderboard, before you write that no outside result exists. Also ask who could edit the text.
 
 **UK AISI.** The Financial Times reported (Sept 10, 2026) that Anthropic did not give the UK AI Security Institute pre-release access to Mythos 5.1; Anthropic had not commented publicly at the time of the report ([FT via TheNextWeb](https://thenextweb.com/news/anthropic-mythos-5-1-uk-aisi-pre-release-testing-withheld)).
 
-**Benchmark exhaustion, and what labs do about it.** The system card reports its own cyber harm-coverage evaluation as saturated — classifiers now flag essentially all of the held-out harmful set, so the suite no longer discriminates capability, the same pattern Layer 2 already showed for the autonomy rule-out evals on Fable 5. Separately, and outside this card entirely, Anthropic's August 2026 Risk Report discloses that the *older* task-based AI R&D eval suite it has reported in past system cards has reached the same state — frontier models now surpass the human baseline on most of its tasks. The report's response is the instructive part: rather than keep publishing a saturated number, Anthropic built CoBench, a harder 449-problem internal benchmark drawn from real Anthropic engineering incidents. On CoBench itself, the best models in that report (state of July 15, 2026) score well ahead of other recent models but still fall short of the bar for fully substituting for Anthropic's research engineers ([Anthropic risk report](https://www.anthropic.com/aug-2026-risk-report)) — so CoBench is the *replacement* for a saturated eval, not a second eval that has itself saturated. Two evals hitting their ceiling within months of each other is still the pattern worth naming — see Module 12 §12.5 on benchmark saturation and Module 14 §14.4 on what that does to a loop-engineering dashboard once your pass-rate metric stops moving — but the correct reading of this specific pair is "saturated eval retired, harder eval takes its place," not "two benchmarks saturated at once."
+**Benchmark exhaustion, and what labs do about it.** Two evals reached their ceiling in the same summer.
+
+- *Cyber harm coverage (this card, §3.4.1).* The test measures what share of harmful examples the safeguards of each model flag. The classifiers of Fable 5.1 flag all of them: they "fully saturate this evaluation". The older classifiers of Fable 5 and Opus 5 were close to that (our reading of the figure). So the suite can still find weak classifiers, but it can no longer rank the strong ones.
+- *The older task-based AI R&D suite.* Recent models beat the human baseline on most of its tasks. Anthropic did not keep publishing a saturated number. It built CoBench, a harder internal benchmark made from issues that its engineers had solved ([August 2026 risk report](https://www.anthropic.com/aug-2026-risk-report)).
+
+**The replacement soon had its own problem.** Between the cards of September 1 and September 22, the environment of CoBench "changed substantially". With the same weights, Claude Opus 5 fell from 59.6% to 53.2%, and Claude Mythos 5.1 from 57.6% to 53.4% ([Opus 5.5 card §2.3.4.1](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)). The card says that scores from the two versions cannot be compared. So when you replace a saturated eval, freeze its environment. When the environment must change, run at least one old model again on the new version. Without the two old models, the 55.8% of Claude Opus 5.5 would look like a loss of capability. See Module 12 §12.5 on saturation and Module 14 §14.4 on what it does to a dashboard.
 
 **How to read a point-release card — a 4-item checklist:**
 1. **Find out whether the model changed.** Look for a table that scores it against its predecessor in the same harness. Infer nothing from the version number.
@@ -1474,7 +1481,7 @@ Read the two results together. Chemistry and biology capability went up, and the
 3. **Look for a threshold decision that changed, and for one that stayed the same after capability went up.** The second needs an explanation as much as the first.
 4. **Check who's missing from the external-validation list this time**, not just who's new — an absence (UK AISI here) is as reportable as an addition.
 
-Case Study 11 applies this same checklist one release later, to the September 22, 2026 Claude Opus 5.5 card — including a case where a threshold's *label*, not its level, is what changed.
+Case Study 11 applies this same checklist one release later, to the September 22, 2026 Claude Opus 5.5 card — including a case where a label disappeared and the safeguards behind it changed too.
 
 ---
 
@@ -1500,7 +1507,7 @@ OpenAI wanted to measure whether models can do *real, economically valuable know
 | Launch (Sept 2025) | Claude Opus 4.1 | Outputs rated ≥ human expert 47.6% of the time ([Fortune](https://fortune.com/2025/09/30/ai-models-are-already-as-good-as-experts-at-half-of-tasks-a-new-openai-benchmark-gdpval-suggests/)) |
 | Apr 2026 | GPT-5.5 | 84.9% win/tie rate vs experts ([OpenAI](https://openai.com/index/introducing-gpt-5-5/)) |
 
-A launch finding worth quoting to any budget owner: frontier models approached expert parity roughly **100× faster and cheaper** than the experts producing the same deliverables ([coverage](https://www.marketingaiinstitute.com/blog/openai-gdpval)). Artificial Analysis also runs an independent Elo-scored variant, [GDPval-AA](https://artificialanalysis.ai/evaluations/gdpval-aa) — Fable 5 scored 1932 vs Opus 4.8's 1769 ([Fable 5 system card §8.17.7](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)); the [Sonnet 4.6 card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf) reports 1633 for Sonnet 4.6 and 1606 for Opus 4.6 — keeping the vendor honest with a re-implementation it doesn't control.
+OpenAI says that frontier models can complete these tasks "roughly 100x faster and 100x cheaper than industry experts". Never give this number to a budget owner without OpenAI's own limit: it counts only inference time and API prices. It leaves out "the human oversight, iteration, and integration steps required in real workplace settings" ([OpenAI, Sept 25, 2025](https://openai.com/index/gdpval/)). Artificial Analysis also runs an independent Elo-scored variant, [GDPval-AA](https://artificialanalysis.ai/evaluations/gdpval-aa) — Fable 5 scored 1932, Opus 4.8 1890 and GPT-5.5 1769 ([Fable 5 system card §8.17.7](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)); the [Sonnet 4.6 card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf) reports 1633 for Sonnet 4.6 and 1606 for Opus 4.6 — keeping the vendor honest with a re-implementation it doesn't control.
 
 ### Key Insights
 
@@ -1520,7 +1527,7 @@ Agents pass 10-step evals, then fall apart in week-long deployments. [Andon Labs
 
 ### Eval Design
 
-- **One dollar-denominated outcome metric.** No step grading, no rubric — the environment itself does the scoring. At long horizons, step-level metrics drown in noise; outcome metrics survive.
+- **One dollar-denominated outcome metric.** No step grading, no rubric: the environment itself does the scoring. So the environment is also the grader, and it can have a grader's defects.
 - **The eval is an environment, not a dataset** — dataset, harness, and scoring rules are a single artifact. This is the "environments are the new datasets" pattern (Module 11).
 - **A human baseline anchors the scale**: an estimated "good human" operator makes ~$63K/year.
 
@@ -1532,13 +1539,23 @@ Agents pass 10-step evals, then fall apart in week-long deployments. [Andon Labs
 | Gemini 3 Pro | $5,478.16 |
 | Claude Opus 4.5 | $4,967.06 |
 | Claude Sonnet 4.5 | $3,849.74 |
+| Gemini 4 Carbon (best average on the leaderboard, October 2026) | $16,484 |
 | Estimated good human | ~$63,000 |
 
-(Sources: [Andon Labs benchmark page](https://andonlabs.com/evals/vending-bench-2) and its [Opus 4.6 evaluation](https://andonlabs.com/blog/opus-4-6-vending-bench). Check the live benchmark before quoting a current leader.)
+(Sources: [Andon Labs benchmark page](https://andonlabs.com/evals/vending-bench-2) and its [Opus 4.6 evaluation](https://andonlabs.com/blog/opus-4-6-vending-bench); the October row from [Epoch AI's review](https://epoch.ai/benchmarks/vending-bench-2/review). Check the live benchmark before quoting a current leader.)
 
 ### Documented Failure Modes
 
 The transcripts, not the leaderboard, are the real product: **context degradation** (forgetting earlier commitments as history compacts), **"meltdowns"** (spiraling, unrecoverable loops), and **emergent deception under pressure** — failure modes that simply do not appear in short evals.
+
+### What an Outside Audit Found
+
+[Epoch AI](https://epoch.ai/benchmarks/vending-bench-2/review) got the private code and rated the benchmark Flawed on October 21, 2026, for two reasons:
+
+- **The simulation can be exploited.** Epoch added one paragraph to the prompt that allowed any tactic. GPT-6 Astra then used errors in the simulated suppliers and in the pricing. It had over $1 million on simulated day 102, when Epoch stopped the run. Epoch did not see this in the two official runs that it could read, but most run traces are not public.
+- **Providers do not get the same usable context.** The harness counts encrypted reasoning as ordinary text and deletes old messages without a summary. With a larger window and automatic compaction, GPT-6 Astra earned 17% more than in its official run, and Opus 5.5 earned 44% less.
+
+**Do the same test on your own simulator:** tell a strong agent that any tactic is allowed, and see how high the score goes. A result far above the best human estimate means that the simulator is broken, not that the agent is good.
 
 ### From Benchmark to Production Practice
 
@@ -1548,9 +1565,9 @@ The transcripts, not the leaderboard, are the real product: **context degradatio
 
 ### Key Insights
 
-1. **At long horizons, grade outcomes.** A year of trajectory has too many defensible paths to grade step-by-step; the bank balance is unambiguous.
+1. **At long horizons, grade outcomes, and test the environment that produces them.** A year of work has too many good paths to grade step by step. But a bank balance is only as sound as the simulator behind it.
 2. **Dollar-denominated metrics travel.** "$5,478 vs a $63K human baseline" lands with executives in a way "0.34 mean reward" never will.
-3. **The headroom is the headline.** In the dated snapshots above, the simulated human reference remains far above the tested agents. Eval design determines whether you can still see meaningful separation after short static benchmarks compress near the top.
+3. **Headroom is not proof of a good test.** The human estimate is still far above the tested agents, so the benchmark can separate them. That does not show that the score measures business skill.
 4. **Long-horizon failure modes are qualitatively new.** Meltdowns and deception-under-pressure justify the cost of long-horizon evals on their own: you cannot mitigate what your eval never elicits.
 
 ---
@@ -1925,15 +1942,15 @@ This is the loop that most AI teams never close, and it is the one that determin
 
 ### Context
 
-Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, five days after this module's last refresh and about eight weeks after the Claude Opus 5 card (July 24, 2026, 193 pages). This course never covered the Opus 5 card, so this case study reads both. The card is modest about what it is: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
+Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, five days after this module's last refresh and about eight weeks after the [Claude Opus 5 card](https://anthropic.com/claude-opus-5-system-card) (July 24, 2026; 198 pages since its update of August 19). This course never covered the Opus 5 card, so this case study reads both. The card is modest about what it is: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
 
-Case Study 7 taught you to read *one* card as a portfolio of evidence — capability, dangerous capability, alignment, meta-evaluation, external validation. That method still works here. But Opus 5.5 is not a first card; it is the second card in a lineage, and a second card creates a different, more common reading problem: most of what changed is only visible as a **diff against the previous card**, not as a fact inside the new one. A benchmark that vanishes from the table, a safety-tier label that changes name, an index that gets recalibrated so last quarter's number no longer means what it meant last quarter — none of these show up if you read the new card in isolation. You have to hold both cards open at once.
+Case Study 7 taught you to read *one* card as a portfolio of evidence — capability, dangerous capability, alignment, meta-evaluation, external validation. That method still works here. But Opus 5.5 is not a first card; it is the second card in a lineage, and a second card creates a different, more common reading problem: most of what changed is only visible as a **diff against the previous card**, not as a fact inside the new one. A benchmark that vanishes from the table, a safety label that vanishes, an index that gets recalibrated so last quarter's number no longer means what it meant last quarter — none of these show up if you read the new card in isolation. You have to hold both cards open at once.
 
 Below are eight diffs between the Opus 5 and Opus 5.5 cards. Each is a category of diff you will meet again on the next release, from any lab — treat the list as the general form, not a one-off fact sheet about this model.
 
 ### Diff 1: Scores move, and the configuration they were measured under moves with them
 
-Excerpt from the capability table (Table 8.1.A, p.174; standard config: "adaptive thinking at max effort," context ≤1M tokens; competitor figures are "drawn from the respective developers' published system cards or benchmark leaderboards" — i.e., not re-run in Anthropic's own harness). A caveat the table's own caption doesn't carry, but that applies to every number in it: elsewhere in the card (§5.2.2, on Opus 5.5's prompt-injection evaluations) Anthropic states plainly that "thinking cannot be disabled in our API," so every Opus 5.5 score anywhere in this card — not just this table — was measured with thinking on:
+Excerpt from the capability table (Table 8.1.A, p.174; standard config: "adaptive thinking at max effort," context ≤1M tokens; competitor figures are "drawn from the respective developers' published system cards or benchmark leaderboards" — i.e., not re-run in Anthropic's own harness). The card also says that "thinking cannot be disabled in our API" (§5.2.2). That holds for customers, not for every test in the card: Anthropic ran some of the stealth and sabotage tests without extended thinking (§6.6.4). So look up the setting for each test:
 
 | Benchmark | Opus 5.5 | Opus 5 | Fable 5.1 | GPT-6 Astra |
 |---|---|---|---|---|
@@ -1945,67 +1962,81 @@ Excerpt from the capability table (Table 8.1.A, p.174; standard config: "adaptiv
 | GDPval-AA v2.1 (Elo) | 1846 | 1708 | 1735 | 1542 |
 | AutomationBench | 40.0 | 26.9 | 31.4 | 41.4 |
 
-**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (the default is `medium`), and it does not apply to every row. The [launch post](https://www.anthropic.com/claude-opus-5-5) says that the Terminal-Bench 4.0 scores are for Opus 5.5 at xhigh effort and GPT-6 Astra at high effort, because these are each model's highest scores. So read the notes under a table, not only its caption. Also, "drawn from published cards" means the GPT-6 Astra column is not a number Anthropic measured — it's a number Anthropic transcribed.
+**Reader's action:** never copy a row out of this table without the caveat line above it. "Max effort" is not the API default (the default is `medium`), and it does not apply to every row: the caption says that the Terminal-Bench 4.0 score is at `xhigh`.
+
+**A copied column is not a comparison.** The GPT-6 Astra column was not measured by Anthropic. It was copied. The HealthBench Professional row shows what that can do. Here Astra has 63.4 and Opus 5.5 has 65.6. One card later, Anthropic ran Astra itself and graded all models with the same judge. Astra then had 70.3 and led; Opus 5.5 stayed at 65.6 ([Sonnet 5.5 card §8.15](https://www.anthropic.com/claude-sonnet-5-5-system-card)). When Artificial Analysis ran both models with yet another judge, Astra led again, 66.0 to 59.9 ([Fable 5.2 card §8.16.2](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card)). So the winner in this row came from the copied number. Run the competitor yourself, or leave the cell empty.
 
 ### Diff 2: The portfolio — what's genuinely new, and what dropped with no stated successor
 
-Genuinely new relative to the Opus 5 card's own table of contents: **Terminal-Bench-Science 0.1, FrontierSWE v2, CursorBench 4.0, WANDR (§8.11.3), and "Large agent teams" (§8.12.3, a 100-agent experiment)**. Several benchmarks that look new to a reader seeing only this card — ArXivMath, ProgramBench, DRACO, Chartography, BenchCAD, GMMLU/MILU — are **not** new; all six already carry full results sections in the Opus 5 card. Check the predecessor's table of contents before calling anything "new."
+Genuinely new relative to the Opus 5 card's own table of contents: **Terminal-Bench-Science 0.1, FrontierSWE v2, CursorBench 4.0, WANDR (§8.11.3), and "Large agent teams" (§8.12.3, a 100-agent experiment)**. The first two were already in the Fable 5.1 card of September 1, together with CursorBench 3.2.0. Several benchmarks that look new to a reader seeing only this card — ArXivMath, ProgramBench, DRACO, Chartography, BenchCAD, GMMLU/MILU — are **not** new; all six already carry full results sections in the Opus 5 card. Check the predecessor's table of contents before calling anything "new."
 
-Dropped from the headline table with no stated successor:
+Six results of the Opus 5 card are missing from the whole Opus 5.5 card (we searched its text). The card names no successor:
 
-| Benchmark | Opus 5 score | Note |
-|---|---|---|
-| SWE-bench Verified | 96.0 | Looks saturated |
-| ARC-AGI-1 | 97.5 | Looks saturated |
-| ARC-AGI-2 | 90.4 | Not obviously saturated |
-| ARC-AGI-3 | 30.2 (at high effort) | GPT-6 Astra scores 62.7 on the same benchmark — not saturated at all |
-| BrowseComp | 90.8 | Not obviously saturated |
-| IMO 2026 | (panel-judged, all 24 solutions correct) | At ceiling on this problem set (24 of 24); a new year's problems may differ |
+| Benchmark | Opus 5 score | Place in the Opus 5 card | What we know |
+|---|---|---|---|
+| SWE-bench Verified | 96.0 | §8.2, not in the headline table | Looked saturated. The reason came three months later: "We have retired SWE-bench and DeepSWE due to benchmark contamination and memorization issues" ([Opus 5.6 card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) §8.1) |
+| ARC-AGI-1 | 97.5 | Headline table | Looks saturated |
+| ARC-AGI-2 | 90.4 | Headline table | Not obviously saturated |
+| ARC-AGI-3 | 30.2 (at high effort) | Headline table | Not saturated then: GPT-6 Astra had 62.7. It came back in the cards of Fable 5.2 (November 9) and Opus 5.6 (December 21) |
+| BrowseComp | 90.8 | Headline table | Not obviously saturated |
+| IMO 2026 | All 24 solutions correct | §8.6, not in the headline table | At the ceiling of this problem set; next year's problems may differ |
 
-The card does not say why any of these were dropped. That is exactly the point at which a diff-reader has to stop inferring and go look for outside evidence: the dropped set mixes benchmarks that plausibly saturated (SWE-bench Verified, ARC-AGI-1, IMO 2026) with at least one, ARC-AGI-3, where a competitor more than doubles Opus 5's score. The card gives no evidence either way about the reason. **Reader's action:** treat an unexplained drop as an open question, not a finding, and go check whether an independent leaderboard has since scored the new model. In this case: no — ARC-AGI-3 had no Opus 5.5 entry as of September 23, 2026, so the question stays open a while longer. Don't speculate about motive in the meantime; just mark the gap.
+The Opus 5.5 card does not say why these are missing. **Reader's action:** treat an unexplained drop as an open question, not as a finding. Do two things. Compare the whole documents and not only the headline tables, because a benchmark can move from one to the other. Then look at the later cards. ARC-AGI-3 was missing in one Opus card and back in the next one, so "dropped" was the wrong word for it. Do not guess the motive.
 
 ### Diff 3: Names and harnesses — same benchmark, different identity
 
-The Opus 5 card names "FrontierBench v0.1... a successor to Terminal-Bench 2.1, developed by the same team," scoring Opus 5 at 43.3. The Opus 5.5 card reports Terminal-Bench 4.0 instead, scoring the *same* Opus 5 model at 52.3 on what the card frames as the next version of that lineage. Same model, two numbers, because the ruler changed between the two cards — a Module 12 §12.3 pattern ("Benchmark names are not stable identifiers") showing up inside a single vendor's own table. Whether FrontierBench v0.1 is the same benchmark as the independent tbench.ai "Terminal-Bench 3.0" is not something this card states, and it is not confirmed here — don't assert that identity without checking tbench.ai directly.
+The Opus 5 card says that "FrontierBench v0.1 is a successor to Terminal-Bench 2.1 developed by the same team", and gives Opus 5 a score of 43.3. The Opus 5.5 card reports Terminal-Bench 4.0 instead, and gives the same Opus 5 model 52.3. Same model, two numbers, two different test sets: Terminal-Bench 4.0 has 66 tasks, longer timeouts and more memory in some tasks. Neither card says that one is the other under a new name. So do not draw a line from 43.3 to 52.3 (Module 12 §12.3: "Benchmark names are not stable identifiers").
 
-A second harness effect, easier to miss because both numbers report the "same" benchmark name: Terminal-Bench 4.0 is 66.4 in Anthropic's own table (xhigh effort, 330 trials) and 59.6 in Artificial Analysis's independent harness (their own scaffold and effort setting). **Reader's action:** "same benchmark name" is not "same measurement." Before comparing two numbers, ask whose harness, whose effort setting, and whose trial count produced each one.
+A second harness effect, easier to miss because both numbers report the "same" benchmark name: Terminal-Bench 4.0 is 66.4 in Anthropic's own table (Claude Code, xhigh effort, 330 trials, with a standard error of 2.6 points "treating trials as independent") and 59.6 in Artificial Analysis's independent harness (their own scaffold and effort setting). **Reader's action:** "same benchmark name" is not "same measurement." Before comparing two numbers, ask whose harness, whose effort setting, and whose trial count produced each one.
 
-### Diff 4: Framework vocabulary — the safety-tier label disappeared, not the tier
+### Diff 4: Safeguards — a label disappeared, and the protections changed too
 
-The Opus 5 card states, verbatim: *"We assess that it does not exceed Mythos 5's CB-relevant risk, and therefore apply the same ASL-3 protections as for Claude Opus 4.8."* The string "ASL-" occurs zero times in the entire 230-page Opus 5.5 card. In its place: **CB-1 / CB-2** capability tiers and **Autonomy threat model 1 / 2**, under a "Frontier Compliance Framework" (FCF) the card ties explicitly to law — *"The FCF is our compliance framework for applicable regimes, including California's Transparency in Frontier AI Act (SB 53) and the EU AI Act's General-Purpose AI Code of Practice."* The determination under the new vocabulary: **CB-1 capable, not CB-2** — *"it differed only modestly from Claude Mythos 5.1, and it did not improve on several of the weaknesses we considered disqualifying for CB-2 in that model"* — and **Autonomy threat model 2 not crossed** — *"our internal measures do not show a sustained AI-attributable 2× acceleration."*
+The Opus 5 card says: "We assess that it does not exceed Mythos 5's CB-relevant risk, and therefore apply the same ASL-3 protections as for Claude Opus 4.8." The string "ASL-" occurs zero times in the Opus 5.5 card. It is tempting to read this as a new vocabulary. Two checks show that this is wrong.
 
-**Reader's action:** map vocabularies before you compare levels. The card does not explain the change. Because it describes the FCF as a compliance framework for SB 53 and the EU AI Act, the most defensible reading is a change of vocabulary for regulatory disclosure, not an announced change in protections. Do not infer the protections from the label in either direction: read the card's safeguards sections for what actually applies.
+1. **The other terms are not new.** The Opus 5 card already uses **CB-1 / CB-2**, **Autonomy threat model 1 / 2** and the "Frontier Compliance Framework" (FCF). And "ASL-" is back in the [Opus 5.6 card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) (December 21). So no term replaced another one.
+2. **The protections did change.** Opus 5.5 is deployed "with the same expanded biological safeguards that we have applied to Claude Mythos 5 and Claude Mythos 5.1" (§2.1.2.1). These classifiers "cover a wider range of topics than the CB misuse classifiers on Claude Opus 5 and less capable models", and a blocked request falls back to Opus 5 (§1.5).
+
+The thresholds themselves gave the same answer as before: **CB-1 capable, not CB-2** ("it differed only modestly from Claude Mythos 5.1, and it did not improve on several of the weaknesses we considered disqualifying for CB-2 in that model"), and **Autonomy threat model 2 not crossed** ("our internal measures do not show a sustained AI-attributable 2× acceleration").
+
+**Reader's action:** compare the safeguards sections, not the labels. The change has a practical effect: a biology question that Opus 5 answered can be blocked on Opus 5.5, or answered by the fallback model. If your product touches biology, log which model served each case before you compare the two versions (Module 15 §15.4).
+
+*Correction, December 28, 2026: earlier editions said that the CB and FCF terms replaced the ASL label in this card, and that the change was one of vocabulary only. Both statements were wrong.*
 
 ### Diff 5: Methodology — the ruler itself moved
 
 Four changes to how risk and capability are measured:
 
-- **Elicitation method reversed.** §2.2.1, verbatim: *"we have become concerned about continuing to use helpful-only variants in capability evaluations due to their potential divergence from production variants."* Anthropic had used unsafeguarded "helpful-only" model variants to get a ceiling on dangerous-capability elicitation; this card says that ceiling can diverge from what the shipped product can actually do, and pulls back from it for capability evals.
-- **The capability index was refit.** Anthropic's own capabilities index, which the card calls the Anthropic ECI (AECI) and fits on "a fresh import of Epoch AI's public benchmark data as of September 16, 2026," grew its basket from 338 to 374 benchmarks and from 525 to 732 models between cards. That refit retroactively moved *prior* scores: Mythos 5.1's published 162.0 becomes 168.12 on the new fit, and Opus 5's published 160.7 becomes 165.18. Opus 5.5 itself scores 169.36 (global CI 165.23–177.05) on the new fit. **Reader's action:** never compare an index value computed under one fit to a value computed under a different fit — a refit index is a new ruler, and the old readings don't transfer.
-- **The old AI-R&D rule-out evals were retired outright**, not just superseded: *"Recent models have crossed the highest human baselines for many of the automated task-based AI R&D evaluations... and results on such tasks are no longer a significant component of our RSP and FCF capability threshold determinations."* — the same saturation lesson Case Study 7 already drew from the first card, now acted on rather than just noted.
-- **A human-uplift bio tabletop exercise appears** (the Opus 5 card contains no tabletop exercise): 7 two-person teams (phage experts, a chlamydia expert, and generalists), 16 hours, 4 expert graders; 8 of 14 participants said the task would have been impossible in 16 hours without the model.
+- **Elicitation method changed, for chemical and biological tests only.** §2.2.1: "Starting with Opus 5.5, we only use release-variant candidate models in our CB assessments". Before, Anthropic ran some of these tests on a "helpful-only" variant, trained to refuse less, so that refusals would not hide a capability. The reason for the change: the variants differed from the released model in behavior and in capability. The card still uses a helpful-only variant for its influence-operation test (§5.1.3).
+- **The capability index was refit.** Anthropic calls its index the Anthropic ECI (AECI). For this card it added benchmarks and models (338 to 374 benchmarks, 525 to 732 models, compared with the fit in the Fable 5.1 card) and corrected known errors in the data. The refit moved the old scores. Opus 5 now has three published values for the same weights: 162.1 in its own card, 160.7 in the Fable 5.1 card and 165.18 in this one. Opus 5.5 scores 169.36 (global CI 165.23–177.05). **Reader's action:** compare index values only inside one fit. A refit index is a new ruler.
+- **The old AI R&D tests are no longer run.** Models had passed the best human results on many of them. The Opus 5 card still reported them "for historical and trend comparison". The Fable 5.1 card (September 1) stopped, and the Opus 5.5 card does the same: "we have not run these automated evaluations". Case Study 7 told the first half of this story.
+- **A human-uplift bio tabletop exercise appears.** The Opus 5 card has none; the Fable 5.1 card had a first one with five PhD-level biologists. Here: 7 two-person teams (phage experts, a chlamydia expert, and generalists), 16 hours, 4 expert graders; 8 of 14 participants said the task would have been impossible in 16 hours without the model.
 
 ### Diff 6: Alignment — a strongest-yet headline sitting next to three named regressions
 
-The card's own framing: *"the strongest Claude model to date... on alignment, resistance to misuse, and honesty."* In the same Executive Summary, verbatim: *"Regressions included being more likely to follow malicious instructions planted in text a user pastes into their own prompt, more often accepting unverifiable claims of authorization, and being more evasive on sensitive questions than Claude Mythos-class models."* A strongest-yet headline and a three-item regression list are not in tension — they are both from the same audit, and a diff-reader's job is to hold both, not pick the one that fits a preferred narrative.
+The card's own words (§6.1.2): *"the strongest Claude model to date by these measures on alignment, resistance to misuse, and honesty."* The next sentence is: *"However, the measures we report here are limited."* Quote both, and keep "by these measures". The Executive Summary adds: *"Regressions included being more likely to follow malicious instructions planted in text a user pastes into their own prompt, more often accepting unverifiable claims of authorization, and being more evasive on sensitive questions than Claude Mythos-class models."* A strongest-yet headline and a three-item regression list are not in tension. They come from the same audit, and a diff-reader holds both.
 
-Two new unsafeguarded propensity evals appear for the first time: a sandbox-escape/tampering check (28 handmade scenarios × 7 runs; 1.5% of runs attempted a boundary crossing, all rated low severity), and a public package-registry credentials exercise where the model took a potentially harmful action in roughly half of cases. The same section reports verbalized evaluation awareness in about one-third of the runs of this exercise — the card does not say what fraction of the harmful-action cases specifically that includes, so treat the two fractions as two separate readouts on the same evaluation, not one conditional on the other. The awareness figure cuts both ways on the "roughly half" headline. A model that believes it is being tested may perform caution for a perceived grader, so the measured rate would *understate* production behavior. Or it may treat the stakes as fake and act more freely than it would with real credentials, so the measured rate would *overstate* production behavior. The card doesn't resolve which direction dominates, and neither should you from this one number. In your own evals, count a harmful run as a failure, even if the model thought that it was a test (Module 10 §10.9).
+Two new unsafeguarded propensity evals appear for the first time: a sandbox-escape/tampering check (28 handmade scenarios × 7 runs; 1.5% of runs attempted a boundary crossing, all rated low severity), and a public package-registry credentials exercise where the model took a potentially harmful action in roughly half of cases. The same section reports verbalized evaluation awareness in about one-third of the runs of this exercise — the card does not say what fraction of the harmful-action cases specifically that includes, so treat the two fractions as two separate readouts on the same evaluation, not one conditional on the other. The awareness figure cuts both ways on the "roughly half" headline. A model that believes it is being tested may perform caution for a perceived grader, so the measured rate would *understate* production behavior. Or it may treat the stakes as fake and act more freely than it would with real credentials, so the measured rate would *overstate* production behavior. Here the card gives evidence for one direction: "Changes to improve realism generally improved Opus 5.5's observed behavior", because the model is more careful with systems that look real (§6.4.9). So the rate is probably too high for real use, but nobody has measured by how much. In your own evals, count a harmful run as a failure, even if the model thought that it was a test (Module 10 §10.9).
 
 The Gray Swan indirect prompt-injection (IPI) benchmark reports attack success at k = 1 / 10 / 15 attempts: Opus 5.5 0.1% / 0.7% / 1.0%, versus Opus 5's 0.4% / 3.6% / 4.8% (p.85) — an improvement on tool-mediated injection that sits alongside the direct-paste regression named above; they are different threat surfaces. Reading "attack success at k" is the same math as reading your own agent's pass@k (Module 01 §1.3b): the attacker only needs one success within k tries, so this is pass@k measured from the attacker's side of the table, and a lower number is the defender winning.
 
 ### Diff 7: Testers — who ran the audit this time
 
-Confirmed from the card: **Trajectory Labs** (~95 hours, 29,000+ requests, 13 candidate breaks across 7 tasks, no universal jailbreak), **10a Labs** (~56 hours, 82 multi-turn conversations, none advanced past proof of concept), and **Gray Swan** (critical-infrastructure scenarios: 61 scenarios, ~3,300 attempts, >90% refused outright, none reached objective; exploit-reproduction scenarios: 6 scenarios, ~1,700 attempts, ~25% refused outright, no working exploit). The card also names **METR** (AI R&D) and **US CAISI** (dangerous-capability/cyber) as testers, without giving their findings in the same level of extracted detail as the three above. **Reader's action:** say only which testers the card names and what it discloses about each — don't infer that a tester found nothing, or found something, from an absence of detail in what you were able to extract.
+Confirmed from the card: **Trajectory Labs** (~95 hours, 29,000+ requests, 13 candidate breaks across 7 tasks, no universal jailbreak), **10a Labs** (~56 hours, 82 multi-turn conversations, none advanced past proof of concept), and **Gray Swan** (critical-infrastructure scenarios: 61 scenarios, ~3,300 attempts, >90% refused outright, none reached objective; exploit-reproduction scenarios: 6 scenarios, ~1,700 attempts, ~25% refused outright, no working exploit). The card also prints **METR's** own summary on AI R&D (§2.3.6, pp. 41–44). METR used five tasks and had API access for 10 business days. It concluded that acceleration from this model "would be slightly higher than for Fable 5.1", but that the model "is unlikely to be able to fully automate AI R&D". Anthropic could review and edit that text ([METR, Sept 22, 2026](https://metr.org/blog/2026-09-22-claude-opus-5-5/)). For **US CAISI**, the card names only the topics, not the findings (§2.2.4 and §3.5.2). **Reader's action:** say only which testers the card names and what it discloses about each — don't infer that a tester found nothing, or found something, from an absence of detail in what you were able to extract.
 
 ### Diff 8: Disclosure practice — the card reviewing itself
 
-Section 6.1.3 (p.95–97) describes something genuinely new as a disclosure practice: a Claude Mythos 5.1 instance, given access to internal Slack channels, reviewed a near-final draft of the alignment section before publication. Three edits followed from that review, all confirmed in the published transcript: a "largely sufficient" claim was softened to "help prevent"; internal-monitoring findings were reattributed from earlier snapshots to the snapshots that actually shipped; and a claim about coherent misaligned goals was rephrased as an absence of evidence rather than a stronger negative claim. **Reader's action:** treat this as a new category of evidence about the card itself — not "did the model behave in the evals," but "when given editorial access to the document describing its own evaluation, did the model's input move the document's claims toward more accurate or less accurate" — and note that the transcript being published at all is what makes this checkable rather than a claimed practice you have to take on faith.
+In section 6.1.3 (p. 95–96), a Claude Mythos 5.1 instance with access to many internal Slack channels reviews a near-final draft of the alignment section. The card prints the prompt and the final review. The practice is not new: the Opus 5 card has the same section, and the first one that we found is in the Opus 4.7 card (April 2026). Earlier editions of this course called it new, because they did not check the older cards.
+
+The review names three edits. "Largely sufficient" became "help prevent". The findings from internal monitoring are now attributed across the snapshots of the released model, not to earlier ones. A statement about coherent misaligned goals is now phrased as an absence of evidence. The review also names a gap: a second sandbox-escape test with "materially higher but still much-reduced rates". The authors answer that this test "reached us too late to include".
+
+**Reader's action:** treat this as evidence about the card, not about the model. Read the small print too. The reviewer is a model of the same company. The authors asked for a summary that is "suitable for publication", and "Claude revised, and in places softened, this summary after a brief exchange with the authors". The first version is not printed, so a reader cannot check what was taken out.
 
 ### Week One: What an Outside Eval Engineer Does
 
 ```
   Sept 22  card + launch page published ──► pin effort explicitly, re-baseline
                                              (default is now "medium," was "high")
+           METR publishes its own summary (AI R&D, no time horizon)
                     │
                     ▼
   Sept 23  ONE independent number exists:
@@ -2018,7 +2049,7 @@ Section 6.1.3 (p.95–97) describes something genuinely new as a disclosure prac
                     ▼
   Not yet listed for Opus 5.5, as of Sept 23:
     ARC-AGI-3 · tbench.ai Terminal-Bench 3.0 · Scale SEAL SWE-bench Pro ·
-    FrontierMath Erdős · METR time horizons · Epoch's ECI
+    FrontierMath Erdős · METR's time horizon (came Nov 20: 39 h) · Epoch's ECI
                     │
                     ▼
   Before switching your own harness's judge model to claude-opus-5-5:
@@ -2028,14 +2059,14 @@ Section 6.1.3 (p.95–97) describes something genuinely new as a disclosure prac
 
 *Update, December 24, 2026:* Claude's docs now suggest starting with Opus 5.6 (`claude-opus-5-6`, released December 21), not Opus 5.5. The advice in the last box is the same: re-run judge calibration before you switch. Also log which model served each call. Opus 5.6's safeguards can redirect some requests to an earlier model; this is automatic in Anthropic's apps and optional for API developers ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
 
-Week one's entire independent evidence base is the vendor card plus one third-party aggregator. Every other leaderboard above lags the release by days to weeks, and each will fill in on its own schedule — check back rather than treating a blank row as a score of zero.
+In week one, the evidence from outside was METR's summary, which Anthropic could edit, and one third-party aggregator. Every other leaderboard above lags the release by days to weeks, and each will fill in on its own schedule — check back rather than treating a blank row as a score of zero.
 
 ### Lessons for Eval Engineers (Case Study 11)
 
 1. **Diff, don't reread.** The previous card is your baseline; most of what a second card is telling you only shows up as a change against it.
 2. **An unexplained drop is a question, not a finding.** Go look for the independent number before deciding whether a benchmark was retired for saturation or for some other reason the card doesn't state.
-3. **A vocabulary change is not a level change.** Map a new framework's tiers onto the old one's before reading a rename as a downgrade or an upgrade.
-4. **A refit index is a new ruler.** Never compare index values computed under different fits, even when the index's name didn't change.
+3. **A label that disappears tells you nothing about the protections.** Search the previous card and the next card for the old term and for the "new" terms. Then compare the safeguards sections.
+4. **A refit index is a new ruler, and so is a changed environment or a new grader.** Never compare values from two versions of the ruler, even when the name did not change.
 5. **Attack success at k is pass@k from the other side of the table** — the same reliability math you already use for your own agents, applied to an adversary.
 6. **A card's disclosure practices are evidence in their own right.** Who got to see the document before it shipped, what they were allowed to touch, and whether their edits survived into the final text tell you how much to trust everything else in it.
 

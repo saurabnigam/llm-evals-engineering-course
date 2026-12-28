@@ -376,13 +376,15 @@ variables (model *and* effort) while looking like it changed one.
 Anthropic's own Opus 5.5 card shows why this matters in practice. On
 CursorBench 4.0, Opus 5.5 scores 57.8% at `max`, 56.0% at `xhigh`/`high`, and
 52.5% at `medium` — a 5.3-point spread across the effort dial alone, on the
-same model. On Terminal-Bench 4.0 (66 tasks, 330 trials, SE ±2.6), it scores
-66.36% at `xhigh` versus 64.8% at `max` — a *drop* going from `xhigh` to
-`max`, "within noise" given the stated standard error. Four lessons follow:
+same model. On Terminal-Bench 4.0 (66 tasks, 330 trials), it scores 66.36% at
+`xhigh` versus 64.8% at `max` — a *drop*, but "within noise". The card gives a
+standard error of ±2.6 points, "treating trials as independent". Five trials of
+one task are not independent, so the true error is larger (§15.2). Four lessons
+follow:
 
 1. **Effort moves scores** by more than many single-digit "model upgrade" deltas — a harness that doesn't pin and log effort can't tell a real capability change from an effort-default change. The same thing happened again on December 21, 2026: Sonnet 5.5 defaults to `high`, and Sonnet 5.6 defaults to `medium`.
 2. **`max` is not automatically best.** On Terminal-Bench 4.0, `max` scored no higher than `xhigh` (the 1.6-point gap is within noise) while spending more; treat `max` as one point on the cost–quality frontier, not the ceiling.
-3. **Vendor card numbers are not your API default.** The headline table is measured at "adaptive thinking at max effort" (card, Table 8.1.A); the Claude API default on Opus 5.5 is `medium`. A harness that reads the card's 89.9 SWE-bench Pro number as "what I'll get by default" is comparing to a configuration it never runs.
+3. **Vendor card numbers are not your API default.** The headline table is measured at "adaptive thinking at max effort" (card, Table 8.1.A); the Claude API default on Opus 5.5 is `medium`. The gap can be large: on GDPval-AA v2.1, Claude Haiku 5.5 has an Elo of 1620 at `max` and 1277 at its default `medium`, with about a tenth of the output tokens ([card §8.10.2](https://www.anthropic.com/claude-haiku-5-5-system-card)). A harness that reads the card's 89.9 SWE-bench Pro number as "what I'll get by default" is comparing to a configuration it never runs.
 4. **Compare model and level together.** In Anthropic's December 2026 chart for FrontierCode 2.0, Sonnet 5.5 at `medium` scores 15% for $0.37 per task. Sonnet 5.6 scores 42% for $0.48 at `low`, and 47% for $0.59 at `medium` ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). A sweep of the old model alone would never find that point.
 
 Pin and record effort explicitly on every call, regardless of the model's default:

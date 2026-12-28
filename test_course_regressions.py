@@ -1441,7 +1441,8 @@ class LangChainRegressionTests(unittest.TestCase):
             asked.append(prompt)
             return {"score": 1.0 if "<document>first</document>" in prompt else None}
 
-        evaluator = evaluator_class(SimpleNamespace(with_structured_output=lambda schema: one_of_two), None)
+        evaluator = evaluator_class.__new__(evaluator_class)               # the old constructor needs one more argument
+        evaluator.llm = SimpleNamespace(with_structured_output=lambda schema: one_of_two)
         docs = [{"id": "a", "content": "first"}, {"id": "b", "content": "second"}]
         report = asyncio.run(evaluator.evaluate("q", docs))
         self.assertIsNone(report["score"])

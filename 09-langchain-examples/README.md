@@ -101,7 +101,7 @@ config = EvalConfig()
 
 This setup has no cost cap, and it scores each case once. For cases whose verdict changes between runs, repeat them and report an interval (Module 05).
 
-**Model id currency:** When this list was last checked against OpenAI's pricing page (Sept 2026), `gpt-5.5` above and `gpt-5.4-mini` used later in this module were active, priced models. OpenAI has released newer models since then, so check the [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) for current ids and prices before you pick a judge. As of Dec 24, 2026, Anthropic's docs recommend starting with `claude-opus-5-6` ($4/$20 per MTok); `claude-opus-5-5` is still active ([models overview](https://platform.claude.com/docs/en/about-claude/models/overview)). OpenAI's list in Sept 2026 also included `gpt-6-astra` ($10/$50) and the cheaper `gpt-6-sol` ($2/$10) and `gpt-6-luna` ($0.10/$0.50) — the last two roughly half the price of their GPT-5.6 namesakes (press coverage, not an OpenAI primary statement, describes them as built with methods similar to GPT-6 Astra's).
+**Model id currency:** On December 28, 2026, `gpt-5.5` above ($5/$30 per MTok) and `gpt-5.4-mini` used later in this module ($0.75/$4.50) were active, and OpenAI had announced no shutdown date for them ([deprecations](https://developers.openai.com/api/docs/deprecations)). Newer models cost less: `gpt-6.2-sol` $2/$10 and `gpt-6-luna` $0.10/$0.50 ([pricing](https://developers.openai.com/api/docs/pricing)). For a strong judge, OpenAI's guide says to start with `gpt-6.3-astra` ($8/$40), "then validate agreement against your human labels before optimizing for cost or latency" ([evaluation guide](https://developers.openai.com/api/docs/guides/evaluation-best-practices)). GPT-6.2 models do not support `temperature`, `top_p` or `logprobs`. As of Dec 24, 2026, Anthropic's docs recommend starting with `claude-opus-5-6` ($4/$20 per MTok); `claude-opus-5-5` is still active ([models overview](https://platform.claude.com/docs/en/about-claude/models/overview)).
 
 ---
 
@@ -437,7 +437,7 @@ Quote the decisive evidence, then return PASS, FAIL, or UNKNOWN.""")
 # evals/evaluators/rag.py
 from .base import BaseEvaluator, EvalResult
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_openai import ChatOpenAI
 from pydantic import BaseModel
 from typing import List, Dict, Optional, Literal
 import numpy as np
@@ -463,10 +463,9 @@ class RAGEvaluator:
     
     def __init__(self, model: str = "gpt-5.5"):
         self.llm = ChatOpenAI(model=model)
-        self.embeddings = OpenAIEmbeddings()
         
         # Sub-evaluators
-        self.retrieval_evaluator = RetrievalEvaluator(self.llm, self.embeddings)
+        self.retrieval_evaluator = RetrievalEvaluator(self.llm)
         self.groundedness_evaluator = GroundednessEvaluator(self.llm)
         self.answer_evaluator = AnswerQualityEvaluator(self.llm)
     
@@ -520,9 +519,8 @@ class RAGEvaluator:
 class RetrievalEvaluator:
     """Evaluate retrieval quality"""
     
-    def __init__(self, llm, embeddings):
+    def __init__(self, llm):
         self.llm = llm
-        self.embeddings = embeddings
     
     async def evaluate(self,
                       query: str,
@@ -1165,7 +1163,7 @@ LangChain/LangSmith is one of several mature options. For new projects in 2026, 
 | RAG and agent metric library | **[RAGAS](https://docs.ragas.io/)** | Faithfulness, context precision/recall, agent goal accuracy, KG-based testset gen |
 | Pytest-style assertions for LLM outputs | **[DeepEval](https://github.com/confident-ai/deepeval)** | Drops into existing pytest CI |
 | YAML-first prompt A/B testing | **[Promptfoo](https://www.promptfoo.dev/)** | No-code config, fastest path to a comparison report |
-| Reference framework, model registry | **[OpenAI Evals](https://github.com/openai/evals)** | The original open-source eval registry (GitHub), still maintained — distinct from OpenAI's *hosted* Evals platform, whose existing evals went read-only on Oct 31, 2026 and whose dashboard and API had a shutdown date of Nov 30, 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)) |
+| Reference framework, model registry | **[OpenAI Evals](https://github.com/openai/evals)** | The original open-source eval registry (GitHub). Its README still sends you to OpenAI's *hosted* Evals dashboard, which shut down on Nov 30, 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)) |
 | Adversarial / red-team probes | **[Garak](https://github.com/NVIDIA/garak)** (NVIDIA), **[PyRIT](https://github.com/Azure/PyRIT)** (Microsoft) | Prebuilt jailbreak / prompt-injection probes |
 
 You will almost always end up with **two of these in production**: one for offline / CI evals (Inspect AI or Braintrust), and one for online tracing + drift monitoring (Phoenix, Langfuse, or LangSmith). Wire both to OpenTelemetry GenAI traces so you can swap either side without re-instrumenting.

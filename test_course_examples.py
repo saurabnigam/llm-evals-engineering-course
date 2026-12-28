@@ -4705,7 +4705,7 @@ class LangChainJudgeExampleTests(unittest.TestCase):
             self.README, "ask_judge", "RAGEvaluator", "RetrievalEvaluator", "GroundednessEvaluator",
             "AnswerQualityEvaluator", namespace={
                 "ChatOpenAI": lambda model: SimpleNamespace(with_structured_output=lambda schema: judge),
-                "OpenAIEmbeddings": lambda: None, "BinaryCriterion": object,
+                "BinaryCriterion": object,
                 "ChatPromptTemplate": SimpleNamespace(from_messages=Prompt),
                 "np": SimpleNamespace(mean=fmean)})
         documents = [{"id": i, "content": i.upper()} for i in retrieved]
