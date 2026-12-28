@@ -986,11 +986,11 @@ These two tables are a mid-2026 record. As of December 24, 2026 the current mode
 
 Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (each value from that model's own system card or launch blog; for Fable 5 see the [launch post](https://www.anthropic.com/news/claude-fable-5-mythos-5)):
 
-| Model | Released | Safeguards (ASL group) | SWE-bench Verified |
+| Model | Released | Safeguards (AI Safety Level, ASL) | SWE-bench Verified |
 |---|---|---|---|
-| Fable 5 / Mythos 5 | Jun 9, 2026 | ASL-3 | 95.0 / 95.5 |
+| Fable 5 / Mythos 5 | Jun 9, 2026 | ASL-3 for Fable 5 | 95.0 / 95.5 |
 | Opus 4.8 | May 28, 2026 | ASL-3 | 88.6 |
-| Opus 4.7 | Apr 16, 2026 | ASL-3 | 87.6 |
+| Opus 4.7 | Apr 16, 2026 | ASL-3 or stronger | 87.6 |
 | Opus 4.6 | Feb 2026 | ASL-3 | 80.8 |
 | Sonnet 4.6 | Feb 17, 2026 | ASL-3 | 79.6 |
 | Haiku 4.5 | Oct 15, 2025 | ASL-2 | 73.3 |
@@ -1078,7 +1078,7 @@ Three details worth internalizing:
 | Dimension | Anthropic (Fable 5) | OpenAI (GPT-5 → 5.5) | Google DeepMind (Gemini 3/3.1) |
 |---|---|---|---|
 | Framework | RSP v3 (since Feb 2026): capability thresholds and regular Risk Reports; "ASL-3" now names only a group of safeguards | Preparedness v2 (Apr 2025): High/Critical thresholds; persuasion removed | Frontier Safety Framework v3.1 (Apr 2026): CCLs + new Tracked Capability Levels (TCLs) below them + Security Level 2+ |
-| 2026 classification | Fable 5/Mythos 5 → CB-1 (not CB-2), with ASL-3 protections | GPT-5.5 → High bio/chem AND High cyber; GPT-5.3-Codex was first High-cyber model | Gemini 3 Pro: no CCL reached; Cyber Uplift Level 1 *alert* threshold met |
+| 2026 classification | Mythos 5 → CB-1 (not CB-2). So Fable 5 ships with ASL-3 protections | GPT-5.5 → High bio/chem AND High cyber; GPT-5.3-Codex was first High-cyber model | Gemini 3 Pro: no CCL reached; Cyber Uplift Level 1 *alert* threshold met |
 | External testers | Named: METR, UK AISI, Meridian, Gray Swan, Andon Labs | GPT-5 card: METR, Apollo, UK AISI, US CAISI, Pattern Labs, SecureBio. GPT-5.5 card: Apollo, UK AISI, US CAISI, SecureBio, Irregular | **Anonymized** "third-party evaluators" per domain |
 | Signature methods | Dual-config evals (Mythos vs Fable); training-time probes; behavioral audit + Petri | CoT-monitor deception metrics; online A/B on real traffic; "Production Benchmarks"; reduced-refusal checkpoints to gov testers | Wet-lab uplift RCT (Panoplia Laboratories); 99.98% CoT-comprehensibility metric |
 | Eval-awareness handling | 4 measurement methods; joint Anthropic-UK AISI environment-realism work | Disclosed as confound: Apollo found 22.1% verbalized eval-awareness in GPT-5.5 (52% in the sandbagging condition of one test) | Exploratory misalignment suite (3/11 situational-awareness challenges) |

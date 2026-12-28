@@ -142,7 +142,9 @@ LEVER 6: SAFETY HARDENING
   Opus 4.8 behind safeguards similar to those of Fable 5. The Fable 5 card
   reports no universal jailbreak and two task-specific ones. A private
   bounty on Fable 5 itself got 2,000 submissions and no jailbreak, but
-  the card calls this a limited number of attempts.
+  the card calls this a limited number of attempts. UK AISI did break
+  Fable 5's cyber safeguards for single questions within a few hours
+  (§3.3.1).
   This bounds observed failures; it does not prove universal resistance.
 
 LEVER 7: INFERENCE-TIME IMPROVEMENTS
@@ -615,8 +617,10 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  system cards (GPT-5.5 has dedicated monitorability/controllability        │
 │  sections; Gemini 3's FSF report claims 99.98% of sampled reasoning        │
 │  comprehensible; Mythos 5 is "likely harder to monitor than recent          │
-│  Opus models"). UK AISI measured Mythos 5 following CoT                     │
-│  constraints only 64% of the time (Mythos Preview 78%, Opus 4.8 30%).      │
+│  Opus models"). In UK AISI's test, Mythos 5 followed rules for the form      │
+│  of its CoT 64% of the time (Mythos Preview 78%, Opus 4.8 30%). High is      │
+│  bad here: a model that controls its reasoning can hide a plan from a        │
+│  monitor.                                                                    │
 │  Open question: Monitorability metrics that survive training pressure;     │
 │  whether labs should pay a capability tax to keep reasoning legible.       │
 │                                                                              │
@@ -642,7 +646,7 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-> Sources for the 2026 state-of-art claims: [METR time horizons](https://metr.org/time-horizons/) (no longer updated since September 8, 2026), [METR's update of November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/), [Time Horizon 1.1](https://metr.org/blog/2026-1-29-time-horizon-1-1/), [Vending-Bench 2 (Andon Labs)](https://andonlabs.com/evals/vending-bench-2), [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4, §6.5.1, §6.5.5, §8.17.6, [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf), [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf), [OpenAI CoT monitoring](https://openai.com/index/chain-of-thought-monitoring/). Problem 8: [Claude Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
+> Sources for the 2026 state-of-art claims: [METR time horizons](https://metr.org/time-horizons/) (no longer updated since September 8, 2026), [METR's update of November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/), [Time Horizon 1.1](https://metr.org/blog/2026-1-29-time-horizon-1-1/), [Vending-Bench 2 (Andon Labs)](https://andonlabs.com/evals/vending-bench-2), [Epoch AI's review of it](https://epoch.ai/benchmarks/vending-bench-2/review), [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4, §6.5.1, §6.5.5, [GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf), [Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf), [OpenAI CoT monitoring](https://openai.com/index/chain-of-thought-monitoring/). Problem 8: [Claude Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
 
 ---
 
@@ -1121,7 +1125,7 @@ ANTHROPIC'S RESEARCH PHILOSOPHY
 
 > **September 2026 update:** the RSP referenced above has since moved to **v3.4**, effective July 8, 2026 — see the version history and redline on the [RSP page](https://www.anthropic.com/responsible-scaling-policy). Two more documents belong on a researcher's reading list alongside the RSP text itself: the [August 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report), and the **RSP Noncompliance Reporting and Anti-Retaliation Policy** (updated March 24, 2026, so it predates this window rather than shipping alongside v3.4), which adds an informal-inquiry channel for employees to raise possible RSP violations.
 >
-> **Read the decision, not the label.** The Claude Opus 5.5 card (Sept 22, 2026) contains no ASL-*N* label. It states its results as CB-1 (not CB-2) and as autonomy threat models. Anthropic's [Transparency Hub](https://www.anthropic.com/transparency/model-report) still names "ASL-3 protections". Since version 3.0 of its policy (Feb 2026), Anthropic uses "ASL" only for such groups of safeguards, not for thresholds ([Mythos Preview card §2.1.1](https://www.anthropic.com/claude-mythos-preview-system-card)). These terms are older than this card, and its biology safeguards are wider than those of Opus 5 (Module 08, Case Study 11, Diff 4). The CB-1 result is specific to Opus 5.5: on December 21, 2026 Anthropic reported that Claude Opus 5.6 meets the CB-2 threshold without safeguards, and that Claude Sonnet 5.6 does not ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+> **Read the decision, not the label.** The Claude Opus 5.5 card (Sept 22, 2026) contains no ASL-*N* label. It states its results as CB-1 (not CB-2) and as autonomy threat models. Anthropic's [Transparency Hub](https://www.anthropic.com/transparency/model-report) still names "ASL-3 protections". Since version 3.0 of its policy (Feb 2026), Anthropic uses "ASL" only for such groups of safeguards, not for thresholds ([Mythos Preview card §2.1.1](https://www.anthropic.com/claude-mythos-preview-system-card)). CB-1, CB-2 and the autonomy threat models are older than the Opus 5.5 card, and the biology safeguards of Opus 5.5 are wider than those of Opus 5 (Module 08, Case Study 11, Diff 4). The CB-1 result is specific to Opus 5.5: on December 21, 2026 Anthropic reported that Claude Opus 5.6 meets the CB-2 threshold without safeguards, and that Claude Sonnet 5.6 does not ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
 >
 > **December 10, 2026 update: one risk rating changed, and another risk rose under the same label.** Anthropic [updated](https://www.anthropic.com/news/risk-report-updates) its August Risk Report. The risk from automated AI R&D went from "low" to "uncertain". Anthropic "can no longer confidently say that the risk is low", and thinks that "medium" or "high" would be an overstatement. A central reason is security: Anthropic does not think that any developer can yet stop the strongest attackers from stealing a model. The risk from misalignment is still "low", but it has increased. In August, the evidence suggested "very low", and Anthropic wrote "low" as a precaution. The increase is "not based on any internal incident or specific observation about alignment-related behavior". It comes from a new internal model that is "substantially more capable" than the models in the August report, "which makes it inherently harder than before to be confident in our assessments".
 >

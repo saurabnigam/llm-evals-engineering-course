@@ -314,7 +314,7 @@ OPENAI_API_KEY=sk-your-key-here
 
 > **Why both?** Evals are one of the few places where using two providers is a
 > feature rather than overhead: a judge from the same family as the system under
-> test shares its blind spots and tends to like its own style
+> test shares its blind spots and may prefer its own style
 > (**self-enhancement bias**). Mixing families is the cheapest way to notice.
 > To stay short, the first script below uses OpenAI for both roles, so it
 > accepts that bias. Once it runs, move the judge call to the Anthropic SDK.
