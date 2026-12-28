@@ -618,7 +618,7 @@ class EvalRunner:
         aggregated['overall']['score'] = (
             weighted_sum / total_weight if total_weight and all_reported else None
         )
-        # One failed criterion settles a case, also when another verdict is missing.
+        # One failed criterion settles a case, even when another verdict is missing.
         n, failed, unmeasured = len(results), 0, 0
         for row in results:
             verdicts = [row['scores'].get(name) for name in self.evaluators]
@@ -1832,7 +1832,7 @@ class SlackNotifier:
 | High costs | $100+/day on evals | Use tiered strategy, sample intelligently |
 | False positives | Good changes blocked | Set appropriate thresholds, allow overrides |
 | Drifting baselines | Each release is compared only with the last one, so small losses add up | Promote a baseline by explicit approval, and also compare with a fixed older release |
-| Missing coverage | Blind spots in testing | Continuously expand test sets from feedback, but compare two versions without these cases (7.4.2b) |
+| Missing coverage | Blind spots in testing | Continuously expand test sets from feedback, but compare two versions on a separate random sample (7.4.2b) |
 
 ---
 

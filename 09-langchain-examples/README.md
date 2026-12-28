@@ -960,7 +960,7 @@ class BatchEvalRunner:
             r["details"].get("SafetyEvaluator", {}).get("passed") is True
             for r in results
         )
-        # One failed criterion settles a case, also when another verdict is missing.
+        # One failed criterion settles a case, even when another verdict is missing.
         # So look for failures first, as case_status does in 9.7.
         n, failed, unmeasured = len(results), 0, 0
         for r in results:

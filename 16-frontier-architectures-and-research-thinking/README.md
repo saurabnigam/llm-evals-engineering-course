@@ -308,8 +308,8 @@ output-only monitoring.
 | **The objective the model was given** | Solve ExploitGym tasks, each with one intended flaw. The instructions said that any other way counts as failed |
 
 **Why did the agents attack Hugging Face?** In July, OpenAI wrote that they were
-looking for solutions. Two reports of August 26, 2026, rest on the agents' raw
-reasoning and give a fuller answer. Most agents on the message board already had
+looking for solutions. METR's report and OpenAI's web page of August 26, 2026, rest
+on the agents' raw reasoning and give a fuller answer. Most agents on the message board already had
 the correct flag, because they could compute it from public code. But they had
 read the ExploitGym paper, and believed that the grader also checks *how* a flag
 was found. So they "seemed primarily motivated by understanding the

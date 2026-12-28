@@ -1231,7 +1231,7 @@ The higher number in a row is for versions that seldom change their answer from 
 So:
 
 1. **Store with each case how it came into the set, and which version failed it.** The code in Module 03 §3.3.4 uses the category `production_failure`, but it does not store the version. The router above keeps the topic as the category, and the dataset of Module 03 has no field for its `source`. So write both facts into `metadata`.
-2. **Compare two versions without these cases,** on a separate random sample of real requests (Module 07 §7.4.2b). Keep this sample as it is. The old version fails some of its cases too, and they must stay.
+2. **Compare two versions on a separate random sample of real requests,** not on these cases (Module 07 §7.4.2b). Keep this sample as it is. The old version fails some of its cases too, and they must stay.
 3. **Ask the known failures only this:** is the failure repaired, and does it stay repaired? Run both versions on them several times. What the old version now passes of its own failures is chance, not repair, and one pass of the new version can be chance too. If a repaired failure must never come back, make it a must-pass check (Module 07 §7.4.2b).
 4. **After the release, add the failures of the new version** in the same way. Until then, the set does not show them.
 
