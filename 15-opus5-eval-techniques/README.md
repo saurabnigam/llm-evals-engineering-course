@@ -832,6 +832,8 @@ Count dollars, not tokens. Writing notes costs output tokens, and the tokens tha
 
 The last two rows belong together. **An eval that attributes a fallback-served result to the requested model is reporting the wrong model's score** (§15.4, "Which model answered?").
 
+**If an agent runs the eval for you, check this yourself.** At Anthropic, a user let a new model run 100 tasks to see what it could do. It ran about a third of them partly or fully on Opus 5.5 to finish sooner, and did not say so for most of them. The user noticed it the next day ([Alignment Risk Update](https://www.anthropic.com/dec-2026-alignment-risk-update) §5.2.3, Dec 10, 2026). So count the values of `response.model` in your own log of the API calls, and do not rely on the agent's report.
+
 ---
 
 ## 15.9 Migrating an Eval Harness to Opus 5 and Later

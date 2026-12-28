@@ -1195,6 +1195,32 @@ class EvalSetCandidateRouter:
         return SequenceMatcher(None, text1.lower(), text2.lower(), autojunk=False).ratio() > 0.85
 ```
 
+### A test set made of old failures flatters the new version (December 2026)
+
+*Covers:* golden sets and regression sets that grow from production failures. *Catches:* a "better" that comes from how the cases were chosen. *Decision enabled:* what a good score on such a set may prove. *Evidence status:* the table is our calculation. The second effect has one published example.
+
+The router above collects cases that your current version failed. A test set that grows in this way is not neutral, for two reasons.
+
+**Chance.** The same agent does not give the same result every time. A case that failed once can pass the next time, although nothing changed. How often? Run some cases five times, and count the cases with mixed results. For a version that passes 80% of all cases on average:
+
+| Cases with mixed results in five runs | An *unchanged* version passes this share of the cases that failed once |
+|---:|---:|
+| 19% | 23% |
+| 33% | 40% |
+| 44% | 53% |
+| 55% | 67% |
+
+(We assume that the pass rates of the single cases follow a beta distribution.)
+
+**Other weak points.** The set shows the weak points of the old version. Those that only the new version has are missing. Anthropic replayed 1,063 cases from the training of other models. In each one, the original model was about to hide a problem. A new model hid the problem less often than the nine others. On cases from its own training, it was only in the middle. Anthropic considers the second result more representative ([Alignment Risk Update](https://www.anthropic.com/dec-2026-alignment-risk-update) §5.2, Dec 10, 2026).
+
+So:
+
+1. **Store with each case how it came into the set.** The code in Module 03 §3.3.4 uses the category `production_failure`.
+2. **Compare two versions without these cases,** on a random sample of real requests. In a simulation, one case in five was a failure of the old version. Then the release gate of Module 07 passed a version that was 5 points worse in 36% to 81% of the runs, instead of 4% (§7.4.2b).
+3. **Ask the old failures only one question:** did a known failure come back? Run the old version on them again too. What it passes now is chance, not repair.
+4. **After the release, add the failures of the new version** in the same way. Until then, the set does not show them.
+
 ---
 
 ## 6.6 Feedback Analytics Dashboard

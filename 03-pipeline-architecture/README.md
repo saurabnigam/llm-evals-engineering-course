@@ -1256,6 +1256,8 @@ class DatasetPromoter:
 
 The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)). This queue holds only traces that the judge failed. They show how often a FAIL is wrong. To find the failures that the judge misses, also label a random sample of the traces that it passed.
 
+**Keep the promoted failures apart from the rest of the golden set.** They have the category `production_failure`. Use them to see whether a known failure comes back. Do not use them to decide whether a new version is better than the version that failed. They show the weak points of the old version, and those that only the new version has are missing (Module 06 §6.5).
+
 ---
 
 ## 3.4 Data Management

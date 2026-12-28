@@ -1284,10 +1284,11 @@ The 5% promise holds in the hard cases too. For pass/fail scores, we calculated 
 
 A small margin is expensive. Under the same conditions, an 80% chance of PASS for a harmless change takes about 410 cases at a margin of 5 points, 1,100 at 3 points, and 9,500 at 1 point. `cases_needed` works this out from your own run. If results change from run to run, running each case three times and passing the averages also helps.
 
-Four limits:
+Five limits:
 
 - **A small suite where nothing changed cannot pass.** At a margin of 5 points, that takes at least 86 cases. With fewer, the answer is UNRESOLVED, because so few cases can miss a drop of 5 points. A smaller suite can pass only if the candidate also fixes cases. On 50 cases, 2 fixes and no new failure are enough.
 - **The cases must be independent.** Cases from the same customer or the same repository tend to fail together. In a simulation with 20 customers and 10 cases each, the cases of one customer were moderately related (correlation 0.25). A version exactly at the margin then passed 17% of the time, not 5%. Average each customer's cases into one score first, and count that as one case. You then need more customers, not more cases per customer.
+- **The cases must not be known failures of the old version.** Such cases show the weak points of the old version. Those that only the new version has are missing. We simulated 500 cases and a new version that was truly 5 points worse, exactly at the margin. The two versions gave different results on about 15% of the real requests. On a random sample, the new version passed in 4% of the runs. When one case in five was a failure of the old version, it passed in 36% to 81%, depending on how much the results change from run to run. Running the old version again does not repair this: here, both versions were run on every case. When the two versions had mostly the same weak points, the effect was smaller (4% to 14%). So compare two versions without these cases, and check the known failures separately (Module 06 §6.5).
 - **One look only.** Suppose you add 200 cases after every UNRESOLVED and test again. After five looks, a version exactly at the margin has passed 11% of the time. Decide the number of looks before the first run, and make each look stricter. For two looks, use 1.96 in place of 1.645.
 - **Margins add up.** Four releases in a row that each lose 2 points pass a 3-point margin. Together they lose 8. Keep one older release as a second, fixed baseline and test against that too.
 
@@ -1357,6 +1358,7 @@ In your report, a missing case is still not a pass and not a fail. The worst cas
 
 - [ ] The blocking metrics, the margin for each one, and the reason for that margin
 - [ ] The number of cases, the number of runs per case, and the number of looks
+- [ ] Which cases count for the comparison. Known failures of the old version do not
 - [ ] The stopping rule, if the run may stop early
 - [ ] What counts as unmeasured, the coverage below which the run is void, and that a PASS must also hold in the worst case
 - [ ] Who decides when the answer is UNRESOLVED
@@ -1828,7 +1830,7 @@ class SlackNotifier:
 | High costs | $100+/day on evals | Use tiered strategy, sample intelligently |
 | False positives | Good changes blocked | Set appropriate thresholds, allow overrides |
 | Drifting baselines | Each release is compared only with the last one, so small losses add up | Promote a baseline by explicit approval, and also compare with a fixed older release |
-| Missing coverage | Blind spots in testing | Continuously expand test sets from feedback |
+| Missing coverage | Blind spots in testing | Continuously expand test sets from feedback, but compare two versions without these cases (7.4.2b) |
 
 ---
 
