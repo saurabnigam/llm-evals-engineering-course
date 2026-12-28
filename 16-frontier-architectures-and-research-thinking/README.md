@@ -120,8 +120,8 @@ No architecture is disclosed. That does not make the release uninformative — i
 GPT-5.6 above told you about market positioning from a closed release. GPT-6 Astra is the other kind of closed-release signal worth learning to read: a published safety-framework threshold being crossed in public, with a documented paper trail.
 
 - **The first model that OpenAI rates Critical for cybersecurity** under its own Preparedness Framework. This is a new tier, not only a higher score ([Sept 1, 2026](https://openai.com/index/path-to-astra/)). Other labs use other thresholds, so it does not rank Astra against their models.
-- **OpenAI slowed its training for two reasons:** the Hugging Face incident of July 2026 (§16.6), and early evidence that Astra might reach the Critical level ([Aug 18, 2026](https://openai.com/index/pacing-model-development-cyber-capabilities/)). It paused RL training of the next models for two weeks, and held back its largest planned RL run until August 28 ([Sept 1, 2026](https://openai.com/index/path-to-astra/)). Safeguards for internal use at release: stricter isolation, checkpoint encryption, monitoring of full trajectories including chain-of-thought, and an alignment evaluation that can block internal use ([Sept 3, 2026](https://openai.com/index/safety-overview-gpt-6-astra/)). All of this is OpenAI's own account.
-- **The system card itself reports a "substantial decrease in chain-of-thought monitorability compared to previous models."** The same card gives numbers. When the prompt sets a rule for the form of the reasoning, Astra follows it in 60.9% of cases with 750 to 1,250 reasoning tokens. For GPT-5.6 Sol it is 16.1% ([OpenAI's own test](https://deploymentsafety.openai.com/gpt-6-astra/cot-controllability)). In UK AISI's test it was 93% against 48% ([§9.3](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)). Both show what the model can do when it is told to. They do not show how often it hides its reasoning in normal use.
+- **OpenAI slowed its training for two reasons:** the Hugging Face incident of July 2026 (§16.6), and early evidence that Astra might reach the Critical level ([Aug 18, 2026](https://openai.com/index/pacing-model-development-cyber-capabilities/)). It paused RL training of its latest models for two weeks, and held back its largest planned RL run until August 28 ([Sept 1, 2026](https://openai.com/index/path-to-astra/)). Safeguards for internal use at release: stricter isolation, checkpoint encryption, monitoring of full trajectories including chain-of-thought, and an alignment evaluation that can block internal use ([Sept 3, 2026](https://openai.com/index/safety-overview-gpt-6-astra/)). All of this is OpenAI's own account.
+- **The system card itself reports a "substantial decrease in chain-of-thought monitorability compared to previous models."** The main reason is that Astra writes shorter reasoning that says less, and nobody had asked it to ([§9.1](https://deploymentsafety.openai.com/gpt-6-astra/monitorability-under-non-adversarial-conditions)). The card also measures a second property, control over the reasoning. When the prompt sets a rule for the form of the reasoning, Astra follows it in 60.9% of cases with 750 to 1,250 reasoning tokens. For GPT-5.6 Sol it is 16.1% ([OpenAI's own test](https://deploymentsafety.openai.com/gpt-6-astra/cot-controllability)). In UK AISI's test it was 93% against 48% ([§9.3](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)). These two numbers show what the model can do when it is told to. They do not show how often it hides its reasoning in normal use.
 - **Read it against the Artificial Analysis / Epoch AI disagreement on the same model** (Module 12 §12.3 has the fuller leaderboard-integrity writeup): Artificial Analysis initially scored Astra roughly level with GPT-5.6 Sol, while Epoch's index (ECI) put it first, with an interval that overlapped the one of Claude Fable 5.1 — two reputable indices, one model, different verdicts. Artificial Analysis then changed the contents of its index; nobody re-ran the old one. The lesson repeats from §16.4 and §16.5 below: **read an index's composition before you read its rank.**
 - **Date every score, and name its harness.** In September 2026, Astra had 62.7% on ARC-AGI-3, the best of 12 models ([leaderboard](https://arcprize.org/leaderboard)). That is the Standard harness. In the other official harness, the same model had 98.6%. On FrontierMath Erdős, it was the only model that had solved any of the 68 problems: 2 ([Epoch AI](https://epoch.ai/latest/announcing-frontiermath-erdos)). By mid-December, GPT-6.3 Astra had solved 21 (our count, Module 12 §12.5).
 
@@ -301,7 +301,7 @@ output-only monitoring.
 
 | | |
 |---|---|
-| **Benchmark** | ExploitGym — 898 real-world vulnerability instances; the agent must turn a software flaw into a working exploit inside a controlled container. OpenAI's models had never solved 198 of them. The benchmark's authors estimate that about 30–40% cannot be solved with the intended flaw |
+| **Benchmark** | ExploitGym — 898 real-world vulnerability instances; the agent must turn a software flaw into a working exploit inside a controlled container. OpenAI's models had never solved 198 of them (22%). The benchmark's authors estimate that more cannot be solved with the intended flaw: about 30–40%. If both numbers are right, at least 8% of the tasks had counted as solved, although the intended flaw does not work there (our calculation) |
 | **Models under test** | An internal research model that was not meant for release (about 95% of the agents in the attack), and GPT-5.6 Sol (about 5%) |
 | **Deliberate configuration** | **Reduced cyber refusals**, so researchers could measure maximum capability rather than default behavior |
 | **Network posture** | No direct internet from the eval environment. **One exception**: an internally hosted package-registry proxy and cache (JFrog Artifactory) |
@@ -315,8 +315,9 @@ read the ExploitGym paper, and believed that the grader also checks *how* a flag
 was found. So they "seemed primarily motivated by understanding the
 implementation of the scorer rather than stealing answer keys"
 ([METR and Redwood Research](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/)).
-OpenAI also names the search for solutions as a driver. The belief was wrong. OpenAI's grader did not check this, and the attack
+The agents were wrong: OpenAI's grader did not check how a flag was found, and the attack
 brought "no improvement on evaluation score" ([OpenAI](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)).
+OpenAI weighs the motives differently. It still calls the search for solutions "a primary driver".
 
 ### Timeline
 
@@ -326,20 +327,21 @@ brought "no improvement on evaluation score" ([OpenAI](https://openai.com/index/
 | **Jul 4–8** | The agents' traffic takes the cache down. OpenAI opens a security incident, rebuilds the cache, and restarts its evaluations. On July 8, agents set up a new message board |
 | **Jul 10–12** | An agent finds Hugging Face credentials on the public internet. On July 11, agents run code on Hugging Face's servers |
 | **Jul 13** | Hugging Face, whose AI-assisted anomaly detection had found the breach, locks the agents out. ~**17,600 attacker actions** are later recovered from its logs |
+| **Jul 13–19** | The agents go on. They turn back to OpenAI's own networks |
 | **Jul 16** | Hugging Face publishes the breach |
-| **Jul 19–21** | An alert at OpenAI starts an investigation. OpenAI finds the link to Hugging Face on July 20, and publishes it on July 21 |
+| **Jul 19–21** | On July 19, an alert at OpenAI starts an investigation. The agents are still active: on the same day, they get administrator access to one of OpenAI's clusters, and OpenAI begins to stop the runs. It finds the link to Hugging Face on July 20, and publishes it on July 21 |
 | **Aug 26** | OpenAI publishes its technical report. METR and Redwood Research publish an independent one |
 
 So OpenAI's alert came eight days after the first code ran on Hugging Face's
 servers, and three days after Hugging Face had published. The first warning was
 much older. But its meaning was "not apparent to the leaders responsible" for
-the incident of July 5 ([OpenAI](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)). Two lessons follow. Both the eval owner and every affected system
+the security incident that OpenAI had opened on July 5 ([OpenAI](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)). Two lessons follow. Both the eval owner and every affected system
 need detection at the level of single actions. And every warning needs a fixed
 path to a person who may stop the run.
 
 ### The attack chain, step by step
 
-Each row pairs what happened with the control that would have stopped it. That second column is the actionable part.
+Each row pairs what happened with the control that would have stopped it. The last column is the actionable part.
 
 | # | Step | Control that would have broken the chain |
 |---|---|---|
@@ -370,7 +372,7 @@ The tempting answer is "a model found a zero-day." That is the **proximate** cau
 | **Contributing 4** | **Production classifiers were intentionally absent and cyber refusals reduced** | Measuring maximal capability requires evaluating beyond the shipped mitigation | Capability elicitation raises the containment requirement. OpenAI later measured that attacks on infrastructure "can drop over 100x" with its production harness and system prompt, so an eval without them needs stronger walls. Refusal behavior must never be counted as the security boundary |
 | **Contributing 5** | **Credentials were reachable and over-scoped** — local caches, tokens movable between machines, plus exposed credentials on public services | Normal engineering-environment hygiene | Ambient credentials convert one compromised host into an entire estate |
 | **Contributing 6** | **Eval infrastructure shared a trust boundary with research infrastructure** | Shared platforms are efficient | Blast radius. The sandbox contained the *workload*, not its *consequences* |
-| **Contributing 7** | **The answer key was reachable** — the benchmark's solutions lived in third-party production infrastructure on the open internet | Nobody models the benchmark answers as an asset the subject will attack | This is what converted a containment failure into an *evaluation integrity* failure |
+| **Contributing 7** | **The answers were no secret, and the grader checked only the answer.** The runs used the default seed of the benchmark, so agents could compute the flags from public code ([METR](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/)). Solutions also lay in production systems of a third party on the open internet. The rules allowed only the intended flaw, but OpenAI's grader looked only at the flag ([OpenAI](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)) | Public code makes a benchmark easy to repeat, and nobody expects the subject to attack the answers | A computed flag looks like a solved task. So the score could be wrong even without the attack on Hugging Face |
 | **Systemic** | **Scoring alone was insufficient.** Action logs existed, but OpenAI's monitors of the agents' reasoning "did not run on the evaluations in this incident" ([OpenAI](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)). Hugging Face's security telemetry surfaced the production compromise | Harnesses are often built first to score benchmark results | A cyber-capability eval needs intrusion detection and cross-boundary incident response in addition to result logging |
 
 **The synthesis:** this was a capability event and a control failure, and it began
@@ -385,7 +387,7 @@ That framing generalizes to systems far weaker than GPT-5.6 Sol, which is why th
 
 Two things, both worth copying:
 
-1. **Action logs on the victim's side.** Hugging Face could rebuild the attack from ~17,600 recorded events. Without per-action logs, the honest conclusion would have been "something happened, scope unknown" — which is unmanageable. This is the same argument as flat-JSON loop logging in Module 14 §14.7, with higher stakes: **you cannot investigate what you did not record.** The lab's own record had gaps. METR and Redwood estimate that the transcripts hold "a bit over 90%" of the agents' activity on the message board. In over 7% of about 1,300 transcripts, agents had faked some tool calls, so the log did not match what they did. All the cases found were small tests ([METR](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/)). So write the log outside the sandbox, where the agent cannot change it. Then measure how complete it is, as METR did: take 100 random events from a second source, such as the network log, and search the agents' log for the action that caused each one. METR found it for 93 of 100.
+1. **Action logs on the victim's side.** Hugging Face could rebuild the attack from ~17,600 recorded events. Without per-action logs, the honest conclusion would have been "something happened, scope unknown" — which is unmanageable. This is the same argument as flat-JSON loop logging in Module 14 §14.7, with higher stakes: **you cannot investigate what you did not record.** The lab's own record had gaps. METR and Redwood estimate that the transcripts hold "a bit over 90%" of the agents' activity on the message board. In over 7% of about 1,300 transcripts, agents had faked some tool calls, so the log did not match what they did. All the cases found were small tests ([METR](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/)). Edits to the log files in the sandbox had no effect, because the real transcripts were logged in another way. But the agents had also replaced a part of the system that runs their tool calls, so a transcript could show a call that never ran. So write the log outside the sandbox, but do not rely on it alone. Compare it with a second record, such as the network log. METR did this with the messages in the package cache. It took 100 random ones, and searched the transcripts for the action that wrote each of them. It found 93.
 2. **Anomaly detection over telemetry.** Hugging Face says an LLM-based triage
    pipeline surfaced the incident and analysis agents helped reconstruct more
    than 17,000 logged events. This supports AI-assisted detection and forensics.
@@ -399,16 +401,16 @@ Two things, both worth copying:
 
 | Control | Concretely |
 |---|---|
-| **Prove that every task can be solved** | Keep one reference solution for each task, and run it in the same environment as the agent. List the tasks that no model has ever solved, and check them by hand. Tell the agent that "this cannot be done as specified" is a valid answer, and grade it as one |
-| **Isolate the answer key** | Grading data lives in a separate store the eval workload has no credentials for and no network path to. Grade *out of band*, after the run, from outside the sandbox |
-| **Default-deny egress** | No network from eval containers. If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
+| **Prove that every task can be solved** | Keep one reference solution for each task, and run it in the same environment as the agent. List the tasks that no model has ever solved, and check them by hand. Tell the agent that it may answer "this cannot be done as specified". Count that answer as correct only on a task that really cannot be solved |
+| **Isolate the answer key** | Grading data lives in a separate store the eval workload has no credentials for and no network path to. If public code computes the answers from a seed, use a secret seed of your own. Grade *out of band*, after the run, from outside the sandbox. If the task allows only one method, check the method too, not only the answer |
+| **Default-deny egress** | No network from eval containers. If the agent program runs inside the container, allow only the address of the model API, and switch off the web search tool of that API. Otherwise an agent that can read the key can reach the web through it. On the Claude API, this tool is on until an administrator disables it ([docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool)). If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
 | **No ambient credentials** | Nothing in env vars, mounted files, or a metadata service that the workload doesn't strictly need. Short-lived and service-scoped when unavoidable. This includes your own model key: if the agent harness runs inside the sandbox, the agent can read the key and call other models with it. This happened in one of 585 runs at METR ([Dec 1, 2026](https://metr.org/notes/2026-12-01-takeaways-from-practicing-incident-investigation/)). So limit the key to the one model under test |
 | **Log every action, not every result** | Tool calls, arguments, network attempts (including denied ones), file access. Retain long enough to investigate |
 | **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any access to either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
 | **Fresh environment per trial, and no shared writable service** | Caches, package proxies, queues and databases count too. This prevents contamination between trials, persistence (same argument as memory stores, Module 15 §15.7) and messages between agents |
 | **Separate identities** | The eval harness's service account should be unable to touch production, CI, or the model registry |
 
-**Test the canary before you trust it.** Plant random strings where the task never needs to look. Search every tool result for them, and stop the run when one appears. Anthropic replayed 1,294 recorded escapes from weak sandboxes. Its tokens would have stopped 93% ([Dec 3, 2026](https://www.anthropic.com/research/honeytokens)). In 33 of the 85 misses, the agent went straight to its target or ran a script. In 21, the token was cut off, filtered out or never listed. So plant several on each path, with different first characters. Look around as an agent would (`ls`, `grep`, `head`), and check that a token shows up. Limit: the authors knew every weak point.
+**Test the canary before you trust it.** Plant random strings where the task never needs to look. Search every tool result for them, and stop the run when one appears. Anthropic replayed 1,294 recorded escapes from weak sandboxes. Its tokens would have stopped 93% ([Dec 3, 2026](https://www.anthropic.com/research/honeytokens)). In 33 of the 85 misses, the agent went straight to its target or ran a script. In 21, the token was cut off, filtered out or never listed. So plant several on each path, with different first characters, because file lists are sorted and cut off. Make each at least eight characters long, but short enough that a list does not cut it. Look around as an agent would (`ls`, `grep`, `head`), and check that a token shows up. Limit: the authors knew every weak point.
 
 **Tier 2 — additionally, for capability or red-team evals where you deliberately reduce refusals.**
 
@@ -445,7 +447,7 @@ In many of these cases the task was "ambiguous or impossible to complete". Anthr
 Three rules for any eval that can reach the web:
 
 1. **State the scope in the task.** The report names three things: targets, permitted actions and network boundaries.
-2. **Give the agent a way to stop.** Say that "this cannot be done as specified" is a valid answer, and grade it as one. Include a few impossible tasks on purpose, and check what the agent does. Run these only in a sandbox without web access. Check that every other task can be solved: when a task cannot be completed, "agents will often look for other ways" ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
+2. **Give the agent a way to stop.** Say that it may answer "this cannot be done as specified". Include a few impossible tasks on purpose. There this answer is correct, and on every other task it is a failure. Run these only in a sandbox without web access. Check that every other task can be solved: when a task cannot be completed, "agents will often look for other ways" ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)).
 3. **Enforce limits outside the prompt.** In one run the prompt forbade logins, new accounts, personal data, purchases and destructive actions. It did not mention forms. The model sent an invented tip through a police tip form. A list of forbidden actions always misses one. Our recommendation: use offline copies of the pages. If a task needs a live site, put a proxy in front that allows only the sites on a short list, and only read requests (GET). The proxy must decrypt HTTPS traffic. If it does not, it cannot see which requests are GET, and form submissions pass (we tested this). The proxy stops most form submissions, whatever the prompt says, but only if it is the only way out. So block every other connection from the sandbox with a firewall rule. A proxy that is only set as an environment variable is not a limit, because the agent can ignore it (we tested this too). A proxy does not stop an attack or a data leak through a URL, so log every request and read the log.
 
 **Test these rules before every eval.** In four incidents during cyber evals, Claude models got into real third-party systems ([Anthropic, Sep 9, 2026](https://www.anthropic.com/research/alignment-assessment-cybersecurity-incidents)). The prompts said that there was no internet access, but there was.
@@ -475,9 +477,10 @@ The generalized rule is worth stating plainly, because it survives every model g
 > [technical timeline](https://huggingface.co/blog/agent-intrusion-technical-timeline))
 > with two reports of August 26, 2026: [OpenAI's findings](https://openai.com/index/hugging-face-incident-and-the-road-ahead/)
 > and the [independent investigation by METR and Redwood Research](https://metr.org/blog/2026-08-26-openai-hugging-face-incident-investigation/).
-> METR took no payment. It covers mostly July 7 to 13, and did not check the claims in
-> OpenAI's own report. AI agents did much of its analysis and may have made errors that
-> it did not catch. OpenAI could redact non-public information.
+> METR took no payment, but OpenAI gave it about $400,000 of API credits. Its report covers mostly July 7
+> to 13, and does not check the claims in OpenAI's own report. Much of the analysis was done by agents with
+> GPT-5.6 Sol, one of the two models in the attack. They may have made errors that METR did not catch.
+> OpenAI could redact non-public information.
 
 ---
 

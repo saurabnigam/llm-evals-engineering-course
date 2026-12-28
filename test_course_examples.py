@@ -7433,6 +7433,18 @@ class AnswerReportExampleTests(unittest.TestCase):
         self.assertEqual(len(expected), 2)
         self.assertEqual(printed.getvalue().splitlines(), expected)
 
+    def test_the_example_also_prints_a_rate_that_was_not_measured(self):
+        (block,) = [b for b in python_blocks(self.README) if "def answer_report" in b]
+        function, example = block.split("# A small example", 1)
+        loop = example[example.index("for name, cases in"):]
+        printed = io.StringIO()
+        with redirect_stdout(printed):      # only questions with an answer, then only questions without one
+            exec(compile(function + loop, "answer_report", "exec"),
+                 {"old": [(True, "right")] * 2, "new": [(False, "abstained")]})
+        old, new = printed.getvalue().splitlines()
+        self.assertIn("'made_up': None", old)
+        self.assertIn("'right': None", new)
+
     def test_the_price_of_a_wrong_answer_decides_which_model_leads(self):
         # Right, wrong and abstained answers of two models in 1,000 questions (the table in the text).
         first = [(True, "right")] * 692 + [(True, "wrong")] * 198 + [(True, "abstained")] * 110
@@ -7442,6 +7454,26 @@ class AnswerReportExampleTests(unittest.TestCase):
             self.assertAlmostEqual(self.report(second, costs)["score"], want_second / 1000)
         self.assertAlmostEqual(self.report(first, 1)["right_if_answered"], 692 / 890)
         self.assertAlmostEqual(self.report(second, 1)["needless_abstentions"], 0.02)
+
+    def test_the_break_even_price_depends_on_the_share_of_questions_without_an_answer(self):
+        # The two versions in the text: 80 questions with an answer, 20 without.
+        old = ([(True, "right")] * 63 + [(True, "wrong")] * 6 + [(True, "abstained")] * 11,
+               [(False, "abstained")] * 17 + [(False, "wrong")] * 3)
+        new = ([(True, "right")] * 67 + [(True, "wrong")] * 12 + [(True, "abstained")],
+               [(False, "abstained")] * 8 + [(False, "wrong")] * 12)
+
+        def weighted(version, costs, share_without_answer):
+            with_answer, without = (self.report(group, costs)["score"] for group in version)
+            return (1 - share_without_answer) * with_answer + share_without_answer * without
+
+        for version in (old, new):          # the mix of the test set gives the score of the whole set
+            self.assertAlmostEqual(weighted(version, 3, 0.2), self.report(version[0] + version[1], 3)["score"])
+        # Counted by hand, per question: 4/80 more right and 6/80 more wrong, or 9/20 more wrong.
+        for share, break_even in ((0.2, 4 / 15), (0.02, 0.049 / 0.0825)):
+            self.assertAlmostEqual(weighted(new, break_even, share), weighted(old, break_even, share))
+            self.assertGreater(weighted(new, break_even - 0.01, share), weighted(old, break_even - 0.01, share))
+            self.assertLess(weighted(new, break_even + 0.01, share), weighted(old, break_even + 0.01, share))
+        self.assertAlmostEqual(0.049 / 0.0825, 3 / 5, delta=0.01)      # "about 3/5" in the text
 
     def test_answers_without_a_verdict_lower_only_the_coverage(self):
         judged = ([(True, "right")] * 5 + [(True, "wrong")] * 2 + [(True, "abstained")]
@@ -7481,12 +7513,11 @@ class JudgeRetirementExampleTests(unittest.TestCase):
 
     @staticmethod
     def claude(name, lifecycle, retires_at=None):
-        return SimpleNamespace(id=name, lifecycle=lifecycle, retires_at=retires_at,
-                               model_fields_set={"id", "lifecycle", "retires_at"})
+        return SimpleNamespace(id=name, lifecycle=lifecycle, retires_at=retires_at)
 
     @staticmethod
     def openai(name, **fields):
-        return SimpleNamespace(id=name, model_fields_set={"id", *fields}, **fields)
+        return SimpleNamespace(id=name, to_dict=lambda: {"id": name, **fields}, **fields)
 
     def test_a_judge_is_named_as_soon_as_it_needs_a_successor(self):
         (retiring,) = load_symbols(self.README, "retiring", namespace={"date": date})
@@ -7504,6 +7535,7 @@ class JudgeRetirementExampleTests(unittest.TestCase):
         self.assertEqual(sorted(due), ["c-deprecated", "c-retired", "c-without-date",
                                        "g-day-90", "g-field-missing", "g-past"])
         self.assertIn("2027-06-30", due["c-deprecated"])
+        self.assertIn("not set yet", due["c-without-date"])
         self.assertIn("2027-03-28", due["g-day-90"])
         self.assertIn("read the deprecations page", due["g-field-missing"])
 
@@ -7532,13 +7564,17 @@ class JudgeRetirementExampleTests(unittest.TestCase):
         self.assertEqual(self.exit_code("claude-a", "gpt-a"), 0)
         message = self.exit_code("claude-a", "claude-b", "gpt-a", "gpt-b")
         self.assertEqual(len(message.splitlines()), 2)
-        self.assertIn("claude-b: deprecated, retires at 2027-01-31", message)
+        self.assertIn("claude-b: deprecated, retirement date: 2027-01-31", message)
         self.assertIn("gpt-b: shuts down on 2000-01-01", message)
 
     def test_a_job_that_checks_nothing_does_not_pass(self):
         self.assertIn("Nothing was checked", self.exit_code())
-        with self.assertRaises(KeyError):
-            self.exit_code("gpt-unknown")
+        self.assertIn("gpt-gone: not checked", self.exit_code("gpt-gone"))
+
+    def test_a_judge_that_is_already_gone_does_not_hide_the_others(self):
+        message = self.exit_code("gpt-gone", "claude-b", "claude-gone", "gpt-b", "gpt-a")
+        self.assertEqual([line.split(":")[0] for line in message.splitlines()],
+                         ["gpt-gone", "claude-b", "claude-gone", "gpt-b"])
 
 
 class BackgroundWindowCostTests(unittest.TestCase):
@@ -7551,8 +7587,10 @@ class BackgroundWindowCostTests(unittest.TestCase):
         earlier = new * turns * (turns - 1) // 2                      # tokens of earlier turns, sent again
         found = (earlier * read + turns * new * write + turns * out * output) / 1e6
         lost = ((earlier + turns * new) * write + turns * out * output) / 1e6
+        kept = (earlier * read + turns * new * 2 * write + turns * out * output) / 1e6     # 12-hour entries
         for row, cost in (("Standard, every turn finds its cache entry", found),
                           ("8-hour window, every turn finds it", 0.6 * found),
+                          ("8-hour window with 12-hour entries, every turn finds it", 0.6 * kept),
                           ("8-hour window, no turn finds it", 0.6 * lost)):
             self.assertIn(f"| {row} | ${cost:.2f} |", text)
         self.assertAlmostEqual(0.6 * lost / found, 2.9, places=1)     # "almost three times as much"

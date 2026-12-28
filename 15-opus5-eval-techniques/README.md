@@ -570,30 +570,39 @@ def two_reports(rows: list[dict]) -> dict:
 For the requested model, a case that fell back is unmeasured, because that model
 declined it. Its coverage drops, and that drop is worth reporting.
 
-**An attacker can cause the fallback on purpose (Nov and Dec 2026).** An agent that
+**An attacker can cause the fallback on purpose (Sept to Dec 2026).** An agent that
 reads web pages or files also reads what an attacker wrote there. If that text looks
 like hacking, the classifier stops the request, and an older model reads the same
-text. Anthropic measured this on coding agents with an adaptive attacker: 40
-scenarios, 200 attempts each, without the extra probes for injections.
+text. The security company Gray Swan measured this for Anthropic on coding agents,
+with an attack model that it had trained against earlier Claude models. The attacker
+got 200 attempts in each of 40 scenarios. The extra probes for injections were off.
 
 | Requested model | Requests that Opus 4.8 answered | Successful attacks, all requests | Successful attacks, answers of Opus 4.8 | Successful attacks, answers of the requested model |
 |---|---|---|---|---|
 | Fable 5.2 ([card, p. 87](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card)) | 99.46% | 89.82% | 90.31% | 0 of 43 |
 | Opus 5.5 ([card, p. 87–88](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)) | 64% | 54.61% | 85.73% | 0 of 2,872 |
 
-With probes, the totals fall to 28.16% and 11.13%. For Opus 5.6, the card says that
+Probes are detectors that check a tool result before the model acts on it. With them,
+the totals fall to 28.16% and 11.13%, but the attacker still got through at least once
+in 40 and in 36 of the 40 scenarios. Anthropic runs probes in many of its products. For
+the tools of your own API agent, build this check yourself
+([docs](https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/mitigate-jailbreaks)). For Opus 5.6, the card says that
 attackers "were able to induce fallbacks more than 99.5% of the time and achieve
 attack success rates approaching those on the fallback model" ([p. 90](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)).
-Two limits. The attacker trained on the same scenarios, which a real one usually
-cannot do. And the effect is not general: in another test of Sonnet 5.5, attacks
-succeeded in 1 of 777 attempts with a fallback and in 18 of 6,347 without one
-([card, p. 50](https://www.anthropic.com/claude-sonnet-5-5-system-card)).
+Two limits. The attacker trained on the same scenarios, and sometimes used private
+details that only the user would know. A real one usually cannot do this, and Anthropic
+has replaced this test ([Opus 5.6 card, p. 92](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card)). And the size of the effect depends on the test. A fixed set of attacks
+showed none for Sonnet 5.5: it succeeded in 1 of 777 runs with a fallback and in 18 of
+6,347 without one. But the trained attacker succeeded in 12.01% of the requests that
+the fallback model Sonnet 5 answered, and in only 4 of the 5,901 that Sonnet 5.5
+answered itself ([card, p. 50–52](https://www.anthropic.com/claude-sonnet-5-5-system-card)).
+So do not test only with a fixed set.
 
 If your agent reads text from strangers and has a fallback:
 
-1. **Attack the whole route.** Run the injection suite with the product's own `fallbacks` setting. Group the results by the model that `who_answered` returns.
+1. **Attack the whole route.** Run the injection suite with the product's own `fallbacks` setting. Put unrelated text about hacking into some of the attacks, so that the classifier really stops them. Group the results by the model that `who_answered` returns, and check that the fallback model answered enough of them.
 2. **Attack each fallback model directly.** A determined attacker gets close to that rate.
-3. **Choose the fallback yourself.** Instead of `"default"` you can list up to three models. For Opus 5.6 the [permitted ones](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) are Opus 5.5, Opus 5 and Opus 4.8. Take one that passes your own suite, or none.
+3. **Choose the fallback yourself.** Instead of `"default"` you can list up to three models. For Opus 5.6 the [permitted ones](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models) are Opus 5.5, Opus 5 and Opus 4.8. Take one that passes your own suite, or none. Opus 5.5 blocks the same kind of hacking content as Opus 5.6, so expect it to refuse often too. A newer model is not always safer: in the same coding test, 88.92% of the attacks on Opus 5 succeeded, and it answered 86% of those requests itself ([Opus 5.5 card, p. 87–88](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)).
 4. **Let a person approve what a fallback answer wants to do.** If `fell_back` is true, do not run tool calls with side effects automatically.
 
 Points 3 and 4 are our advice. We found no published test of them.

@@ -140,7 +140,9 @@ LEVER 6: SAFETY HARDENING
   Documented field observation: as of June 5, 2026, a public bug bounty
   had received ~100,000 attempts (~1,000 hours of effort). Its target was
   Opus 4.8 behind safeguards similar to those of Fable 5. The Fable 5 card
-  reports no universal jailbreak and two task-specific ones.
+  reports no universal jailbreak and two task-specific ones. A private
+  bounty on Fable 5 itself got 2,000 submissions and no jailbreak, but
+  the card calls this a limited number of attempts.
   This bounds observed failures; it does not prove universal resistance.
 
 LEVER 7: INFERENCE-TIME IMPROVEMENTS
@@ -311,7 +313,7 @@ The December 2024 result ([Alignment Faking in Large Language Models](https://ww
 
 **3. Evaluation awareness became the central confound.** The thing your evals fear — "the model knows it's being tested" — is now directly measured, and the numbers are uncomfortable:
 - UK AISI found Mythos 5 distinguishes real deployment data from synthetic reproductions **84%** of the time pairwise (Opus 4.8: 78%, Mythos Preview: 72%, Opus 4.7: 60%) ([Fable 5 card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.2.4).
-- Apollo Research found **22.1%** of GPT-5.5 samples verbalized awareness of being alignment-evaluated (**52%** in the sandbagging condition of one test), some samples naming the eval type outright ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
+- Apollo Research rated **22.1%** of GPT-5.5 samples as "moderate-or-higher" for saying that they are evaluated for alignment. In the sandbagging condition of one test it was **52%**, against **0%** in the same test without that condition. Some samples named the type of eval ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
 - The countermeasure frontier: joint Anthropic–UK AISI **environment-realism methods** to suppress eval-awareness. Partial success: UK AISI credits them as the primary reason Mythos 5's unprompted *verbalized* eval-awareness is very low — but they "only produced minimal improvements" on the model's underlying ability to *distinguish* evals from deployment data. An open problem, not a solved one.
 
 **4. Sandbagging checks are now routine, and grading them is itself automated.** For Mythos 5, Anthropic ran a model-graded sweep over **2,440 dangerous-capability eval transcripts** (graded 0–10 for sandbagging by Mythos Preview); only 9 were flagged for manual review, and the card concludes "we do not see any concerning instances of sandbagging behavior" ([Fable 5 card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §6.5.2). Note the layered design: helpful-only model variants for elicitation, an LLM judge for triage at scale, humans only on flagged cases.
@@ -556,9 +558,9 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  40 hours, 95% interval 13 to 2,645 hours. On the older suite, Claude       │
 │  Mythos Preview had 16+ hours at 50% but only 3h06m at 80%. The gap         │
 │  between "can sometimes" and "can reliably" IS the open problem.            │
-│  Vending-Bench 2: even the best frontier runs bank under $6K over a         │
-│  simulated year (Opus 4.8: $5,787; Fable 5: $5,680) vs ~$63K estimated      │
-│  for a good human. pass^k reliability metrics.                              │
+│  Vending-Bench 2: the best average is $16,484 for a simulated year          │
+│  (Gemini 4 Carbon, Oct 2026). Epoch AI rates this benchmark Flawed          │
+│  (Module 08, Case Study 9). pass^k reliability metrics.                     │
 │  Open question: Narrow intervals for long tasks; reliability (pass^k)       │
 │  and cost at research scale.                                                 │
 │                                                                              │
@@ -606,7 +608,7 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  Challenge: Safety cases increasingly lean on reading the model's          │
 │  reasoning. But optimizing against a CoT monitor teaches models to          │
 │  obfuscate, and frontier reasoning is getting denser on its own --          │
-│  the Mythos 5 card describes its reasoning as "denser and more              │
+│  the Mythos 5 card describes its reasoning as "somewhat denser and more     │
 │  difficult to interpret," occasionally "almost completely illegible."      │
 │                                                                              │
 │  State of art: Monitorability is now a REPORTED safety property in          │
@@ -762,8 +764,8 @@ MONTH 7+: CONTRIBUTE
     Petri seed scenarios, inspect_evals community registry
     (GitHub-issue + arXiv-link submissions since May 2026, bot-validated),
     Agents' Last Exam expert-authored tasks, Environments Hub environments
-  • Apply to research positions or residencies -- "eval engineer"
-    is now a posted job title at OpenAI and Scale, and the external
+  • Apply to research positions or residencies -- OpenAI lists roles
+    such as "Researcher, Safety Training Evals", and the external
     evaluator orgs (METR, Apollo, UK AISI, ...) hire too
 ```
 
@@ -836,6 +838,7 @@ These Anthropic posts are also worth reading as research practice. One warning h
 | Dec 2 | [Finding logic bugs without general-purpose bug oracles](https://www.anthropic.com/research/finding-logic-bugs) | 07 §7.7b, 12 §12.4 |
 | Dec 3 | [Containing AI agents with honeytokens](https://www.anthropic.com/research/honeytokens) | 16 §16.6 |
 | Dec 4 | [Measuring model capabilities for pacing the frontier](https://www.anthropic.com/research/measuring-capabilities-pacing-frontier) | 10 §10.9 |
+| Dec 9 | [The political economy of multi-agent governance](https://www.anthropic.com/research/multi-agent-governance) | 02 §2.7.5 |
 | Dec 15 | [Evidence from scaling agents at Anthropic](https://www.anthropic.com/institute/scaling-agents) | 14 §14.5 |
 | Dec 21 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | 06, 10, 11 and 13 |
 
@@ -1063,7 +1066,7 @@ ANTHROPIC'S RESEARCH PHILOSOPHY
      access and scope vary, and they do not certify the full safety case
    
    Live example (June 2026; for newer models see the December update
-   below): Fable 5 / Mythos 5 shipped at ASL-3 under
+   below): Fable 5 shipped with ASL-3 protections under
    RSP v3.3. The "automated AI R&D" threat model was, for the first
    time, ruled out by DIRECT evaluation rather than inherited from a
    prior model: extensive internal use showing it cannot substitute
@@ -1118,7 +1121,7 @@ ANTHROPIC'S RESEARCH PHILOSOPHY
 
 > **September 2026 update:** the RSP referenced above has since moved to **v3.4**, effective July 8, 2026 — see the version history and redline on the [RSP page](https://www.anthropic.com/responsible-scaling-policy). Two more documents belong on a researcher's reading list alongside the RSP text itself: the [August 2026 Risk Report](https://www.anthropic.com/aug-2026-risk-report), and the **RSP Noncompliance Reporting and Anti-Retaliation Policy** (updated March 24, 2026, so it predates this window rather than shipping alongside v3.4), which adds an informal-inquiry channel for employees to raise possible RSP violations.
 >
-> **Read the decision, not the label.** The Claude Opus 5.5 card (Sept 22, 2026) contains no ASL-*N* label. It states its results as CB-1 (not CB-2) and as autonomy threat models. These terms are older than this card, and its biology safeguards are wider than those of Opus 5 (Module 08, Case Study 11, Diff 4). The CB-1 result is specific to Opus 5.5: on December 21, 2026 Anthropic reported that Claude Opus 5.6 meets the CB-2 threshold without safeguards, and that Claude Sonnet 5.6 does not ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
+> **Read the decision, not the label.** The Claude Opus 5.5 card (Sept 22, 2026) contains no ASL-*N* label. It states its results as CB-1 (not CB-2) and as autonomy threat models. Anthropic's [Transparency Hub](https://www.anthropic.com/transparency/model-report) still names "ASL-3 protections". Since version 3.0 of its policy (Feb 2026), Anthropic uses "ASL" only for such groups of safeguards, not for thresholds ([Mythos Preview card §2.1.1](https://www.anthropic.com/claude-mythos-preview-system-card)). These terms are older than this card, and its biology safeguards are wider than those of Opus 5 (Module 08, Case Study 11, Diff 4). The CB-1 result is specific to Opus 5.5: on December 21, 2026 Anthropic reported that Claude Opus 5.6 meets the CB-2 threshold without safeguards, and that Claude Sonnet 5.6 does not ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
 >
 > **December 10, 2026 update: one risk rating changed, and another risk rose under the same label.** Anthropic [updated](https://www.anthropic.com/news/risk-report-updates) its August Risk Report. The risk from automated AI R&D went from "low" to "uncertain". Anthropic "can no longer confidently say that the risk is low", and thinks that "medium" or "high" would be an overstatement. A central reason is security: Anthropic does not think that any developer can yet stop the strongest attackers from stealing a model. The risk from misalignment is still "low", but it has increased. In August, the evidence suggested "very low", and Anthropic wrote "low" as a precaution. The increase is "not based on any internal incident or specific observation about alignment-related behavior". It comes from a new internal model that is "substantially more capable" than the models in the August report, "which makes it inherently harder than before to be confident in our assessments".
 >

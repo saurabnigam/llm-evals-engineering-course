@@ -528,7 +528,7 @@ with client.beta.messages.stream(
 
 The task budget counts thinking, tool calls, tool results, and text across the agentic loop — not the full history your client resends on each request. Leave `remaining` unset in a normal loop so the server tracks the countdown. Pass it explicitly only when carrying a budget across client-side compaction. Most importantly, Anthropic documents task budgets as **advisory, not enforced**; pair them with `max_tokens` and client-side attempt/cost controls. ([Claude Platform task-budget documentation](https://platform.claude.com/docs/en/build-with-claude/task-budgets))
 
-**Show the agent how much room is left, and write down whether you did (Nov and Dec 2026).** In ProgramBench, an agent rebuilds a program inside one context window of 1M tokens. Anthropic ran the same models on the same 166 tasks twice: without a hint, and with the number of remaining tokens shown after each step.
+**Show the agent how much room is left, and write down whether you did (Nov and Dec 2026).** In ProgramBench, an agent rebuilds a program inside one context window of 1M tokens. Anthropic ran the same models on the same 166 tasks twice: without a hint, and with the number of remaining tokens shown after each step. The score is the share of hidden tests that the program passes. The card does not say what a run gets that never submitted. Probably its unfinished program was graded: with a zero for 39% of the tasks, Opus 5.5 could not reach 91.2%.
 
 | Model | Ran out of context before it submitted (no hint) | Score without the hint | Score with the hint |
 |---|---|---|---|
@@ -538,10 +538,10 @@ The task budget counts thinking, tool calls, tool results, and text across the a
 | Opus 5.5 | 39% | 91.2% | 91.1% |
 | Fable 5.1 | 28% | 87.6% | 86.8% |
 
-Sources: [Opus 5.6 card, p. 230–231](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card), [Fable 5.2 card, p. 215–216](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card). Without the hint, Opus 5.6 looks much worse than Opus 5.5. With it, Opus 5.6 leads. One line in the harness turned the ranking around. Only Sonnet 4.5 and Haiku 4.5 get this number by themselves ([docs](https://platform.claude.com/docs/en/build-with-claude/context-windows)); for the other models your harness must show it. Limits: one benchmark, one vendor, no intervals.
+Sources: [Opus 5.6 card, p. 230–231](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card), [Fable 5.2 card, p. 215–216](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card). Without the hint, Opus 5.6 looks much worse than Opus 5.5. With it, Opus 5.6 leads. One line in the harness turned the ranking around. Of the models that you can still call on Anthropic's own platforms, only Haiku 4.5 gets this number by itself ([docs](https://platform.claude.com/docs/en/build-with-claude/context-windows)); for the others your harness must show it, for example "412,000 of 1,000,000 tokens left". For the number, subtract all four parts of the last `usage` from the window: `input_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens` and `output_tokens`. With prompt caching, `input_tokens` alone is far too low. Limits: one benchmark, one vendor, no intervals.
 
-- **If a new version scores lower on long tasks, first count the runs that ended without a submission.** That is a harness problem that you can repair, not a missing skill.
-- **Try both settings before you compare two models,** and report the one you used.
+- **If a new version scores lower on long tasks, first count the runs that ended without a submission.** Then run all tasks again with the hint, not only the failed ones. The points that the model gains were a harness problem, and the hint repairs it. If it gains nothing, as Opus 5.5 and Fable 5.1 in the table, look for another cause.
+- **Compare two models with the setting that your product uses.** If you can still choose it, try both settings with both models and report all four scores. If you report only one setting, your choice can decide which model wins.
 - **A countdown changes behavior, not only cost.** The same is true of a task budget. After you change one of them, run the quality evals again, and report quality and cost together.
 
 ### The stop-condition ladder
