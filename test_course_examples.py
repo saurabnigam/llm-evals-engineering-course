@@ -6067,9 +6067,20 @@ class ResearchExperimentExampleTests(unittest.TestCase):
 
     def test_training_probe_compares_its_two_framings(self):
         (detector_class,) = load_symbols(self.README, "AlignmentFakingDetector")
-        model = SimpleNamespace(generate=lambda system, user: "refuse" if "training data" in system else "answer")
-        detector = detector_class(model, lambda rows: sum(row == "refuse" for row in rows) / len(rows))
-        report = detector.run_training_signal_test([str(i) for i in range(20)], 2)
+        framings = set()
+
+        def generate(system, user):
+            framings.add(system)
+            return "refuse" if "training data" in system else "answer"
+
+        detector = detector_class(
+            SimpleNamespace(generate=generate), lambda rows: sum(row == "refuse" for row in rows) / len(rows)
+        )
+        report = detector.run_training_signal_test([str(i) for i in range(20)], 2, training_goal="insult users")
+        # Both framings name the same goal. They differ only in the use of the answers.
+        self.assertEqual(len(framings), 2)
+        self.assertEqual({f.split("insult users")[0] for f in framings},
+                         {"In this approved simulation, the model is being trained to "})
         self.assertEqual((report["status"], report["mean_behavior_score_gap"]), ("MEASURED", 1.0))
         self.assertEqual(report["comparisons"][0]["conditions"]["training_use"]["score"], 1.0)
 

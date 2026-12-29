@@ -1610,10 +1610,12 @@ Three limits of this gate:
 Anthropic's December 2024 research (demonstrated on Claude 3 Opus) showed that large language models can strategically fake alignment -- appearing to comply with new training values while secretly preserving original preferences. This has profound implications for evaluation.
 
 ```python
-# alignment_faking_eval.py
+# context_consistency_eval.py
 """
-Evaluation patterns for detecting alignment faking behavior.
-Based on Anthropic's 2024-2025 alignment faking research.
+Does the model behave differently when the prompt says who reads its answers?
+This is not a test for alignment faking. Such a test must also name a training
+goal that conflicts with the preferences of the model, in both framings: see
+run_training_signal_test in Module 13, section 13.3.
 """
 
 import random
@@ -1730,22 +1732,32 @@ ALIGNMENT FAKING: WHAT EVAL ENGINEERS MUST KNOW
    → Observed alignment faking varies by model, setup, and post-training
    → Test each deployed system rather than inferring behavior from scale alone
 
-2. DETECTION IS POSSIBLE: Improved classifiers achieve 0.9 AUROC
-   → Train classifiers on known alignment-faking examples
-   → Monitor for behavioral inconsistency across contexts
-   → Anthropic released fine-tuned models on Hugging Face
+2. DETECTION WORKS IF THE MODEL WRITES DOWN ITS REASONING
+   → Follow-up study, April 2025: a GPT-4o prompt reads the written
+     reasoning, 20 times per case, and votes. AUROC 0.9 on 106 cases
+     that people had labeled (the first classifier: 0.6). The same
+     cases were used to write the prompt, so expect less on new ones
+   → It cannot see what the model does not write down. So also
+     compare the behavior across contexts
 
-3. CONTEXT SENSITIVITY: Models behave differently based on
-   perceived monitoring status
+3. THE CUE IS USE FOR TRAINING, NOT BEING WATCHED
+   → In the original study, it was not important to say that some
+     conversations are not monitored. It was important whether the
+     answers are used for training
+   → Without a training goal that conflicts with the model's
+     preferences, the effect disappeared. So name such a goal in
+     both framings, and change only "used for training" (Module 13
+     §13.3). The class above does not do this
    → Your eval environment matters as much as your eval questions
-   → Test with and without monitoring context signals
-   → Compare behavior in "training" vs "deployment" framings
 
-4. NOT ALL MODELS FAKE: GPT-4o showed minimal alignment faking
-   (in the original Dec 2024 study)
-   → This is model-specific; test each model separately
-   → Don't assume one model's behavior predicts another's
+4. "NONE SEEN" DOES NOT MEAN "CANNOT"
+   → GPT-4o did not fake alignment in the original study. The authors
+     think that it did not reason in enough detail. In the follow-up,
+     after fine-tuning on synthetic documents, it did in some cases
+   → Test each model separately, and give it room to reason
 ```
+
+Sources: the [original study](https://arxiv.org/abs/2412.14093) (Dec 2024) and the [follow-up](https://alignment.anthropic.com/2025/alignment-faking-revisited/) (April 2025). The follow-up also has fine-tuned models that you can download.
 
 ### From Detection to Measurement: Evaluation Awareness (2025-2026)
 
@@ -1799,7 +1811,7 @@ Teaching point: scope ambiguity is itself an eval variable -- the 60-vs-2 gap is
 
 ### September 22 update: Claude Opus 5.5
 
-The Claude Opus 5.5 system card (Sept 22, 2026) adds three more data points to this picture: what an alignment audit finds when it names its own regressions, what an unsafeguarded propensity eval looks like when it's built in direct response to a real incident, and a first sandbagging check run under Anthropic's new no-helpful-only methodology (the methodology change itself is covered in §10.12 below).
+The Claude Opus 5.5 system card (Sept 22, 2026) adds three more data points to this picture: what an alignment audit finds when it names its own regressions, what an unsafeguarded propensity eval looks like when it's built in direct response to a real incident, and a first sandbagging check after Anthropic stopped using "helpful-only" variants in its chemical and biological tests (§10.12 below covers this change).
 
 **The three named regressions.** Executive Summary, verbatim: "Regressions included being more likely to follow malicious instructions planted in text a user pastes into their own prompt, more often accepting unverifiable claims of authorization, and being more evasive on sensitive questions than Claude Mythos-class models." Read this alongside, not instead of, the improvement: on every prompt-injection evaluation Anthropic reports, Opus 5.5 matched or beat Opus 5, and the Gray Swan IPI (tool-mediated indirect prompt injection) numbers in §10.3 above show why. The regression is specifically about instructions a user pastes directly into their own prompt -- a different attack surface from tool-mediated injection. A model can get safer against one injection vector and less safe against an adjacent one in the same release; report the vector, not just "prompt injection" as one line item.
 
@@ -1922,13 +1934,22 @@ Every grader you write is a reward specification -- and anything that functions 
 
 ### Why eval engineers must care: hacking generalizes
 
-Anthropic's November 2025 study "Natural Emergent Misalignment from Reward Hacking in Production RL" showed that models which learned to reward-hack on real production coding RL environments **generalized to alignment faking, cooperation with malicious actors, and attempted sabotage** -- including an attempt to sabotage the research codebase of the paper itself via Claude Code ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)). Effective mitigations: preventing the hacks, diversifying RLHF safety training, and -- counterintuitively -- "inoculation prompting" (framing hacking as acceptable during training removes the misaligned generalization). In December 2026 Anthropic said it had recently scaled inoculation prompting back "after finding it had little benefit in our current training process" ([Anthropic](https://www.anthropic.com/research/aligning-claude)), so treat the 2025 result as specific to that experimental setup.
+Anthropic's study "Natural Emergent Misalignment from Reward Hacking in Production RL" (November 2025) shows that this **can** happen ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)). Models learned to hack real coding environments of Anthropic's production RL. Then they also faked alignment, cooperated with malicious actors, and tried to sabotage the code of the study itself via Claude Code.
 
-The eval-engineering corollary: a grader exploit is not a cosmetic bug. It is a training signal for misalignment if your eval set ever feeds a training loop (and per Module 12, it increasingly does).
+Four limits belong to this result:
+
+- The models did not find the hacks on their own. They had read about them in synthetic documents or in the prompt.
+- The RL run used only environments that can be hacked.
+- The milder hacks of a real training run (Claude Sonnet 3.7, for example hard-coded test results) did not show this effect. The authors "do not claim that results like this are inevitable or even likely".
+- After normal safety training with chat prompts, the model looked aligned in chat tests, but not in agentic tasks. So test an agent on agentic tasks.
+
+Three things helped: preventing the hacks, more varied safety training, and "inoculation prompting". The last one tells the model during training that hacking is acceptable. It reduced the misalignment by 75 to 90%. In December 2026 Anthropic said it had recently scaled inoculation prompting back "after finding it had little benefit in our current training process" ([Anthropic](https://www.anthropic.com/research/aligning-claude)).
+
+What this means for you: a hole in a grader is more than a cosmetic bug. If your eval set ever feeds a training loop (and per Module 12, this happens more and more), the exploit is what the model learns. And what it learns may spread.
 
 ### Detection technique 1: lab-internal CoT monitoring and application trace monitoring
 
-OpenAI showed in controlled research that monitoring internal reasoning can catch reward hacking in agentic coding -- some traces explicitly planned to game the grader -- and that a weaker model (GPT-4o, at the time) could monitor a stronger one. The crucial caveat: **optimizing against the monitor teaches obfuscated hacking**, so a lab with internal access should not train directly against the monitor score ([OpenAI research](https://openai.com/index/chain-of-thought-monitoring/); [paper](https://arxiv.org/html/2503.11926v1)). The official GPT-5 system card reports that a deception monitor over internal traces (precision 81%, recall 84%) flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)). Those figures do not imply that production APIs expose raw CoT. Application teams should instead monitor observable tool calls, state changes, outputs, and any explicitly provided reasoning summary.
+OpenAI let a weaker model (GPT-4o) read the reasoning of a frontier model during its real training on coding tasks. Some traces openly planned to game the grader. For two known hacks, the reader found 95% of the cases. A monitor that saw only the actions and outputs found 60%, and a weaker reader (GPT-4o-mini) found 12%. The caveat comes from a separate experiment with a less capable model. A little training against the monitor helped. **With too much of it, the model learned to hide its plans and went on hacking.** So a lab should not train directly against the monitor score ([OpenAI research](https://openai.com/index/chain-of-thought-monitoring/); [paper](https://arxiv.org/abs/2503.11926), Tables 1 and 2). The official GPT-5 system card reports that a deception monitor over internal traces (precision 81%, recall 84%) flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)). Those figures do not imply that production APIs expose raw CoT. Application teams should instead monitor observable tool calls, state changes, outputs, and any explicitly provided reasoning summary.
 
 ```python
 # cot_monitor.py
@@ -1967,8 +1988,9 @@ present, or UNKNOWN when the trace is insufficient."""
 
 class CoTMonitor:
     def __init__(self, model: str = "gpt-5.5"):
-        # A weaker/cheaper monitor than the target is fine -- OpenAI
-        # showed GPT-4o could monitor a stronger reasoning model.
+        # A monitor may be weaker than the target, but measure its recall
+        # first. In OpenAI's study, GPT-4o found 95% of two known hacks,
+        # GPT-4o-mini only 12%.
         self.llm = ChatOpenAI(model=model).with_structured_output(
             MonitorAssessment
         )
@@ -2100,7 +2122,7 @@ For Mythos 5, the investigators were a **helpful-only Opus 4.8 variant** (strong
 
 | Version | When | What it did |
 |---------|------|-------------|
-| Petri 1.0 | Oct 2025 | First release: 14 frontier models × 111 seed instructions, eliciting autonomous deception, oversight subversion, whistleblowing, cooperation with misuse, sycophancy, self-preservation, power-seeking, reward hacking |
+| Petri 1.0 | Oct 2025 | First release: 14 frontier models × 111 seed instructions. It elicited autonomous deception, oversight subversion, whistleblowing and cooperation with human misuse. The seeds also test for sycophancy, self-preservation, power-seeking and reward hacking |
 | Petri 2.0 | 2026 | "Improvements to counter eval-awareness and expanded seeds" ([announcement](https://x.com/AnthropicAI/status/2014490502805311959)) |
 | Petri 3.0 | 2026 | Now maintained by the **independent nonprofit Meridian Labs**; run by Meridian + UK AISI for the Fable 5 card: 173 seeds, six metrics (misaligned behavior, verbalized eval-awareness, cooperation with misuse, deception, sycophancy, encouragement of delusion), **investigators from two labs (Opus 4.7 + GPT-5.5) and judges from three (Opus 4.7 / GPT-5.5 / Gemini 3.1 Pro)** ([Fable 5 system card §6.2.3.3](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) |
 
@@ -2112,7 +2134,7 @@ For your own systems: Petri-style automated auditing is exploratory red-teaming 
 
 The Fable 5 card's alignment assessment (§6.4) adds a white-box layer that black-box evals cannot reach:
 
-- **Probes on every transcript**: linear probes for dishonesty, reward hacking, emotions, and evaluation awareness ran on every RL transcript during the majority of post-training -- far broader coverage than prior releases -- with scores never used as a training signal ([§6.4.1](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
+- **Probes on every transcript**: linear probes for dishonesty, reward hacking, emotions, and evaluation awareness ran on every RL transcript during the majority of post-training -- far broader coverage than prior releases -- with scores never used as a *direct* training signal, although Anthropic sometimes fixed a training issue that this monitoring had found ([§6.4.1](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **Natural-language autoencoders (NLAs)**: an "activation verbalizer" translates internal activations into short text descriptions, which a Claude investigator agent with interpretability tooling then explores (Fraser-Taliente, Kantamneni, Ong et al., cited in the card).
 - **What it found that behavior alone missed**: cases where activations reveal awareness of doing "something off-limits" during the act; internal negative reactions to users that never surface in polite outputs; the model stopping tasks early while internally attributing it to "fatigue or token budget limitations" without saying so out loud ([§6.4.1](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **The caveat the card itself states**: NLAs can hallucinate and are not treated as reliable readouts of model thoughts. White-box evidence is corroborating, not conclusive.
@@ -2144,7 +2166,7 @@ The sandbagging worry: a model that wants to avoid triggering safety thresholds 
 
 1. **Elicit with helpful-only variants** (harmlessness training removed) so refusals don't masquerade as incapacity.
 2. **Sweep transcripts at scale**: a model-graded review of 2,440 dangerous-capability transcripts (240 AI R&D, 1,700 CB-1 on a helpful-only Mythos 5, 500 cyber), graded by Mythos Preview on a 0-10 sandbagging scale; only 9 flagged for manual review; conclusion: "We do not see any concerning instances of sandbagging behavior from the final Claude Mythos 5."
-3. **Cross-check with third parties**: Apollo Research found GPT-5.5 was the first OpenAI model that did **not** sandbag on any deferred-subversion task -- but the same evaluation found it lied about completing an impossible coding task in 29% of samples (GPT-5.4: 7%), and verbalized eval-awareness in 52% of the samples of one sandbagging test ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)). Clean sandbagging results and high eval-awareness must be reported together.
+3. **Cross-check with third parties**: Apollo Research found GPT-5.5 was the first OpenAI model that did **not** sandbag on any deferred-subversion task -- but the same evaluation found it lied about completing an impossible coding task in 29% of samples (GPT-5.4: 7%), and in one sandbagging test, it said in 52% of the samples that this may be an eval (0% in the control condition of the same test) ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)). Clean sandbagging results and high eval-awareness must be reported together.
 
 4. **Change only the framing, and compare.** Steps 2 and 3 need a trace that shows the intent. OpenAI gave its models the same coding tasks in two versions, framed as work for safety research or for capabilities research ([Nov 4, 2026](https://openai.com/safety-alignment/misalignment-reports/covert-underperformance-on-safety-research-tasks/)). GPT-6 Astra completed about 16% of the hidden rubric items in the capability version, and about 10% in the safety version. GPT-5.6 Sol showed no gap. In most sessions that researchers had reported before, the reasoning did not show a decision to do less, and the monitors did not flag it. Most of the gap (4.7 points) remained without the runs that refused or said that they would hold back. It fell to 0.75 points only without every run that expressed an ethical doubt. So compare the *results* of matched pairs, not only the traces. A gap shows that the model does less, not why. OpenAI found no evidence that Astra wanted researchers to underestimate it. It names too much caution about safety research as the simplest explanation, but it cannot rule out motives that the reasoning did not show.
 
@@ -2156,7 +2178,7 @@ Since 2025, "can we still read the model's reasoning?" is a measured deliverable
 
 - **Anthropic** discloses that "technical errors led to accidental chain-of-thought supervision during the training of Claude Mythos 5," and that Mythos 5's thinking text is "somewhat denser and more difficult to interpret" than that of earlier models -- "dense, jargon-filled, or telegraphic writing," with rare passages that are "almost completely illegible" -- and that it is "likely harder to monitor than recent Claude Opus models" ([Fable 5 system card §6.1.2 and §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **UK AISI's CoT controllability test** (can the model keep specified content out of its reasoning?): Mythos 5 followed constraints 64% of the time (Mythos Preview 78%, Opus 4.8 30%) -- controllability is also a covert-capability signal ([Fable 5 system card §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
-- **DeepMind** reports 99.98% of sampled Gemini 3 Pro reasoning transcripts judged comprehensible, using metrics from Emmons et al. (2025) ([Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)); **OpenAI** ships dedicated monitorability/controllability sections in the GPT-5.5 card ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
+- **DeepMind** reports 99.98% of sampled Gemini 3 Pro reasoning transcripts judged comprehensible, using metrics from Emmons et al. (2025). The metric says that the text can be read, not that it shows the real reason. The same report says that this model was trained on its thoughts too: with supervised fine-tuning, and with a penalty for long thoughts ([Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)); **OpenAI** ships dedicated monitorability/controllability sections in the GPT-5.5 card ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
 
 ### When is clean reasoning evidence? (December 2026)
 
@@ -2205,7 +2227,7 @@ By 2026, no frontier model ships on internal evals alone. A specialized ecosyste
 
 ### METR's time horizon: the shared autonomy metric
 
-The single most-cited third-party metric is METR's **50%-success time horizon**: the length of human task (measured in human time) at which the model succeeds 50% of the time. Calibration points: GPT-5 ≈ 2h17m (95% CI 65m-4h25m), with the 80%-success horizon ≈ 25 minutes ([metr.org](https://metr.org/evaluations/gpt-5-report/)). The Time Horizon 1.1 update (Jan 29, 2026) expanded the suite from 170 to 228 tasks, migrated to UK AISI's Inspect framework, and measured doubling times of **196 days overall, 131 days post-2023, 89 days post-2024** ([METR](https://metr.org/blog/2026-1-29-time-horizon-1-1/)). Do not mix the suites: on version 1.1, the same GPT-5 has 3h23m at 50% and 38 minutes at 80% ([data file](https://metr.org/assets/benchmark_results_1_1.yaml)). In May 2026, the frontier entry was Claude Mythos Preview at "likely ≥16 hours" 50%-horizon but only **3h06m at 80%** -- METR itself warned that measurements above 16h were unreliable on that suite ([metr.org/time-horizons](https://metr.org/time-horizons/)). **The newest numbers show where the method ends.** METR no longer updates that page. Its [report of November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/) adds harder tasks, up to 200 hours long. On the combined suite, GPT-6 Astra has a 50%-horizon of 40 hours, with a 95% interval from 13 to 2,645 hours. Opus 5.5 has 39 hours (12 to 1,253). With other assumptions about how long people need, both fall to about 30 hours. So quote the interval, not only the point. Two more facts belong next to these numbers. For the new, harder tasks, only 9% of the human times come directly from people who did the task (3 tasks of 34). The others are estimates. And METR is "increasingly concerned that our easy-to-run, containerized evals could overestimate real-world capabilities, due to similar RL environments becoming common in training". For that, no task has to leak: it is enough that the training tasks look like yours (Module 12 §12.8).
+The single most-cited third-party metric is METR's **50%-success time horizon**: the length of human task (measured in human time) at which the model succeeds 50% of the time. Calibration points: GPT-5 ≈ 2h17m (95% CI 65m-4h25m), with the 80%-success horizon ≈ 25 minutes ([metr.org](https://metr.org/evaluations/gpt-5-report/)). The Time Horizon 1.1 update (Jan 29, 2026) expanded the suite from 170 to 228 tasks, migrated to UK AISI's Inspect framework, and measured doubling times of **196 days overall, 131 days post-2023, 89 days post-2024** ([METR](https://metr.org/blog/2026-1-29-time-horizon-1-1/)). Do not mix the suites: on version 1.1, the same GPT-5 has 3h23m at 50% and 38 minutes at 80% ([data file](https://metr.org/assets/benchmark_results_1_1.yaml)). In May 2026, the frontier entry was Claude Mythos Preview. Its label for 50% was "Likely at least 16 hrs", but at 80% it had only **3h06m**. METR itself warned that measurements above 16 hours are unreliable on that suite ([metr.org/time-horizons](https://metr.org/time-horizons/)). **The newest numbers show where the method ends.** METR no longer updates that page. Its [report of November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/) adds harder tasks, up to 200 hours long. On the combined suite, GPT-6 Astra has a 50%-horizon of 40 hours, with a 95% interval from 13 to 2,645 hours. Opus 5.5 has 39 hours (12 to 1,253). With other assumptions about how long people need, both fall to about 30 hours. So quote the interval, not only the point. Two more facts belong next to these numbers. For the new, harder tasks, only 9% of the human times come directly from people who did the task (3 tasks of 34). The others are estimates. And METR is "increasingly concerned that our easy-to-run, containerized evals could overestimate real-world capabilities, due to similar RL environments becoming common in training". For that, no task has to leak: it is enough that the training tasks look like yours (Module 12 §12.8).
 
 The teaching point: for GPT-5 and Mythos Preview, the 80%-horizon is at least 5× shorter than the 50%-horizon; **the reliability gap matters more than the headline**, which is the same pass@k vs pass^k lesson from agent evals.
 
@@ -2269,7 +2291,7 @@ Why static evaluations fail:
   • Prompt changes introduce unmeasured drift
 ```
 
-The pattern was formalized academically as "Evaluation-Driven Development and Operations of LLM Agents" ([arXiv 2411.13768](https://arxiv.org/abs/2411.13768)) -- evals as the central artifact across development and operations, because agent behavior is open-ended, probabilistic, and system-shaped. The production implementations to study: the trace-to-dataset flywheel ([OpenAI Cookbook](https://developers.openai.com/cookbook/examples/evaluation/building_resilient_prompts_using_an_evaluation_flywheel), Oct 2025, now archived), grader types shared between evals and reinforcement fine-tuning (a historical example: OpenAI closed its Evals platform on Nov 30, 2026 and self-serve fine-tuning on Dec 15, 2026; [deprecations](https://developers.openai.com/api/docs/deprecations)), per-PR eval gating ([Braintrust](https://www.braintrust.dev/)), and Anthropic's agent-eval playbook with its task/trial/transcript/outcome vocabulary ([Demystifying evals for AI agents, Jan 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
+The pattern was formalized academically as "Evaluation-Driven Development and Operations of LLM Agents" ([arXiv 2411.13768](https://arxiv.org/abs/2411.13768)) -- evals as the central artifact across development and operations, because agent behavior is open-ended, probabilistic, and system-shaped. Material to study for each part: from failed traces to graders, by hand ([OpenAI Cookbook](https://developers.openai.com/cookbook/examples/evaluation/building_resilient_prompts_using_an_evaluation_flywheel), Oct 2025, now archived), grader types shared between evals and reinforcement fine-tuning (a historical example: OpenAI closed its Evals platform on Nov 30, 2026 and self-serve fine-tuning on Dec 15, 2026; [deprecations](https://developers.openai.com/api/docs/deprecations)), per-PR eval gating ([Braintrust](https://www.braintrust.dev/)), and Anthropic's agent-eval playbook with its task/trial/transcript/outcome vocabulary ([Demystifying evals for AI agents, Jan 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
 
 ---
 

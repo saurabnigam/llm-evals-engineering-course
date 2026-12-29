@@ -236,7 +236,7 @@ pass^k  =  P(ALL k trials succeed)               =  p^k
            p = per-trial success rate
 ```
 
-pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Narasimhan, [arXiv:2406.12045](https://arxiv.org/abs/2406.12045)) because a deployed agent must succeed *every* time. Their headline finding is worth quoting directly, because it is the cleanest statement of the problem in the literature: state-of-the-art function-calling agents "succeed on <50% of the tasks, and are quite inconsistent (pass^8 <25% in retail)." Note what that pairs — a mediocre success rate *and* a much worse consistency rate. The second number is the one that decides whether you can ship. The same per-trial rate produces wildly different numbers:
+pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Narasimhan, [arXiv:2406.12045](https://arxiv.org/abs/2406.12045)) because a deployed agent must succeed *every* time. Their main finding (June 2024): state-of-the-art function-calling agents "succeed on <50% of the tasks, and are quite inconsistent (pass^8 <25% in retail)." In retail alone, the best agent solved 61% of the tasks on average, but it solved fewer than 25% of them in all of eight trials. The second number is the one that decides whether you can ship. The same per-trial rate produces wildly different numbers:
 
 | Per-trial success p | pass@3 | pass^3 | pass^8 |
 |---------------------|--------|--------|--------|
@@ -272,7 +272,7 @@ from math import comb
 
 def reliability_report(trial_results: list[dict], k: int,
                        expected_task_ids: list[str] | None = None) -> dict:
-    """Unbiased pass@k and pass^k from logged trials (Chen et al. 2021).
+    """Unbiased pass@k (Chen et al. 2021) and pass^k (Yao et al. 2024) from logged trials.
 
     trial_results: [{"task_id": "t1", "success": True}, ...]
     Uses ALL trials per task, not just the first k.
@@ -435,7 +435,7 @@ Level 1  —  Unit tests / assertions             (run on every commit)
 
 Level 2  —  Human + LLM-as-judge eval on traces (run on a cadence)
            │  Score sampled production traces with rubrics
-           │  Iterate the judge prompt against human labels (criteria drift)
+           │  Iterate the judge prompt against human labels
            └─ Example: "Was the email professional and helpful?" 0/1 + critique
 
 Level 3  —  A/B testing in production            (run on major releases)
@@ -511,8 +511,9 @@ Is the criterion OBJECTIVE (factuality, format, toxicity, instruction-following)
 ## 1.4d LLM-as-Judge: The Biases You Will Fight
 
 LLM judges can exhibit several systematic biases (the classic catalog is Zheng
-et al. 2023, ["Judging LLM-as-a-Judge"](https://arxiv.org/abs/2306.05685); the
-broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
+et al. 2023, ["Judging LLM-as-a-Judge"](https://arxiv.org/abs/2306.05685); a
+later study, ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736), tests
+12 biases on six judge models):
 
 | Bias | What it looks like | Mitigation |
 |------|--------------------|------------|
@@ -533,14 +534,14 @@ broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
 
 The scale runs from −1 to 1, and 0 means no preference. The judges got a minimal prompt, and 50 pairs for each bias. **Formatting was the largest bias overall. The length bias depended on the judge and on the prompt.** When the judges had to reason step by step before the verdict, all five values were above 0 (+0.06 to +0.46). With only 50 pairs, a value can be wrong by 0.2 to 0.3. So the values close to 0 prove no preference, neither for short answers nor for long ones. Keep a length control. Measure the biases of *your* judge with *your* prompt on *your* data, and measure them again when you change the judge or the prompt.
 
-One warning about sources: version 1 of this paper reported that all five judges preferred the shorter answer. The authors corrected the calculation, and the result for three of the five judges changed its sign. Check which version of a paper you quote.
+One warning about sources: version 1 of this paper reported that all five judges preferred the shorter answer. The author corrected the calculation, and the result for three of the five judges changed its sign. Check which version of a paper you quote.
 
 In the PoLL experiments, a panel of smaller judges matched or exceeded the tested single-judge baselines on several tasks at roughly one-seventh the cost of the GPT-4 comparator. That is a result for those models, tasks, and prices—not a universal panel guarantee. Calibrate any proposed panel against your own human labels.
 
 Two closing cautions that the 2025–2026 literature added:
 
 - **Biases are managed, never eliminated.** The operational fix is *calibration*: human-label a small golden set, run the judge alongside, and track agreement until you trust it — productized as [LangSmith Align Evals](https://blog.langchain.com/introducing-align-evals/) (Jul 2025), operationalized as judge TPR/TNR in the [Hamel/Shankar FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf). Module 2 ([§2.3.6](../02-evaluation-methods/README.md)) covers the loop.
-- **Don't trust the judge's stated reasoning.** Reasoning models don't always verbalize what actually drove their answer ([Anthropic, arXiv 2505.05410](https://arxiv.org/pdf/2505.05410)) — a judge's chain-of-thought explanation is a plausibility narrative, not a faithful readout. Validate judges by their *agreement with humans*, not by how convincing their critiques sound.
+- **Don't trust the judge's stated reasoning.** Models often do not say what really led to their answer ([Anthropic, arXiv 2505.05410](https://arxiv.org/abs/2505.05410)). That study tested answers to multiple-choice questions, not judges. But the lesson holds for a judge too: its written reasoning can leave out what decided the verdict. Validate judges by their *agreement with humans*, not by how convincing their critiques sound.
 
 ---
 

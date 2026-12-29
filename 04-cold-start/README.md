@@ -148,7 +148,7 @@ CASE: "Revenue ~2x normal since Tuesday"  (planted: dedup removed in int_payment
   2/2  Root cause + mechanism          "Dedup removed from int_payments → join fanout"
 ```
 
-This is a per-example rubric — the same pattern [HealthBench and GDPval](../02-evaluation-methods/) use at frontier scale (module 02, §2.3.4), just three lines instead of twelve criteria. Two rules: the anchors must quote *plausible wrong answers* (write them by predicting how the agent will fail), and a partial-credit "1" must be genuinely useful triage, not consolation. Whether a human or an LLM judge applies the rubric, the anchors are what make scores reproducible — "1/2 because it said payments-join but not dedup" is checkable; "felt half right" is not.
+This is a per-example rubric — the same pattern that [HealthBench](../02-evaluation-methods/) uses at frontier scale (module 02, §2.3.4), just three lines instead of twelve criteria. Two rules: the anchors must quote *plausible wrong answers* (write them by predicting how the agent will fail), and a partial-credit "1" must be genuinely useful triage, not consolation. Whether a human or an LLM judge applies the rubric, the anchors are what make scores reproducible — "1/2 because it said payments-join but not dedup" is checkable; "felt half right" is not.
 
 ### Move 5 — Run, cluster, expand where weak
 
@@ -1275,7 +1275,7 @@ print(rubric)
 # TPR/TNR on labeled outputs that were not in this prompt (Module 02 §2.3.6).
 ```
 
-This is the EvalGen / "Who Validates the Validators" (Shankar et al. 2024) workflow: criteria emerge *from* the data instead of being imposed on it.
+The reason for this order comes from ["Who Validates the Validators?"](https://arxiv.org/abs/2404.12272) (Shankar et al. 2024): people discover and change their criteria while they grade outputs. Its tool EvalGen works a little differently: an LLM proposes criteria from the prompt, and your grades decide which checks stay.
 
 #### Example 3 — Bootstrap from production logs after week 1
 

@@ -1579,7 +1579,7 @@ With equal variances and correlation ρ between the two systems' task scores:
 
 Anthropic's write-up reports that the correlation between frontier models' question scores runs "between 0.3 and 0.7", and calls the technique "a 'free' variance reduction technique that is very well suited for AI model evals" ([A statistical approach to model evaluations](https://www.anthropic.com/research/statistical-approach-to-model-evals)). At those correlations, pairing is worth 30% to 70% of your sample budget. The ledger makes it automatic, because both variants share task ids.
 
-**Cluster the errors.** Twenty questions about one document are not twenty independent observations. If the model misreads the document, it misses most of them together. Treating them as independent makes the interval too narrow. The same write-up reports clustered standard errors "over three times as large" as naive ones. Cluster on whatever tasks share: source document, repository, conversation, customer.
+**Cluster the errors.** Twenty questions about one document are not twenty independent observations. If the model misreads the document, it misses most of them together. Treating them as independent makes the interval too narrow. The same write-up says that clustered standard errors "can be over three times as large as naive standard errors". The paper gives three examples: 3.05 times on DROP, 1.88 on MGSM and 1.10 on RACE-H ([Table 4](https://arxiv.org/abs/2411.00640)). Cluster on whatever tasks share: source document, repository, conversation, customer.
 
 **More reps only fix one kind of noise.** Repeating a task K times shrinks the noise *within* that task by K. It does nothing for the spread *between* tasks. Miller's condition: once the within-task variance divided by K is small next to the between-task variance, more reps have little effect on the standard error. Past that point, spend on tasks.
 
@@ -1654,26 +1654,34 @@ This is Miller's clustered error applied to per-task differences, with the usual
 ```
 n = (z_α/2 + z_β)² × (ω² + σ_A²/K_A + σ_B²/K_B) ÷ δ²
 
-ω²   variance of the per-task difference between the two systems
+ω²   how much the true difference between the two systems varies from task to task
+     (without the noise between runs)
 σ²   within-task variance of each system, K its reps per task
 δ    the smallest difference you would act on
 ```
 
-His worked example: ω² = 1/9, no within-task noise, δ = 3 points, 5% significance, 80% power gives **n ≈ 969 tasks**. Run that arithmetic before the suite, with ω² estimated from a pilot of 50 tasks. It tells you whether your 200-task suite can answer the question at all.
+His worked example: ω² = 1/9, no within-task noise, δ = 3 points, 5% significance, 80% power gives **n ≈ 969 tasks**. Run that arithmetic before the suite. It tells you whether your 200-task suite can answer the question at all.
+
+Do not count the noise between runs twice. If you take the variance of the per-task differences from a pilot, it already holds all three parts for the K of the pilot. So there are two ways:
+
+- You keep the K of the pilot. Put the variance of the per-task differences in place of the whole bracket.
+- You want to choose another K. Run every pilot task several times, measure σ² within the tasks, and subtract σ_A²/K_A + σ_B²/K_B from the variance of the differences. The rest is ω². `variance_components` below does this split.
+
+A small pilot gives a rough answer. We simulated pass/fail results with one run each, where the versions differ on 20% of the tasks. With 50 pilot tasks, 95% of the estimates lay between 0.5 and 1.6 times the true variance, and the number of tasks is wrong by the same factor. With 200 pilot tasks, it was 0.7 to 1.3 times.
 
 **Smaller subsets, with a condition attached.**
 
 | Method | Published result | The condition |
 |---|---|---|
-| [tinyBenchmarks](https://arxiv.org/abs/2402.14992) | "it is sufficient to evaluate this LLM on 100 curated examples" to estimate MMLU within about 2% | The error was measured on models that resemble the calibration models. A new architecture or a fine-tune can sit outside that |
-| [Fluid Benchmarking](https://arxiv.org/abs/2509.11106) | Adaptive item selection gives "higher validity and less variance on MMLU with fifty times fewer items" | Needs an item-response model fitted on many prior models' results |
+| [tinyBenchmarks](https://arxiv.org/abs/2402.14992) | "it is sufficient to evaluate this LLM on 100 curated examples" to estimate MMLU. The error is about 2 points on average, and at most about 4 for almost all models | It also held for newer models and for 40 fine-tuned ones. But 2 points are too much if you look for a regression of 2 points. For a benchmark of your own, you first need the results of many models on all questions |
+| [Fluid Benchmarking](https://arxiv.org/abs/2509.11106) | Adaptive item selection gives "higher validity and less variance on MMLU with fifty times fewer items" than a random choice of items | Tested only on six models during their pretraining. Needs an item-response model, here fitted on the results of 102 models |
 | [metabench](https://arxiv.org/abs/2407.12844) | A subset "less than 3% of the original size" of six benchmarks reconstructs each score with 1.24% average RMSE | Same dependence on historical results |
 
 All three learn which items are informative from *past* models. Use a subset for the PR lane, where speed matters and the answer is "did this regress". Confirm on the full set in the nightly lane before a release decision. Re-fit when a new model generation lands.
 
 **Stopping early.** If you stop a run the moment the interval excludes zero, you give yourself many chances to be lucky. Module 07 §7.4.2b shows how often that goes wrong. It also gives `early_stop`, a rule that you may check after every case. Check that the method keeps its promise. In a simulation in one NeurIPS 2026 paper, at a 5% error level, an earlier sequential method missed the truth 16.1% of the time, and methods based on e-values missed it 2.1% to 3.0% of the time ([arXiv:2606.20820](https://arxiv.org/abs/2606.20820)). Inspect has the hook: "Early stopping enables you to skip samples or epochs during evaluation based on results observed so far" ([early stopping](https://inspect.aisi.org.uk/early-stopping.html)). Use early stopping to catch large regressions cheaply. A run that was not stopped has not passed, so use the full set for a release.
 
-**Scaling the human labels.** Judges scale. Humans do not. Prediction-powered inference ([PPI](https://arxiv.org/abs/2301.09633), [PPI++](https://arxiv.org/abs/2311.01453)) combines a small human-labelled set with a large judge-scored set and still returns a valid interval, and PPI++ intervals "always improve on classical intervals using only the labeled data". On the platform this is a property of the results table: every scored row carries its judge verdict, and a random subset also carries a human label. Module 02 section 2.3.6 covers the method. The scaling point is that the human budget stays flat while the judged volume grows.
+**Scaling the human labels.** Judges scale. Humans do not. Prediction-powered inference ([PPI](https://arxiv.org/abs/2301.09633), [PPI++](https://arxiv.org/abs/2311.01453)) combines a small human-labelled set with a large judge-scored set and still returns a valid interval, and PPI++ is "essentially never worse" than using the human labels alone. On the platform this is a property of the results table: every scored row carries its judge verdict, and a random subset also carries a human label. Module 02 section 2.3.6 covers the method. The gain has a limit. Once the judged set is much larger than the human set, more judged rows hardly narrow the interval. Then its width depends on the number of human labels, and on how well the judge agrees with them.
 
 #### Find out where the noise is before you pay to reduce it
 

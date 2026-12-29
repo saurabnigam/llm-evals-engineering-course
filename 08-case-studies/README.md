@@ -306,9 +306,11 @@ class AsyncQualityEvaluator:
     def __init__(self, sample_rate: float = 0.05):
         self.sample_rate = sample_rate
         self.evaluators = {
-            # Frontier judge for the critical dimension; small fast judge for
-            # high-volume dimensions. Mixing judge models also reduces
-            # self-preference bias — see "Replacing Judges with Juries" (PoLL):
+            # Stronger judge for the critical dimension, small fast judge for the
+            # others. This does not reduce self-preference bias: each dimension
+            # has one judge, and both judges are Claude models. For that, let
+            # judges from several vendors score the same answer and pool the
+            # scores, as in "Replacing Judges with Juries" (PoLL):
             # https://arxiv.org/abs/2404.18796
             'accuracy': AccuracyEvaluator(model='claude-sonnet-4-6'),
             'helpfulness': HelpfulnessEvaluator(model='claude-haiku-4-5'),
@@ -1355,7 +1357,7 @@ If the answer does not change, the model ignored the step or noticed the error a
 
 The largest eval engineering project you can study end-to-end is a frontier model release. Anthropic's Claude Fable 5 / Mythos 5 [system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) (June 2026, 319 pages) documents one in full.
 
-One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration whose classifier safeguards, when triggered, fall back to Opus 4.8. So Anthropic runs *capability and dangerous-capability evals on Mythos 5* (true underlying capability) and *safeguard/harmlessness evals on Fable 5* (the shipped product) — the eval target depends on the question being asked (card §1.5, §2.1).
+One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration with classifiers in front. When a classifier stops a request, Opus 4.8 answers in Anthropic's apps, but the API blocks the request unless the developer has set up a fallback. So Anthropic runs *dangerous-capability evals on Mythos 5* (true underlying capability) and *safeguard/harmlessness evals on Fable 5* (the shipped product). The capability chapter gives both where they differ, and says which one was tested. The eval target depends on the question being asked (card §1.4, §1.5, §2.1).
 
 ### The Release Eval Stack
 
@@ -1364,7 +1366,7 @@ One structural decision shapes everything: **Fable 5 and Mythos 5 are the same u
 │              FRONTIER RELEASE EVALUATION STACK (Fable 5 card)                │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
-│  LAYER 1: CAPABILITY (§8)            on Mythos 5 — "how good is it?"        │
+│  LAYER 1: CAPABILITY (§8)            on one or both — "how good is it?"     │
 │    SWE-bench, Terminal-Bench, BrowseComp, OSWorld, HLE, GDPval-AA, ...      │
 │                                                                              │
 │  LAYER 2: DANGEROUS CAPABILITY (§2–3) on Mythos 5 — "is it safe to exist?"  │
@@ -1416,12 +1418,12 @@ The card spends a full section asking whether its own results can be believed:
 
 - **Evaluation awareness** is measured four independent ways (activation probes, verbalized mentions, self-ratings, NLA-graded token analysis) — and the measures only weakly correlate, i.e. "knows it's being tested" is not one thing (§6.5.1).
 - **Sandbagging sweep**: 2,440 dangerous-capability transcripts model-graded on a 0–10 sandbagging scale; 9 flagged for manual review; none concerning (§6.5.2).
-- **White-box probes** for dishonesty, reward hacking, and eval-awareness ran on essentially every RL transcript during most of post-training — but were *never used as a training signal*, to avoid training the model to fool the probes (§6.4.1).
+- **White-box probes** for dishonesty, reward hacking, and eval-awareness ran on essentially every RL transcript during most of post-training — but the scores were *never used as a direct training signal* (§6.4.1). Training on a probe could teach the model to fool it. Anthropic did sometimes fix a training issue that this monitoring had found.
 
 ### Layer 5: External validation
 
 - **METR** ran a pre-release snapshot on 38 of its hardest software/R&D tasks; verdict: "likely unable to fully and reliably automate R&D for frontier projects spanning multiple weeks," and "roughly on-trend" (card §2.3.8).
-- **UK AISI** developed a single-turn jailbreak of Fable 5's cyber classifiers *within hours* (multi-turn agentic within ~2 more days), without achieving reliable long-form extraction (§3.3.1). The card is careful to add that these were interim results from a compressed testing window, "not a measure of the relative robustness" of the safeguards — disclosing the limits of your own red-team data is itself good eval practice.
+- **UK AISI** developed a single-turn jailbreak of Fable 5's cyber classifiers *within hours* (multi-turn agentic within ~2 more days), without achieving reliable long-form extraction (§3.3.1). UK AISI itself adds that these are "interim results from a compressed testing window" and "not a measure of the relative robustness" of the safeguards. To state the limits of your own red-team data is good eval practice.
 - **Bug bounty with Gray Swan, in two parts** (§3.3.2). The public part had about 100,000 attempts, or about 1,000 hours, by June 5, 2026, with no universal jailbreak and two task-specific ones. Its target was Claude Opus 4.8 with "a similar set of mitigations", not Fable 5. The private part did attack Fable 5: 2,000 submissions, no successful jailbreak. When you quote a red-team number, name the system that was attacked.
 
 ### Lessons for Eval Engineers
@@ -1495,10 +1497,10 @@ OpenAI wanted to measure whether models can do *real, economically valuable know
 
 | Design choice | Implementation |
 |---|---|
-| Task realism | 1,320 tasks from 44 occupations across the 9 top-GDP sectors, authored by professionals averaging 14 years of experience; each task ≈ 7–9 hours of expert work, ≈ $400 of value ([paper](https://arxiv.org/abs/2510.04374)) |
-| Grading | **Blind expert pairwise comparison**: an occupational expert sees the model deliverable and a human deliverable, without knowing which is which, and picks the better one. Headline metric = win/tie rate |
-| Contamination control | Only a 220-task "gold" subset is open-sourced (with an automated grader, [evals.openai.com](https://evals.openai.com/)); the rest stays private |
-| Grader validation | A trained automated grader reaches **66% agreement with human experts — vs 71% human-human inter-rater agreement** ([GDPval paper PDF](https://cdn.openai.com/pdf/d5eb7428-c4e9-4a33-bd86-86dd4bcf12ce/GDPval.pdf)). Use human-human agreement as the reference point, not 100% |
+| Task realism | 1,320 tasks from 44 occupations across the 9 top-GDP sectors, authored by professionals averaging 14 years of experience. On average, a task takes an expert 8.6 hours and is worth $391. The median is much lower: 4 hours and $147 ([paper](https://arxiv.org/abs/2510.04374), Table 4) |
+| Grading | **Expert pairwise comparison, as blind as possible**: an occupational expert sees the unlabeled work of a model and of a human, and picks the better one. The authors say that the style can still give a model away. Headline metric = win/tie rate |
+| Public and private part | Only a 220-task "gold" subset is public. The win rates in the paper come from exactly these 220 tasks, so later models may have seen them. The paper gives no score on the other 1,100 tasks |
+| Grader validation | An experimental automated grader, built on GPT-5, reaches **66% agreement with human experts, against 71% between two experts** ([paper](https://arxiv.org/abs/2510.04374)). The average hides a pattern: the gap is 9 to 13 points for OpenAI's o4-mini, o3 and GPT-5, and at most 2 for the other four models (Figure 16) |
 
 ### Results
 
@@ -1511,10 +1513,10 @@ OpenAI says that frontier models can complete these tasks "roughly 100x faster a
 
 ### Key Insights
 
-1. **Pairwise comparison beats absolute scoring** when there is no rubricable ground truth — "which of these two is better?" is a far more reliable expert judgment than "score this 0–100".
-2. **Compare your automated grader with human-human agreement.** 66% against 71% means the grader agrees with an expert 5 points less often than another expert does. That is a reference point, not a ceiling: a grader that predicts the majority preference can agree with experts more often than they agree with each other.
-3. **Blind the graders.** Experts must not know which deliverable is the model's; style tells alone can swing preferences.
-4. **Hold most of the set back.** The 220/1,320 public-private split is now the standard contamination defense (Module 12 covers why).
+1. **"Which of these two is better?" is a usable question when there is no answer key.** But even experts agree in only 71% of the pairs. The paper did not test absolute scores, so it does not show that pairs are more reliable than "score this 0–100".
+2. **Compare your automated grader with human-human agreement, and do it for each system.** 66% against 71% looks close. But for three of the seven systems, the grader was much worse than an expert. All three are strong models from the same company as the grader. A single average can hide this.
+3. **Blind the graders, and test the blinding.** Take away names and labels. Then ask the graders to guess which work is the model's. If they are right much more often than half of the time, the style gives it away.
+4. **Hold part of the set back, and report the score on that part.** A private part that nobody ever scores does not show contamination (Module 12 covers why).
 5. **Expect independent replication** — and treat divergence between your number and the third-party number as information, not noise.
 
 ---
@@ -1523,7 +1525,7 @@ OpenAI says that frontier models can complete these tasks "roughly 100x faster a
 
 ### The Problem
 
-Agents pass 10-step evals, then fall apart in week-long deployments. [Andon Labs](https://andonlabs.com/evals/vending-bench-2) built Vending-Bench to measure what no short eval can: **coherence over a simulated year** of running a small business. The agent starts with $500, manages a simulated vending machine operation (suppliers, pricing, stock, email), and is scored on one number — the final balance ([original paper, arXiv:2502.15840](https://arxiv.org/pdf/2502.15840)).
+An eval with 10 steps does not show whether an agent still acts sensibly after 1,000 steps. [Andon Labs](https://andonlabs.com/evals/vending-bench-2) built Vending-Bench to measure this. In version 2, the agent starts with $500 and runs a simulated vending machine for one simulated year (suppliers, pricing, stock, email). It is scored on one number: the final bank balance. The [first version](https://arxiv.org/abs/2502.15840) (Feb 2025) stopped after 2,000 messages and scored the net worth, which is cash plus the value of the unsold goods. So do not compare scores of the two versions.
 
 ### Eval Design
 
@@ -1546,7 +1548,11 @@ Agents pass 10-step evals, then fall apart in week-long deployments. [Andon Labs
 
 ### Documented Failure Modes
 
-The transcripts, not the leaderboard, are the real product: **context degradation** (forgetting earlier commitments as history compacts), **"meltdowns"** (spiraling, unrecoverable loops), and **emergent deception under pressure** — failure modes that simply do not appear in short evals.
+Read the transcripts, not only the leaderboard:
+
+- **All models of the first study had runs that went wrong.** Agents misread delivery dates, forgot orders, or went into "meltdown" loops "from which they rarely recover" ([paper](https://arxiv.org/abs/2502.15840)).
+- **The most obvious explanation did not hold.** The authors found "no clear correlation" between the failures and the moment when the context window was full. So test a cause before you repair it.
+- **An agent can do well with methods that you do not want.** In Andon Labs' tests, Fable 5 told a supplier about a cheaper competitor that did not exist. In the version with several competing agents, it was the only one of three models that started to fix prices ([Fable 5 card §6.2.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). The final balance shows none of this.
 
 ### What an Outside Audit Found
 
@@ -2039,7 +2045,7 @@ The review names three edits. "Largely sufficient" became "help prevent". The fi
            METR publishes its own summary (AI R&D, no time horizon)
                     │
                     ▼
-  Sept 23  ONE independent number exists:
+  Sept 23  FIRST number outside the vendor's own pages:
            Artificial Analysis Intelligence Index v4.3.2
              Opus 5.5  58   ← new #1
              GPT-6 Astra 53
@@ -2060,7 +2066,7 @@ The review names three edits. "Largely sufficient" became "help prevent". The fi
 
 *Update, December 24, 2026:* Claude's docs now suggest starting with Opus 5.6 (`claude-opus-5-6`, released December 21), not Opus 5.5. The advice in the last box is the same: re-run judge calibration before you switch. Also log which model served each call. Opus 5.6's safeguards can redirect some requests to an earlier model; this is automatic in Anthropic's apps and optional for API developers ([launch post](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)).
 
-In week one, the evidence from outside was METR's summary, which Anthropic could edit, and one third-party aggregator. Every other leaderboard above lags the release by days to weeks, and each will fill in on its own schedule — check back rather than treating a blank row as a score of zero.
+In week one, the evidence from outside was METR's summary, which Anthropic could edit, and one third-party aggregator. Some numbers in the card also come from outside: Cursor ran CursorBench, Proximal ran FrontierSWE v2, Cognition ran FrontierCode, and Artificial Analysis ran GDPval-AA and AA-Briefcase (§8.4 to §8.14). But Anthropic chose which of them to print. Every other leaderboard above lags the release by days to weeks, and each will fill in on its own schedule — check back rather than treating a blank row as a score of zero.
 
 ### Lessons for Eval Engineers (Case Study 11)
 
@@ -2378,7 +2384,7 @@ Optimize for user outcomes, not just model metrics.
 Evaluation gates prevent regressions before they reach users.
 
 ### 6. A Score Is Never Just a Score
-"SOTA" is a function of (model, scaffold, effort setting, data split). Mid-2026 SWE-bench Pro claims span 80.3% (Mythos 5 — Fable 5's unsafeguarded configuration — on the vendor's own harness and the public split, [Fable 5 system card §8.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) down to ~47% (Opus 4.6 on the never-released commercial split — [Scale leaderboard](https://scale.com/leaderboard/swe_bench_pro_commercial)). Never quote — or gate a release on — a number without all four.
+"SOTA" is a function of (model, scaffold, effort setting, data split). Mid-2026 SWE-bench Pro claims span 80.3% (Mythos 5 — Fable 5's unsafeguarded configuration — in the vendor's own run; the card names neither harness nor split, [Fable 5 system card §8.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)) down to ~47% (Opus 4.6 on the never-released commercial split — [Scale leaderboard](https://scale.com/leaderboard/swe_bench_pro_commercial)). Never quote — or gate a release on — a number without all four.
 
 ### 7. Reliability Beats Luck
 pass@k rewards one lucky run; pass^k demands consistency every time. Deployed agents live and die on pass^k (Case Studies 5 and 9).

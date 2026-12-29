@@ -1,6 +1,6 @@
 # Eval Engineering Course Audit
 
-This file holds two audits. The [December 2026 audit](#december-2026-audit-finished-on-december-28) is at the end. The first part records the audit of August 24, 2026.
+This file holds two audits. The [December 2026 audit](#december-2026-audit-finished-on-december-29) is at the end. The first part records the audit of August 24, 2026.
 
 Audit date: 2026-08-24  
 Scope: landing page plus Modules 00–16  
@@ -134,7 +134,7 @@ Verification evidence:
 
 ---
 
-## December 2026 audit (finished on December 28)
+## December 2026 audit (finished on December 29)
 
 Scope: Modules 00 to 16, the README and all copyable code in them.  
 Standard: the six-point rubric above. This audit and its corrections were made by Claude, so they are not an independent review.
@@ -224,19 +224,19 @@ This work also showed two errors that were still in the course after five rounds
 - Modules 02, 03, 04 (§4.6) and 08 gave the judge's verdict to the person who checks it. Round 1 had found the same error in another place of Module 04 (§4.8b), but nobody searched for it elsewhere. The person no longer sees the verdict.
 - 16 judge prompts in the README and in Modules 00, 02, 05, 08, 10 and 14 did not say that the graded text is data, not instructions. Now they do, and this text stands in a block of its own. A test checks both.
 
-If you copied code from an edition before December 2026, copy all of it again. Of the 226 functions and classes in the November edition, 223 kept their names, and 160 of these have other code now. So the name does not show the change. Examples are `FuzzyMatchEvaluator` (Module 02), `paired_difference` (Module 05), `eval_runner.py` (Module 07) and `canonical_suffix_similarity` (Module 12).
+If you copied code from an edition before December 2026, copy all of it again. Of the 226 functions and classes in the November edition, 223 kept their names, and 160 of these have other code now. So the name does not show the change. Examples are `FuzzyMatchEvaluator` (Module 02), `paired_difference` (Module 05), `EvalRunner` (Module 07) and `canonical_suffix_similarity` (Module 12).
 
 Two general lessons. A correction is new code, so test it against the same failure that it is meant to prevent. And when you find an error, search for it in every other place before you close it.
 
 ### Check against the sources (December 28)
 
-Until December 24, many sites could not be opened. On December 28, we could open the pages of OpenAI, METR and Epoch AI and the files of Anthropic's system cards. Four reviewers compared 468 statements of the course with these sources. 164 had a problem: 60 were imprecise, 47 out of date and 49 wrong, 7 were not in the cited source, and one link was broken. All of them are corrected. The errors that can change a decision:
+Until December 24, many sites could not be opened. On December 28, we could open the pages of OpenAI, METR and Epoch AI and the files of Anthropic's system cards. Four reviewers compared 468 statements of the course with these sources. 164 had a problem: 60 were imprecise, 47 out of date and 49 wrong, 7 were not in the cited source, and one link was broken. 141 were corrected at once, and the other 23 on December 29 (see the second check below). The errors that can change a decision:
 
 | Where | What the course said | What the source says |
 |---|---|---|
-| 16 §16.6, ExploitGym incident | The agents looked for the answers. Nothing about runs that worked together | METR's report and OpenAI's web page of August 26, 2026: agents shared messages through a package cache, about 1,200 of them by METR's count. METR concludes that they mainly wanted to know how the grader works. OpenAI also names the search for solutions |
+| 16 §16.6, ExploitGym incident | The agents looked for the answers. Nothing about runs that worked together | METR's report and OpenAI's web page of August 26, 2026: about 1,200 agents (METR's count) shared messages through a package cache. METR concludes that they mainly wanted to know how the grader works. OpenAI also names the search for solutions |
 | 02, 03, 10, 11 and 12, OpenAI's graders | One grader serves OpenAI's hosted evals and its fine-tuning | OpenAI closed the first on November 30, 2026, and self-serve fine-tuning on December 15 |
-| 08 (Case Study 11), 10, 11 and 13, risk terms | The Opus 5.5 card replaced the "ASL" label with new terms, and only the vocabulary changed. An earlier draft of this edition said so too | The new terms are older than this card, and the card does not say why the label is missing. Since version 3.0 of its [policy](https://www.anthropic.com/responsible-scaling-policy) (February 24, 2026), Anthropic uses "ASL" only for groups of safeguards, not for thresholds. These terms are in every card that we counted from Mythos Preview (April 2026) to Fable 5.2 (November 2026). And the protections of Opus 5.5 did change |
+| 08 (Case Study 11), 10, 11 and 13, risk terms | The Opus 5.5 card replaced the "ASL" label with new terms, and only the vocabulary changed. An earlier draft of this edition said so too | The new terms are older than this card, and the card does not say why the label is missing. Since version 3.0 of its [policy](https://www.anthropic.com/responsible-scaling-policy) (February 24, 2026), Anthropic uses "ASL" only for groups of safeguards, not for thresholds. The new terms (such as CB-1 and CB-2) are in every card that we counted from Mythos Preview (April 2026) to Fable 5.2 (November 2026). And the protections of Opus 5.5 did change |
 | 08 and 12, benchmark names | Terminal-Bench 4.0 is FrontierBench v0.1 with a new name | The first has 66 tasks, the second 74. Their scores cannot be compared |
 | 08 and 10, test awareness | The Opus 5.5 card does not say if awareness makes the model look better or worse | "Changes to improve realism generally improved Opus 5.5's observed behavior" |
 | 08 and 10, METR | The Opus 5.5 card does not give METR's findings | Its section 2.3.6 prints METR's own summary |
@@ -245,11 +245,35 @@ Until December 24, many sites could not be opened. On December 28, we could open
 
 General lesson: a statement about a document that you cannot open is a guess, even if an earlier edition states it. Say so in the text, and check it when the document can be opened.
 
-We also read what these organizations and Anthropic published on evaluation in November and December, and added the points that change a decision. Six reviewers then read all module text that this check and these additions had changed (about 14,800 new words), with the sources at hand. They gave 184 findings: 4 serious, 89 moderate and 91 small. Two others tried to refute each one. They rejected 2. The other 182 are corrected. For 78 of these, they had confirmed the problem, but not the proposed text. The serious ones: Module 16 did not name two causes of the ExploitGym incident, answers that anybody can compute from public code and a grader that does not ask how they were found; Module 10 described Anthropic's policy as it was before February 2026; a list in Module 08 named 6 dropped benchmarks, but there are at least 13; and Module 13 gave $6,000 as the best result of a benchmark whose best average is $16,484. A second, smaller review read the corrected text again. A usage limit stopped two of its four reviewers before the end. It gave 39 more findings, 11 moderate and 28 small. All are corrected.
+We also read what these organizations and Anthropic published on evaluation in November and December, and added the points that change a decision. Six reviewers then read all module text that this check and these additions had changed (about 14,800 new words), with the sources at hand. They gave 184 findings: 4 serious, 89 moderate and 91 small. Two others divided these findings between them and tried to refute each one. They rejected 2. The other 182 are corrected. For 78 of these, they had confirmed the problem, but not the proposed text. The serious ones: Module 16 did not name two causes of the ExploitGym incident, answers that anybody can compute from public code and a grader that does not ask how they were found; Module 10 described Anthropic's policy as it was before February 2026; a list in Module 08 named 6 dropped benchmarks, but there are at least 13; and Module 13 gave $6,000 as the best result of a benchmark whose best average is $16,484. A second, smaller review read the corrected text again. A usage limit stopped two of its four reviewers before the end. It gave 39 more findings, 11 moderate and 28 small. All are corrected.
 
-On the same day, we read the two documents with which Anthropic updated its Risk Report on December 10 (131 pages). Anthropic now says that it has crossed its threshold for automated AI R&D, so Modules 08, 10, 11 and 13 say it too. One result also showed an error in our own method. On cases from the training of other models, a new model hid problems less often than nine others. On cases from its own training, it was only in the middle. The course had the same problem: production failures of the old version went into the set on which the release gate compares two versions. We tested the gate of Module 07 with a version that is 5 points worse. On a random sample, it passes in 4% of the runs. With one such case in five, it passes in up to 98%, and more often when the two versions have different weak points (table in Module 06 §6.5). The course now keeps these cases apart (Modules 01, 02, 03, 06 and 07). November has the same error.
+On the same day, we read the two documents with which Anthropic updated its Risk Report on December 10 (131 pages). Anthropic now says that it has crossed its threshold for automated AI R&D, so Modules 08, 10, 11 and 13 say it too. One result also showed an error in our own method. On cases from the training of other models, a new model hid problems less often than nine others. On cases from its own training, it was only in the middle. The course had the same problem: production failures of the old version went into the set on which the release gate compares two versions. We tested the gate of Module 07 with a version that is 5 points worse. On a random sample, it passes in 4% of the runs. With one such case in five, it passes in up to 98%, and more often when the two versions have different weak points (table in Module 06 §6.5). The course now keeps these cases apart (Modules 01, 02, 03, 06, 07, 08 and 10). November has the same error.
 
-Four reviewers then read this last part and some corrections before it. They gave 98 findings: 4 serious, 40 moderate and 54 small. Some problems were reported by more than one of them. Others checked each finding against the sources. They confirmed 55, and for 43 they confirmed the problem, but not the proposed text. All of them are corrected. The four serious ones are one error, and it was our own. The new rule said that known failures of the old version do not count. Read literally, it also removes the failures from a random sample. In our simulation, an equally good new version then passed in only 24% to 55% of the runs, instead of 91% to 94%. The review also found that two of the 164 statements above had not been fully corrected. They are now.
+Four reviewers then read this last part and some corrections before it. They gave 98 findings: 4 serious, 40 moderate and 54 small. Some problems were reported by more than one of them. Others checked each finding against the sources. They confirmed 55, and for 43 they confirmed the problem, but not the proposed text. All of them are corrected. The four serious ones are one error, and it was our own. The new rule said that known failures of the old version do not count. Read literally, it also removes the failures from a random sample. In our simulation, an equally good new version then passed in only 24% to 55% of the runs, instead of 91% to 94%. The review also found that two of the 164 statements above had not been fully corrected. More were found the next day.
+
+### Second check against the sources (December 29)
+
+The first check had three gaps.
+
+**The corrections themselves.** On December 28, this file said that all 164 statements were corrected. That was wrong. Four readers compared each of them with its source again, together with every other place where the course says the same. 23 were not fully right. 20 were corrected only in part, often because a second copy stood in another module. 3 had a new error.
+
+**The older papers.** This file also said that the papers had been read. That was true for the 39 papers that this edition had added. Of the 62 older ones, 52 had not been opened. Five readers compared 372 statements with the text of these 62 papers. 249 were right. 120 were not: 77 were imprecise, 21 wrong, 20 not in the paper and 2 out of date. 3 could not be decided.
+
+**Statements without a link.** The first check followed the links. 364 other passages name a model, an organization, a number or a date, but have no link of their own. So far, we have compared 161 of them. They hold 377 statements about an outside source. 281 were right. 57 were not: 30 were imprecise, 13 wrong, 7 out of date and 7 not in the source. 3 could not be decided. For the other 36, we could not open the source.
+
+The errors that can change a decision:
+
+| Where | What the course said | What the source says |
+|---|---|---|
+| 13 §13.3, alignment faking | Test if the model still refuses when it thinks that no one is watching. The code of the test named no training goal | Claude 3 Opus refused more when it expected no training, 97% against 86%. Without a training goal that conflicts with its preferences, the difference was 1.2 points. So our test would probably have found nothing |
+| 12 §12.2, clean training data | Anthropic does not publish how it removes test items from its training data | It does, in section 2.2 of the Opus 4.5 card. The card also says that rephrased AIME questions stayed in the data |
+| 12 §12.3, SWE-bench Pro | 89.9 (Anthropic) and 61.50 (Scale) cannot be compared, because they come from different splits | The card names no split. For an earlier model, Anthropic gave 731 problems, the size of the public set. So the split is probably the same. The two numbers still cannot be compared: the models differ, and the card names no scaffold |
+| 12 §12.4, old and new contests | Models score much lower on MathArena's unpublished problems | MathArena has no unpublished set. It tests a model on a contest as soon as the contest is published. On the older AIME 2024, many models scored 10% to 20% above the expected level |
+| 11 §11.6, classifiers | They have a low rate of false positives and defend against universal jailbreaks | Anthropic gives numbers. In its 2025 test, the success rate of the attacks fell from 86% to 4.4%, and the classifiers cost 23.7% more compute |
+| 11 §11.4, AI feedback | It is comparable to human feedback on most tasks | That is one study with three tasks. In a second one, almost all of the gain came from a weak teacher in the step before |
+| 16 §16.5, two indices | Both are independent of OpenAI | Epoch AI's index contains FrontierMath. OpenAI helped to pay for this benchmark, and has access to a part of it that others do not have |
+
+General lesson: check a correction like a new claim, and search for every copy of the old sentence. And do not write "all" before you have counted.
 
 ### The defect that appeared most often
 
@@ -305,7 +329,8 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - PDF files on cdn.openai.com, such as the papers on GDPval and HealthBench and OpenAI's full report on the ExploitGym incident. The numbers from the first two were read for earlier editions. For the incident, we used OpenAI's web page and METR's report.
 - The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
-- The corrections of the last round. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
+- 203 of the 364 passages that name a source but have no link. They are in Modules 02, 03, 05 to 10, 14 and 15 and in the README.
+- The corrections of December 29. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 
 ### Verification evidence

@@ -723,7 +723,7 @@ messages.append({"role": "assistant", "content": resp.content})   # full content
 
 That last line is the one people get wrong: **append `resp.content`, not the extracted text.** The compaction block must be preserved — the API uses it to replace the compacted history on the next request. Extracting only the text silently loses the compaction state, and the failure looks like an agent that mysteriously forgets things mid-run.
 
-**The eval-methodology point.** Long-horizon agent failures documented in the literature — context degradation, forgetting earlier commitments, spiraling "meltdowns" (Module 08 Case Study 9) — are *precisely* the failures that context management interacts with. An agent evaluated with compaction enabled and an agent evaluated without it are different systems, and the difference shows up exactly in the metric you care about.
+**The eval-methodology point.** An agent evaluated with compaction and an agent evaluated without it are different systems. Compaction decides what the agent still knows after 200 steps. Do not guess whether this helps: measure it. When Epoch AI repeated Vending-Bench 2 with a larger window, automatic compaction and two repaired tools, one model earned 17% more and another one 44% less. For the second one, Epoch blames a worse strategy and not the context. So one run for each setting does not answer the question (Module 08 Case Study 9).
 
 > **Record the context-management configuration alongside every long-horizon result, and treat a change to it as a change to the system under test — requiring a re-run of the baseline, not just the candidate.**
 

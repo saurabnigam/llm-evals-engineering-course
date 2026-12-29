@@ -1216,7 +1216,7 @@ The router above collects cases that your current version failed. A test set tha
 
 How big is the error? We calculated it for the release gate of Module 07 (§7.4.2b), with 500 cases and a margin of 5 points. The old version passes 90% of the real requests, and the new one 85%. On a random sample, the gate passes the new version in 4% of the runs. Then we replaced one case in five by a case that is there because the old version failed it:
 
-| How similar are the weak points of the two versions? (correlation, 1 = the same) | The gate passes the worse version in |
+| How similar are the weak points of the two versions? (correlation of how hard each case is for them, 1 = the same) | The gate passes the worse version in |
 |---:|---:|
 | 0.5 | 73% to 98% of the runs |
 | 0.7 | 36% to 81% |
@@ -1224,7 +1224,7 @@ How big is the error? We calculated it for the release gate of Module 07 (§7.4.
 | 0.95 | 1% to 3% |
 | 1 | less than 1% |
 
-The higher number in a row is for versions that seldom change their answer from run to run. In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Leave these cases out.
+The higher number in a row is for versions that seldom change their answer from run to run. (We assume that each case has a difficulty for each version, with a normal distribution. Every run adds chance to it, with a standard deviation of 0.25 or 0.5 of the one of the difficulty. The correlation in the table is the one between the two difficulties. The correlation of the pass/fail results on a random sample is lower: in the row 0.9, it is only about 0.4 to 0.6. So do not look up a number that you calculated from results.) In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Use a separate random sample instead.
 
 **Repaired failures.** They work against the new version. Suppose that your live version was released because it passed the known failures. The next version was not chosen in this way, so on these cases it looks worse than it is. In our simulation, one case in five was such a repaired failure. A next version that was as good as the live one passed the release gate of Module 07 in 27% to 75% of the runs, instead of 91% to 98%.
 
@@ -1451,7 +1451,9 @@ Production trace
      └── Promote to permanent eval dataset (versioned)
                │
                └── Next CI run includes this case
-                   (a failure: only as a regression test, see 6.5)
+                   (picked because it failed: only as a regression
+                   test. The random slice stays complete, with its
+                   failures, see 6.5)
 ```
 
 **Implementation notes:**
