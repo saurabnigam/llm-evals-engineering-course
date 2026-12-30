@@ -39,7 +39,7 @@ Calling both of these "pass@k" hides whether retries repaired one run or whether
 
 ### A documented failure: the agent succeeded, but the eval said it failed
 
-Anthropic reports that Claude Opus 4.5 found a policy loophole while solving a flight-booking task in **τ2-bench**. The written eval marked the trial as a failure, even though the agent found a better solution for the user. A final score alone would have blamed the model. Reading the transcript showed that the **grader was too rigid**. ([Anthropic, “Demystifying evals for AI agents,” 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents))
+Anthropic reports that Claude Opus 4.5 found a policy loophole while solving a flight-booking task in **τ2-bench**. The written eval marked the trial as a failure, even though the agent found a better solution for the user. A final score alone would have blamed the model. Only someone who reads the transcript can see that the **grader was too rigid**. ([Anthropic, “Demystifying evals for AI agents,” 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents))
 
 | Eval | What it covered | What it caught | What should improve |
 |---|---|---|---|
@@ -583,7 +583,7 @@ def team_scaling_factor(hours):
 What Anthropic found on its own tests:
 
 - **It depends on the task.** On 14 internal tests the factor ranged from 0.38 to 0.91. Work that splits into independent parts scales best.
-- **It depends on the target score.** A team of 100 reached half of its final score about 4 times faster than a team of 10, and used about 2.5 times the tokens. It reached 95% about 10 times faster, with about 1.14 times the tokens.
+- **It depends on the target score.** A team of 100 reached half of its final score about 4 times faster than a team of 10, and used about 2.5 times the output tokens. It reached 95% about 10 times faster, with about 1.14 times the output tokens.
 - **A better model can beat a bigger team.** In one test, four Opus 5 agents made a training step about 1.4 times faster. One Opus 5.5 agent made it about 1.9 times faster.
 
 Four rules for your own test:

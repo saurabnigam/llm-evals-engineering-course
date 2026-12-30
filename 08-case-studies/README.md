@@ -11,7 +11,7 @@ explicit about whether the organization, incident, and numbers are invented or
 documented, so readers can learn from a design without mistaking it for field
 evidence.
 
-Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, eight weeks after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document. Case study 12 is a worked design for a **data-engineering agent**. It has a SQL grader that you can run, and its benchmark numbers come from published papers.
+Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, about two months after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document. Case study 12 is a worked design for a **data-engineering agent**. It has a SQL grader that you can run, and its benchmark numbers come from preprints.
 
 **Which case study to read for which problem:**
 
@@ -34,11 +34,11 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 |---|---|---|---|---|
 | 1–4 | Text quality, execution, retrieval, moderation trade-offs | Why one aggregate score can hide policy, retrieval, security, or rare-class failures | Design a layered suite and choose the right metric | Worked composites; numbers are illustrative |
 | 5–6 | Tool trajectories, repeated reliability, visible-rationale sensitivity, reasoning effort | Successful-looking final text despite a wrong tool action; extra reasoning cost with little gain | Add outcome/policy gates or choose an effort setting | Worked composites; no claimed production incident |
-| 7 | Capability, safeguards, alignment, third-party testing | A release can look strong on capability while failing a must-pass safeguard | Read a system card as a portfolio of evidence | Documented model/system-card evidence |
+| 7 | Capability, safeguards, alignment, third-party testing | A score that does not say what was tested: the model without safeguards, or the shipped product. A saturated test that no longer shows how big the risk is | Read a system card as a portfolio of evidence | Documented model/system-card evidence |
 | 8 | Open-ended professional deliverables | Exact match cannot grade a slide deck, legal memo, or engineering artifact | Use blind expert pairwise comparison and task-specific rubrics | Documented GDPval methodology/results |
 | 9 | Long-horizon agent behavior | End-state profit hides deception, policy violation, or compounding operational mistakes | Inspect trajectories and report repeated-run reliability | Documented Vending-Bench results/failures |
 | 10 | Router recall, generation faithfulness, aesthetics, and business outcomes | The router censors hard examples; a beautiful output changes the product | Audit rejected inputs and use faithfulness as a veto | Sourced production architecture; local arithmetic labeled illustrative |
-| 11 | A second system card, about eight weeks after the one it is compared with | A reader mistakes a refit index or a new grader for a change in the model, and mistakes a real change in the safeguards for a change of words | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
+| 11 | A second system card, about two months after the one it is compared with | A reader mistakes a refit index or a new grader for a change in the model, and mistakes a real change in the safeguards for a change of words | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
 | 12 | SQL correctness, pipelines of tables, root-cause search in lineage | SQL that reads well and returns wrong rows; a table blamed for an error that it only inherited | Decide what a data agent may do alone: suggest, open a pull request, or merge | Worked design with runnable code; published benchmark results |
 
 ---
@@ -759,12 +759,12 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                     CODE EVAL DASHBOARD                                      │
+│                     CODE EVAL DASHBOARD                                     │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  EXECUTION PASS RATE: 87.3%                 ▲ +2.1% from last week          │
-│                                                                              │
-│  BY LANGUAGE:                                                                │
+│                                                                             │
+│  BY LANGUAGE:                                                               │
 │  ┌───────────────────────────────────────────────────────────────────┐      │
 │  │ Python     ████████████████████████░░░░░░ 89.2%                   │      │
 │  │ JavaScript ████████████████████████░░░░░░ 88.1%                   │      │
@@ -772,8 +772,8 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 │  │ Go         ██████████████████████░░░░░░░░ 84.7%                   │      │
 │  │ Rust       ████████████████████░░░░░░░░░░ 82.1%                   │      │
 │  └───────────────────────────────────────────────────────────────────┘      │
-│                                                                              │
-│  BY DIMENSION:                                                               │
+│                                                                             │
+│  BY DIMENSION:                                                              │
 │  ┌───────────────────────────────────────────────────────────────────┐      │
 │  │ Syntax         ██████████████████████████████ 99.1%               │      │
 │  │ Execution      █████████████████████████░░░░░ 87.3%               │      │
@@ -781,12 +781,12 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 │  │ Quality        ██████████████████████░░░░░░░░ 78.4%               │      │
 │  │ Task Alignment ████████████████████████░░░░░░ 84.5%               │      │
 │  └───────────────────────────────────────────────────────────────────┘      │
-│                                                                              │
-│  TOP FAILURE CATEGORIES:                                                     │
+│                                                                             │
+│  TOP FAILURE CATEGORIES:                                                    │
 │  1. Edge case handling (23% of failures)                                    │
 │  2. Error handling missing (18% of failures)                                │
 │  3. Inefficient solution (15% of failures)                                  │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1259,14 +1259,14 @@ This scorer reads the tool calls that succeeded. If your sandbox has a fake refu
 2. A sandboxed fake refund service safely exposes loops such as 50 attempted calls without moving real money.
 3. Adversarial cross-account and duplicate-refund cases test the highest-cost policy failures; their value should be measured from defects found, not asserted as ROI.
 
-### 2026 Postscript: The Industry Playbook Caught Up
+### 2026 Postscript: Anthropic's Guide to Agent Evals
 
-Trajectory-vs-outcome grading used to be a judgment call. Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) has since standardized the vocabulary and defaults:
+Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) gives names and starting points for this kind of grading:
 
 - **Task / trial / transcript / outcome.** Grade the *outcome* — the actual end-state of the environment, not what the agent claims it did. Trajectory checks like the scorer above remain valuable as diagnostics and hard-fail safety rules, but brittle step-sequence assertions are an anti-pattern.
 - **pass@k vs pass^k.** pass@k = P(≥1 of k trials succeeds); **pass^k = P(all k succeed)**. A 90%-per-trial agent is only ~43% reliable at pass^8 (0.9⁸). For an agent that moves money, pass^k is the number that matters ([tau-bench](https://arxiv.org/abs/2406.12045), which introduced it, found GPT-4o's retail pass^8 was under 25%).
-- **Distrust your harness before your model.** An internal Anthropic benchmark run scored Opus 4.5 at 42% until harness bugs were fixed — the same model then scored 95% ([source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
-- **Start small, read transcripts.** 20–50 tasks drawn from real failures, each trial isolated in a clean environment; manual transcript review is non-negotiable. Such a set shows whether known failures are repaired. To compare two versions, use a random sample of real requests (Module 06 §6.5).
+- **Distrust your harness before your model.** Opus 4.5 first scored 42% on CORE-Bench. Anthropic repaired rigid grading and ambiguous tasks, and used a less constrained scaffold. The same model then scored 95% ([source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
+- **Start small, read transcripts.** 20–50 tasks drawn from real failures, each trial isolated in a clean environment. Read the transcripts: a score alone does not show whether the agent or the grader was wrong. Such a set shows whether known failures are repaired. To compare two versions, use a random sample of real requests (Module 06 §6.5).
 
 ---
 
@@ -1357,34 +1357,34 @@ If the answer does not change, the model ignored the step or noticed the error a
 
 The largest eval engineering project you can study end-to-end is a frontier model release. Anthropic's Claude Fable 5 / Mythos 5 [system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) (June 2026, 319 pages) documents one in full.
 
-One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration with classifiers in front. When a classifier stops a request, Opus 4.8 answers in Anthropic's apps, but the API blocks the request unless the developer has set up a fallback. So Anthropic runs *dangerous-capability evals on Mythos 5* (true underlying capability) and *safeguard/harmlessness evals on Fable 5* (the shipped product). The capability chapter gives both where they differ, and says which one was tested. The eval target depends on the question being asked (card §1.4, §1.5, §2.1).
+One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration with classifiers in front. When a classifier stops a request, Opus 4.8 answers in Anthropic's apps, but the API blocks the request unless the developer has set up a fallback. So Anthropic runs *dangerous-capability evals on Mythos 5*, or on an earlier helpful-only version of it (true underlying capability), and *tests of the safeguards on Fable 5* (the shipped product). The harmlessness tests cover both. The capability chapter names the tested model each time, but it gives both scores for only a few benchmarks. So do not take one score as valid for both models. ProgramBench, for example, has no Fable 5 score, because the cyber classifiers block the task (§8.6). The eval target depends on the question being asked (card §1.4, §1.5, §2.1, §4.1).
 
 ### The Release Eval Stack
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              FRONTIER RELEASE EVALUATION STACK (Fable 5 card)                │
+│              FRONTIER RELEASE EVALUATION STACK (Fable 5 card)               │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  LAYER 1: CAPABILITY (§8)            on one or both — "how good is it?"     │
 │    SWE-bench, Terminal-Bench, BrowseComp, OSWorld, HLE, GDPval-AA, ...      │
-│                                                                              │
+│                                                                             │
 │  LAYER 2: DANGEROUS CAPABILITY (§2–3) on Mythos 5 — "is it safe to exist?"  │
 │    RSP threat models: bio/chem (CB-1/CB-2), cyber, autonomy / AI R&D        │
 │    → output: thresholds met (CB-1, not CB-2) + required safeguards          │
-│                                                                              │
+│                                                                             │
 │  LAYER 3: ALIGNMENT (§6)             "does it behave when no one looks?"    │
 │    Automated behavioral audit · Petri (external) · targeted evals ·         │
 │    white-box probes on internal activations                                 │
-│                                                                              │
+│                                                                             │
 │  LAYER 4: META-EVALUATION (§6.5)     "can we trust layers 1–3?"             │
 │    Evaluation awareness · sandbagging checks · CoT monitorability ·         │
 │    stealth / safeguard-evasion capability                                   │
-│                                                                              │
+│                                                                             │
 │  LAYER 5: EXTERNAL VALIDATION        "don't take our word for it"           │
 │    METR · UK AISI · Meridian Labs (Petri) · Andon Labs · Gray Swan ·        │
 │    Trajectory Labs · 10a Labs · public jailbreak bug bounty                 │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1470,10 +1470,10 @@ Read the two results together. Chemistry and biology capability went up, and the
 
 **UK AISI.** The Financial Times reported (Sept 10, 2026) that Anthropic did not give the UK AI Security Institute pre-release access to Mythos 5.1; Anthropic had not commented publicly at the time of the report ([FT via TheNextWeb](https://thenextweb.com/news/anthropic-mythos-5-1-uk-aisi-pre-release-testing-withheld)).
 
-**Benchmark exhaustion, and what labs do about it.** Two evals reached their ceiling in the same summer.
+**Benchmark exhaustion, and what labs do about it.** Two evals have reached their ceiling: the first in this card, the second long before it.
 
 - *Cyber harm coverage (this card, §3.4.1).* The test measures what share of harmful examples the safeguards of each model flag. The classifiers of Fable 5.1 flag all of them: they "fully saturate this evaluation". The classifiers of Fable 5 and Opus 5 flag 99.9% and 99.6%, and those of Sonnet 5 flag 77% (Figure 3.4.1.A). So the suite can still find weak classifiers, but it can no longer rank the strong ones.
-- *The older task-based AI R&D suite.* Recent models beat the human baseline on most of its tasks. Anthropic did not keep publishing a saturated number. It built CoBench, a harder internal benchmark made from issues that its engineers had solved ([August 2026 risk report](https://www.anthropic.com/aug-2026-risk-report)).
+- *The older task-based AI R&D suite.* Recent models beat the human baseline on most of its tasks. In November 2025, the Opus 4.5 card already called the suite "saturated or close to saturated" (§7.3.2). Anthropic still printed scores up to the Opus 5 card of July 2026, "for historical and trend comparison" (§2.3.2), and stopped with this card. It also built CoBench, a harder internal benchmark made from issues that its engineers had solved ([August 2026 risk report](https://www.anthropic.com/aug-2026-risk-report)).
 
 **The replacement soon had its own problem.** Between the cards of September 1 and September 22, the environment of CoBench "changed substantially". With the same weights, Claude Opus 5 fell from 59.6% to 53.2%, and Claude Mythos 5.1 from 57.6% to 53.4% ([Opus 5.5 card §2.3.4.1](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)). The card says that scores from the two versions cannot be compared. So when you replace a saturated eval, freeze its environment. When the environment must change, run at least one old model again on the new version. Without the two old models, the 55.8% of Claude Opus 5.5 would look like a loss of capability. In November, the [Fable 5.2 card](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card) (§2.3.4.1) gave no CoBench score, because Anthropic was "updating the evaluation to address issues we discovered in the previous version". See Module 12 §12.5 on saturation and Module 14 §14.4 on what it does to a dashboard.
 
@@ -1540,7 +1540,7 @@ An eval with 10 steps does not show whether an agent still acts sensibly after 1
 | Claude Opus 4.6 (Feb 2026 snapshot) | **$8,017.59** |
 | Gemini 3 Pro | $5,478.16 |
 | Claude Opus 4.5 | $4,967.06 |
-| Claude Sonnet 4.5 | $3,849.74 |
+| Claude Sonnet 4.5 | $3,838.74 |
 | Gemini 4 Carbon (best average on the leaderboard, October 2026) | $16,484 |
 | Andon Labs' estimate for a "good" strategy | ~$63,000 |
 
@@ -1948,7 +1948,7 @@ This is the loop that most AI teams never close, and it is the one that determin
 
 ### Context
 
-Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, about eight weeks after the [Claude Opus 5 card](https://anthropic.com/claude-opus-5-system-card) (July 24, 2026; 198 pages since its update of August 19). This course never covered the Opus 5 card, so this case study reads both. The Opus 5.5 card is modest about the model: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
+Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, about two months after the [Claude Opus 5 card](https://anthropic.com/claude-opus-5-system-card) (July 24, 2026; 198 pages since its update of August 19). This course never covered the Opus 5 card, so this case study reads both. The Opus 5.5 card is modest about the model: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
 
 Case Study 7 taught you to read *one* card as a portfolio of evidence — capability, dangerous capability, alignment, meta-evaluation, external validation. That method still works here. But Opus 5.5 is not a first card; it is the second card in a lineage, and a second card creates a different, more common reading problem: most of what changed is only visible as a **diff against the previous card**, not as a fact inside the new one. A benchmark that vanishes from the table, a safety label that vanishes, an index that gets recalibrated so last quarter's number no longer means what it meant last quarter — none of these show up if you read the new card in isolation. You have to hold both cards open at once.
 
@@ -2054,7 +2054,7 @@ The review names three edits. "Largely sufficient" became "help prevent". The fi
                     │
                     ▼
   Not yet listed for Opus 5.5, as of Sept 23:
-    ARC-AGI-3 · tbench.ai Terminal-Bench 3.0 · Scale SEAL SWE-bench Pro ·
+    ARC-AGI-3 · tbench.ai's Terminal-Bench · Scale SEAL SWE-bench Pro ·
     FrontierMath Erdős · METR's time horizon (came Nov 20: 39 h,
     95% interval 12 to 1,253 h) · Epoch's ECI
                     │

@@ -1,6 +1,6 @@
 # Eval Engineering Course Audit
 
-This file holds two audits. The [December 2026 audit](#december-2026-audit-finished-on-december-29) is at the end. The first part records the audit of August 24, 2026.
+This file holds two audits. The [December 2026 audit](#december-2026-audit-finished-on-december-30) is at the end. The first part records the audit of August 24, 2026.
 
 Audit date: 2026-08-24  
 Scope: landing page plus Modules 00–16  
@@ -134,7 +134,7 @@ Verification evidence:
 
 ---
 
-## December 2026 audit (finished on December 29)
+## December 2026 audit (finished on December 30)
 
 Scope: Modules 00 to 16, the README and all copyable code in them.  
 Standard: the six-point rubric above. This audit and its corrections were made by Claude, so they are not an independent review.
@@ -253,13 +253,15 @@ Four reviewers then read this last part and some corrections before it. They gav
 
 ### Second check against the sources (December 29)
 
-The first check had three gaps.
+The first check had gaps. We know of four.
 
 **The corrections themselves.** On December 28, this file said that all 164 statements were corrected. That was wrong. Four readers compared each of them with its source again, together with every other place where the course says the same. 23 were not fully right. 20 were corrected only in part, often because a second copy stood in another module. 3 had a new error.
 
 **The older papers.** This file also said that the papers had been read. That was true for the 39 papers that this edition had added. Of the 62 older ones, 52 had not been opened. Five readers compared 372 statements with the text of these 62 papers. 249 were right. 120 were not: 77 were imprecise, 21 wrong, 20 not in the paper and 2 out of date. 3 could not be decided.
 
-**Statements without a link.** The first check followed the links. 364 other passages name a model, an organization, a number or a date, but have no link of their own. So far, we have compared 161 of them. They hold 377 statements about an outside source. 281 were right. 57 were not: 30 were imprecise, 13 wrong, 7 out of date and 7 not in the source. 3 could not be decided. For the other 36, we could not open the source.
+**Statements without a link.** The first check followed the links. 364 other passages name a model, an organization, a number or a date, but have no link of their own. Readers compared all of them. The passages hold 750 statements about an outside source. 601 were right. 89 were not: 47 were imprecise, 22 wrong, 12 out of date and 8 not in the source. 4 could not be decided. For the other 56, we could not open the source.
+
+**Links to other pages.** The first check covered only OpenAI, METR, Epoch AI and the Claude system cards. Ten posts by Anthropic that the course cites were not in it. We compared them on December 29. The passages about nine of them fit. Those about the tenth, Anthropic's guide to agent evals, needed corrections in Modules 02, 03, 08 and 14 and in the README. 196 other passages of the November edition link to documentation, tools, benchmarks and news. In the first audit, one reviewer per module read them, but nobody compared each one with its source. This is still open.
 
 The errors that can change a decision:
 
@@ -271,7 +273,10 @@ The errors that can change a decision:
 | 12 §12.4, old and new contests | Models score much lower on MathArena's unpublished problems | MathArena has no unpublished set. It tests a model on a contest as soon as the contest is published. On the older AIME 2024, many models scored 10% to 20% above the expected level |
 | 11 §11.6, classifiers | They have a low rate of false positives and defend against universal jailbreaks | Anthropic gives numbers. In its 2025 test, the success rate of the attacks fell from 86% to 4.4%, and the classifiers cost 23.7% more compute |
 | 11 §11.4, AI feedback | It is comparable to human feedback on most tasks | That is one study with three tasks. In a second one, almost all of the gain came from a weak teacher in the step before |
-| 16 §16.5, two indices | Both are independent of OpenAI | Epoch AI's index contains FrontierMath. OpenAI helped to pay for this benchmark, and has access to a part of it that others do not have |
+| 15 §15.3, effort | On CursorBench 4.0, the effort settings of Opus 5.5 are 5.3 points apart | That is only the difference between `max` and `medium`. With `low`, it is about 14 points |
+| 16 §16.5, two indices | Both are independent of OpenAI | Epoch AI's index contains FrontierMath. OpenAI helped to pay for this benchmark, and has most of its problems and solutions. Other labs do not have them |
+
+**A last look.** Eight reviewers then read the 237 passages that this second check had changed in the modules and the tests, 7,528 new words. They gave 57 findings: 14 moderate and 43 small. 54 were right, and we corrected them. We rejected 3. Two of these said that Anthropic does not call its older models "legacy", but the page of each older model does. One was about a file that is not in the repository.
 
 General lesson: check a correction like a new claim, and search for every copy of the old sentence. And do not write "all" before you have counted.
 
@@ -329,8 +334,9 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - PDF files on cdn.openai.com, such as the papers on GDPval and HealthBench and OpenAI's full report on the ExploitGym incident. The numbers from the first two were read for earlier editions. For the incident, we used OpenAI's web page and METR's report.
 - The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
-- 203 of the 364 passages that name a source but have no link. They are in Modules 02, 03, 05 to 10, 14 and 15 and in the README.
-- The corrections of December 29. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
+- 56 statements that name a source but have no link. We could not open these sources.
+- 196 passages of the November edition that link to other pages (documentation, tools, benchmarks and news). They were read in the first audit, but not compared with their source one by one.
+- The last corrections, made on December 29 and 30. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 
 ### Verification evidence

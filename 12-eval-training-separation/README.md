@@ -115,9 +115,9 @@ Layer 5: WEB CRAWLER TRANSPARENCY
   └── Enables tracking which sources are in training data
 
 Layer 6: ELICITATION HONESTY (explicit in the 2026 cards)
-  ├── Capability evals run on the UNSAFEGUARDED config
+  ├── Dangerous-capability evals run on the UNSAFEGUARDED config
   │   (Mythos 5) so safeguards can't mask true capability;
-  │   safeguard evals run on the shipped config (Fable 5)
+  │   tests of the safeguards run on the shipped config (Fable 5)
   ├── "Helpful-only" variants (less harmlessness training) for
   │   dangerous capabilities. Since Opus 5.5 (Sept 2026) not for
   │   chemical and biological tests, because such a variant can
@@ -127,7 +127,7 @@ Layer 6: ELICITATION HONESTY (explicit in the 2026 cards)
       see any concerning instances of sandbagging behavior"
 ```
 
-Sources: [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §1.1 (training data, ClaudeBot), §1.4 (which config is evaluated), §6.5.2 (sandbagging sweep), §8.10 (USAMO 2026 temporal gating), §§8.17.4/8.17.9 (third-party holdouts); external-tester roster per card §§2.3.8, 3.2.5, 6.2.3.3, 6.2.5. Layer 3: [Opus 4.5 system card](https://www.anthropic.com/claude-opus-4-5-system-card) §2.2 (Nov 2025). The [Mythos Preview card](https://www.anthropic.com/claude-mythos-preview-system-card) §6.2 (April 2026) still names it as the full method and adds a comparison of images.
+Sources: [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §1.1 (training data, ClaudeBot), §1.4 (which config is evaluated), §6.5.2 (sandbagging sweep), §8.10 (USAMO 2026 temporal gating), §§8.17.4/8.17.9 (third-party holdouts); external-tester roster per card §§2.3.8, 3.2.5, 6.2.3.3, 6.2.5. Layer 3: [Opus 4.5 system card](https://www.anthropic.com/claude-opus-4-5-system-card) §2.2 (Nov 2025). The [Mythos Preview card](https://www.anthropic.com/claude-mythos-preview-system-card) §6.2 (April 2026) still names it as the full method and adds a comparison of images. Layer 6, chemical and biological tests: [Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
 
 ### Check a Score for Memorization After the Run
 
@@ -138,9 +138,9 @@ No filter removes everything. In the same card, Anthropic "still observe[d] some
 1. A judge compares each patch with the reference solution and gives a probability from 0 to 1 that it was remembered. It may count only specific signs, such as the same comments or helper functions where other solutions exist. It must ignore what every good solution has in common.
 2. A simple text rule flags long comments that are the same.
 3. A problem is flagged if any attempt of any model is flagged. Remove it for **all** models.
-4. Compare the models again on the rest. Do this for every threshold of the judge, not for one that you choose. If the order never changes, memorization is probably not the main reason for the lead. Anthropic calls such a check "inherently approximate".
+4. Compare the models again on the rest, and look at the size of the lead. Do this for every threshold of the judge, not for one that you choose. Skip only the thresholds that leave fewer than about 30 problems, because there the scores are noise. If most of the lead stays, memorization is probably not its main reason. The order alone does not show this: a lead can fall from 20 points to one, and the order is still the same. Anthropic calls such a check "inherently approximate".
 5. Use the filtered set only for this comparison. The problems that stay are not a random sample, so their scores are not comparable with published ones.
-6. If the order does change, report both results and do not decide on this test.
+6. If the order changes, or if most of the lead goes away, report both results and do not decide on this test.
 
 ### What Anthropic Does NOT Disclose
 
@@ -235,7 +235,7 @@ contamination_types = {
     },
 
     "agentic_harness_memorization": {
-        "description": "Agent memorized the benchmark's repos/environments, not the skill",
+        "description": "Agent memorized the benchmark's public tasks and their fixes, not the skill",
         "severity": "critical",
         "detection": "Run the agent on similar tasks from repos OUTSIDE the benchmark",
         "example": "'The SWE-Bench Illusion' (arXiv:2506.12286): given only the issue text and "
@@ -651,14 +651,14 @@ Detection methods stopped being hypothetical — these are the field results you
 
 | Finding | What it showed | Source |
 |---|---|---|
-| **The SWE-Bench Illusion** (v4, Dec 2025) | Ten models got only the issue text and the name of the repository. They named the buggy file in 60% to 76% of the tasks of SWE-bench Verified, but in 46% to 56% of tasks from repositories outside the benchmark (Figure 8; the abstract says "up to 53%"). New issues from the *same* repositories gave no better result: 43% to 59%. So the models seem to know the public tasks. The authors also see a memory of the repositories, but this figure does not show one | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
+| **The SWE-Bench Illusion** (v4, Dec 2025) | Ten models got only the issue text and the name of the repository. They named the buggy file in 60% to 76% of the tasks of SWE-bench Verified, but in 46% to 56% of tasks from repositories outside the benchmark (Figure 8; the abstract says "up to 53%"). New issues from the *same* repositories gave no better result: 43% to 59% in the figure (the text of the paper says 50% to 68%). So the models seem to know the public tasks. The authors also see a memory of the repositories, but this figure does not show one | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
 | **Old contest against new contest** (MathArena, 2025) | On AIME 2024, which had been online for a long time, many models scored 10% to 20% above the level that their AIME 2025 result and the results of people predict. For HMMT, a less known contest, the gap was much smaller. MathArena has no private set: it tests models on contests as soon as they are published | [arXiv:2505.23281](https://arxiv.org/abs/2505.23281) |
-| **Signs of the test in the training data** | 31 open models were tested on GSM8K and MATH. About half of them "may have inadvertently leveraged training data". The test compares how well a model predicts the original text and a reworded version of it | [arXiv:2404.18824](https://arxiv.org/abs/2404.18824) |
+| **Signs of the benchmark in the training data** | 31 open models were checked on GSM8K and MATH. About half of them may have been trained on the *training* questions of these benchmarks. The method measures how much better a model predicts the original text than a reworded version. Then it compares this for the training and the test questions. So it says little about leaked *test* questions, and a model that saw both sets can look clean | [arXiv:2404.18824](https://arxiv.org/abs/2404.18824) |
 | **Zero-leakage natural experiment** | 2026 Korean CSAT math exam administered to LLMs *hours* after release — a clean post-cutoff capability reading | [arXiv:2511.18649](https://arxiv.org/pdf/2511.18649) |
 | **FrontierMath conflict of interest** (Jan 2025) | OpenAI funded the benchmark and had access to most problems + solutions; contributors weren't told; o3's headline 25% was measured on questions that OpenAI itself owned ("OpenAI fully owns these 300 questions", [Epoch AI](https://epoch.ai/frontiermath/the-benchmark)). Epoch's holdout set was not finished at that time ("We are finalizing a 50-problem set"). Epoch wrote that it had not communicated clearly enough | [Epoch AI](https://epoch.ai/latest/openai-and-frontiermath), [TechCrunch](https://techcrunch.com/2025/01/19/ai-benchmarking-organization-criticized-for-waiting-to-disclose-funding-from-openai/) |
 | **ARC overfitting concern** | ARC Prize itself flagged that "ARC data is well represented" in frontier training corpora — even abstract-reasoning grids leak | [ARC Prize 2025 results](https://arcprize.org/blog/arc-prize-2025-results-analysis) |
 
-Two practitioner lessons: (1) **a public agentic task can leak as a whole, with its fix**. New wording does not help. Test on issues that are newer than the training data; (2) **benchmark governance is part of the threat model** — who funds, owns, and has access to a benchmark determines how much you trust scores on it. Ongoing catalog of the literature: [awesome-data-contamination](https://github.com/lyy1994/awesome-data-contamination).
+Two practitioner lessons: (1) **a public agentic task can leak as a whole, with its fix**. New wording of the issue is not enough, because the code alone can remind the model of the fix. Test on issues that are newer than the training data; (2) **benchmark governance is part of the threat model** — who funds, owns, and has access to a benchmark determines how much you trust scores on it. Ongoing catalog of the literature: [awesome-data-contamination](https://github.com/lyy1994/awesome-data-contamination).
 
 **Ask each model whether it remembers the task (December 2026).** A newer model may already know a public bug. Ask in a plain chat, without tools and without the files of the task. Ask about made-up cases too: a model that "remembers" those is guessing. Anthropic did this with 21 old bugs ([Dec 2, 2026](https://www.anthropic.com/research/finding-logic-bugs)). Opus 5 and later models remembered 8 to 10 of the 10 bugs from 2016 to 2024, and at most one of the 11 later ones. So report two scores: all tasks, and the tasks that no model remembers (nine here). A lead that only the first score shows may be memory. Limit: nine tasks are few, and Opus 4.5 found four older bugs without remembering any.
 
@@ -666,7 +666,7 @@ Two practitioner lessons: (1) **a public agentic task can leak as a whole, with 
 
 Five developments from July–September 2026 extend the taxonomy and detection material above.
 
-- **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It has 1,490 tasks: 150 are public, 1,017 are private, and 323 are not yet checked. On its hardest tier, the average full-pass rate is below 1% (version of October 25, 2026; the version of June said 2.6%). Refresh is the protection against leaked answers, the same pattern as LiveBench (§12.6). It does not protect against weak graders: in 22 of 50 sampled public tasks of version 1.1, a shortcut gives 100% (§12.3c). [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/abs/2606.05405)
+- **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It has 1,490 tasks: 150 are public, 1,017 are private, and 323 are not yet checked. On its hardest tier, the average full-pass rate is below 1% (version of October 25, 2026; the version of June said 2.6%). Refresh is the protection against leaked answers, the same pattern as LiveBench (§12.6). It does not protect against weak graders: in 22 of 50 sampled public tasks of version 1.1, a shortcut gives 100% (§12.3c). In nine of these 22, the answer is public and easy to find. [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/abs/2606.05405)
 - **(b) Terminal-Bench 3.0's mitigation is procedural, not structural.** Its agents keep full internet access but are instructed not to search for task-specific solutions — the maintainers call this "surprisingly effective," which is a weaker claim than "robust." It sits at the opposite end of the contamination-resistance spectrum from ARC-AGI-3 below (§12.6): an instruction that an agent can ignore, versus private games that have no published solution. [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
 - **(c) A sharper organizing principle for the taxonomy.** A workshop paper sorts contamination by the mitigation that it survives ([arXiv:2608.29463](https://arxiv.org/abs/2608.29463)). **A private held-out test set closes only the first of its five types:**
 
@@ -676,11 +676,11 @@ Five developments from July–September 2026 extend the taxonomy and detection m
   | Derivative | The documents that the item was written from | Know the sources; write items that need several of them |
   | Temporal | The outcome that the item asks about, published before the training cutoff | Ask about events after the cutoff |
   | Distributional | The template: the item is new, but the pattern was common in training | Change names, numbers and irrelevant clauses, and report both scores |
-  | Acquired | The answer, found during the run (§12.3b) | Isolate the environment, read the transcripts, and watch the border from outside. An agent that got out can also change its own transcript |
+  | Acquired | The answer, found during the run (§12.3b) | Take the answers out of the environment, isolate it, read the transcripts, and watch the border from outside. An agent that got out can also change its own transcript |
 
   So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` and `temporal` rows in the dict above are both "direct" in this paper, because the item or its answer was online. The labels are not all easy to apply. Two outside coders checked which types 29 reports address. By the limit that the authors set in advance, they agreed well enough on "direct" but not on "acquired". The other three were too rare in the reports to test. An earlier 2026 paper tested three contamination *detectors* in 335 evaluations, and only 201 gave the correct result. One raised false alarms when the comparison data differed from the benchmark. Another needs far more data than a benchmark has. So do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
 - **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. AISI's report of December 2, 2026 gives 40 minutes (28 to 64) for GPT-6 Astra and repeats the warning about memorised problems (Module 10 §10.12). (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
-- **(e) A broken benchmark can also understate capability.** Most failure modes in this module inflate scores. A September 2026 paper shows the opposite direction for six physics benchmarks. Experts checked 308 answers that had been marked wrong. In 194 cases the benchmark was at fault (a wrong reference answer or an unclear question), in 95 the grader, and in only 19 the model. So keep both directions in view when a score looks wrong. For a score that is too low, let experts check a sample of the "wrong" answers. For a score that is too high, use new private tasks. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
+- **(e) A broken benchmark can also understate capability.** Most failure modes in this module inflate scores. A September 2026 paper shows the opposite direction for six physics benchmarks. On four of them, experts checked the 250 questions on which every attempt of GPT-5.6 Sol had been marked wrong. In 143 cases the benchmark was at fault (a wrong reference answer or an unclear question), in 95 the grader, and in only 12 the model. On the other two, they checked every question that they had selected: 51 of 106 had such a fault. So keep both directions in view when a score looks wrong. For a score that is too low, let experts check a sample of the "wrong" answers. For a score that is too high, use new private tasks. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 ### Implementing Contamination Detection
 
@@ -1077,15 +1077,15 @@ THE SOLUTION LANDSCAPE (2025-2026):
 | Legacy benchmark | Status mid-2026 | Replaced in practice by |
 |---|---|---|
 | MMLU | 88–94%+ for all top models; no frontier signal ([LXT survey](https://www.lxt.ai/blog/llm-benchmarks/)) | HLE, GPQA Diamond (itself saturated: the best model has 97%, and flawed questions cap it at 97.5%, [Epoch AI](https://epoch.ai/benchmarks/gpqa-diamond/review)), MMLU-Pro / MMMU-Pro |
-| GSM8K | 95%+ universal; signs of the test in the training data of many open models ([arXiv:2404.18824](https://arxiv.org/abs/2404.18824)) | AIME 2025/2026 (itself now 90%+ solved), FrontierMath, MathArena |
+| GSM8K | 95%+ universal; signs that many open models were trained on its training questions. One is known to have seen the whole test set ([arXiv:2404.18824](https://arxiv.org/abs/2404.18824)) | AIME 2025/2026 (itself now 90%+ solved), FrontierMath, MathArena |
 | HumanEval | Saturated; 164 toy problems, weak tests | SWE-bench Verified/Pro, LiveCodeBench, Terminal-Bench |
 | HellaSwag | Saturated + contaminated ([llm-stats](https://llm-stats.com/blog/research/what-is-a-contaminated-llm)) | Nothing. It is in none of the OpenAI and Anthropic cards of 2026 that we read. DeepSeek-V4 still lists it for its base models ([arXiv:2606.19348](https://arxiv.org/abs/2606.19348), Table 1) |
 
 The right column shows what people reported in mid-2026. Since then, Anthropic has retired SWE-bench (see the ledger below). The column is not a recommendation: HLE, SWE-bench Verified, SWE-Bench Pro and Terminal-Bench 4.0 are all rated Flawed in a published audit (§12.3c).
 
-Two signs that this is more than a problem of single benchmarks:
+Two signs that saturation is more than a problem of single benchmarks:
 
-- **Artificial Analysis retired its own index.** Its v3 composite saturated (top model hit 73/100), so the v4.0 Intelligence Index (Jan 2026) swapped in 10 harder evals — GDPval-AA, τ³-Banking, Terminal-Bench 2.1, HLE, CritPt, and others — recalibrated so top models score ≤50 *by design* ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). When an index has to reset its scale, check each benchmark in it before you cite one.
+- **Artificial Analysis retired its own index.** Its v3 composite saturated (top model hit 73/100), so the v4.0 Intelligence Index (Jan 2026) got harder evals and a new scale, on which top models score ≤50 *by design* ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). In April 2026 it held ten evals, among them GDPval-AA, CritPt, HLE, Terminal-Bench Hard and τ²-Bench Telecom ([list by OpenAI](https://openai.com/index/introducing-gpt-5-5/)). When an index has to reset its scale, check each benchmark in it before you cite one.
 - **There is a proposal for how to retire a benchmark** that is saturated or contaminated: who declares it, for which reasons, and how it is announced ([workshop paper, July 2025](https://arxiv.org/abs/2507.06434)). We found no organization that uses it.
 
 ### September 2026 Saturation Ledger
@@ -1139,9 +1139,11 @@ Step 3: GENERATE MULTI-LEVEL QUESTIONS using Bloom's hierarchy
   Level 5 (Evaluate): "Assess this claim about artificial photosynthesis"
   Level 6 (Create): "Design an experiment to test photosynthesis efficiency"
 
-Step 4: CHECK THE QUESTIONS AND REWRITE THEM
-  → Three models vote. A question stays if at least two accept it
-  → Rejected questions are written again. More rounds make them harder
+Step 4: SET THE DIFFICULTY, THEN CHECK THE QUESTIONS
+  → A test model answers the new questions. They are made easier or
+    harder until its score is within 5 points of its old one
+  → Three models vote. A question stays if at least two accept it.
+    Rejected questions are written again
   → No person checks them, and there is no other ground truth: on
     MMLU, the vote rejected 5.8% of the questions
 
@@ -1186,7 +1188,7 @@ together with corpus or holdout evidence.
 
 ### Dynamic Benchmarks That Actually Shipped
 
-AdEval rewrites old questions. The best-known public benchmarks with renewal go another way: they take new problems, new facts or games.
+AdEval makes new questions from old ones. The best-known public benchmarks with renewal go another way: they take new problems, new facts or games.
 
 | Benchmark | Anti-contamination mechanism | Notes |
 |---|---|---|
@@ -1328,7 +1330,7 @@ A model that recognizes a test may behave differently in it. Then even a clean, 
 - Keep graders and rubrics as private as test items — they double as reward specs.
 - If you use eval data to drive RFT/RL (the grader-object pattern), **fork a frozen holdout first** and never let it touch a training job.
 - For tool-using agents, decide explicitly whether retrieval of external answers counts — and blocklist + audit if it doesn't.
-- Before you trust a number of an agentic eval, run the agent on similar tasks that were *never published* (the SWE-Bench Illusion test). Compare the difficulty too: a lower score can also mean that the new tasks are harder.
+- Before you trust a number of an agentic eval, run the agent on similar tasks from *outside* the benchmark, as the SWE-Bench Illusion paper did. The best ones are newer than the training data, or were never published. Compare the difficulty too: a lower score can also mean that the new tasks are harder.
 
 ---
 

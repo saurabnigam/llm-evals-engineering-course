@@ -550,23 +550,23 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              OPEN PROBLEMS IN AI EVALUATION (2026)                           │
+│              OPEN PROBLEMS IN AI EVALUATION (2026)                          │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  PROBLEM 1: EVALUATING EMERGENT CAPABILITIES                                │
-│  ────────────────────────────────────────────                                │
+│  ────────────────────────────────────────────                               │
 │  Challenge: How do you eval capabilities that didn't exist in previous      │
 │  models? By definition, you can't pre-design tests for unknown abilities.   │
-│                                                                              │
+│                                                                             │
 │  State of art: Capability elicitation through diverse prompting,            │
 │  human exploration, automated capability discovery.                         │
 │  Open question: Systematic methods for discovering unknown capabilities.    │
-│                                                                              │
+│                                                                             │
 │  PROBLEM 2: EVALUATING LONG-HORIZON AGENTS                                  │
-│  ──────────────────────────────────────────                                  │
+│  ──────────────────────────────────────────                                 │
 │  Challenge: An agent that plans over hours/days can't be evaluated          │
-│  with a single-turn eval. How do you test 100-step task completion?        │
-│                                                                              │
+│  with a single-turn eval. How do you test 100-step task completion?         │
+│                                                                             │
 │  State of art (Nov 2026): METR time horizon at 50% success. GPT-6 Astra:    │
 │  40 hours, 95% interval 13 to 2,645 hours. On the older suite, Claude       │
 │  Mythos Preview had 16+ hours at 50% but only 3h06m at 80%. The gap         │
@@ -575,66 +575,66 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  (Gemini 4 Carbon, Oct 2026). Epoch AI rates this benchmark Flawed          │
 │  (Module 08, Case Study 9). pass^k reliability metrics.                     │
 │  Open question: Narrow intervals for long tasks; reliability (pass^k)       │
-│  and cost at research scale.                                                 │
-│                                                                              │
+│  and cost at research scale.                                                │
+│                                                                             │
 │  PROBLEM 3: EVALUATING DECEPTION & ALIGNMENT                                │
-│  ─────────────────────────────────────────────                               │
-│  Challenge: If a model is deceptively aligned, it will pass safety evals   │
+│  ─────────────────────────────────────────────                              │
+│  Challenge: If a model is deceptively aligned, it will pass safety evals    │
 │  while being unsafe. How do you test for strategic deception?               │
-│                                                                              │
+│                                                                             │
 │  State of art: Alignment faking detection (Section 13.3), automated         │
 │  audits (Petri), white-box probe vectors, eval-awareness steering.          │
-│  Open question: Evaluating models that can TELL they're being evaluated    │
-│  (Mythos 5: 84% accuracy distinguishing deployment data from synthetic     │
-│  reproductions; environment-realism countermeasures gave only "minimal     │
-│  improvements"). The eval-realism arms race is now the core difficulty.    │
-│                                                                              │
+│  Open question: Evaluating models that can TELL they're being evaluated     │
+│  (Mythos 5: 84% accuracy distinguishing deployment data from synthetic      │
+│  reproductions; environment-realism countermeasures gave only "minimal      │
+│  improvements"). The eval-realism arms race is now the core difficulty.     │
+│                                                                             │
 │  PROBLEM 4: CROSS-CULTURAL & MULTILINGUAL EVALUATION                        │
-│  ────────────────────────────────────────────────────                        │
-│  Challenge: Most evals are English-centric and Western-values-centric.     │
+│  ────────────────────────────────────────────────────                       │
+│  Challenge: Most evals are English-centric and Western-values-centric.      │
 │  Model behavior varies dramatically across languages and cultural contexts. │
-│                                                                              │
-│  State of art: multilingual benchmarks. Many are translated from English,    │
-│  so they miss what is specific to a culture.                                 │
+│                                                                             │
+│  State of art: multilingual benchmarks. Many are translated from English,   │
+│  so they miss what is specific to a culture.                                │
 │  Open question: Culturally appropriate evaluation at scale.                 │
-│                                                                              │
+│                                                                             │
 │  PROBLEM 5: EVAL FOR EVAL (META-EVALUATION)                                 │
-│  ───────────────────────────────────────────                                 │
-│  Challenge: How do you know your evaluator is correct? LLM-as-judge        │
-│  has biases (position, verbosity, self-enhancement). How do you eval       │
-│  the evaluator?                                                              │
-│                                                                              │
+│  ───────────────────────────────────────────                                │
+│  Challenge: How do you know your evaluator is correct? LLM-as-judge         │
+│  has biases (position, verbosity, self-enhancement). How do you eval        │
+│  the evaluator?                                                             │
+│                                                                             │
 │  State of art: Calibration against human judgments, multi-judge panels.     │
-│  Open question: Automated meta-evaluation that catches evaluator drift.    │
-│                                                                              │
+│  Open question: Automated meta-evaluation that catches evaluator drift.     │
+│                                                                             │
 │  PROBLEM 6: EVALUATING SAFETY WITHOUT ELICITING HARM                        │
-│  ─────────────────────────────────────────────────────                       │
+│  ─────────────────────────────────────────────────────                      │
 │  Challenge: To test if a model produces harmful content, you must           │
 │  try to elicit harmful content. This creates harmful content in your        │
 │  eval pipeline. How do you assess safety safely?                            │
-│                                                                              │
-│  State of art: Classifier-based detection, controlled environments.        │
-│  Open question: Safety evaluation methods that don't create risk.          │
-│                                                                              │
+│                                                                             │
+│  State of art: Classifier-based detection, controlled environments.         │
+│  Open question: Safety evaluation methods that don't create risk.           │
+│                                                                             │
 │  PROBLEM 7: KEEPING CHAIN-OF-THOUGHT MONITORABLE                            │
-│  ─────────────────────────────────────────────────                           │
-│  Challenge: Safety cases increasingly lean on reading the model's          │
-│  reasoning. But too much training against a CoT monitor teaches a model to   │
-│  hide its intent. And some reasoning is hard to read:                        │
-│  the Mythos 5 card describes it as "somewhat denser and more                 │
-│  difficult to interpret," occasionally "almost completely illegible."      │
-│                                                                              │
+│  ─────────────────────────────────────────────────                          │
+│  Challenge: Safety cases increasingly lean on reading the model's           │
+│  reasoning. But too much training against a CoT monitor teaches a model to  │
+│  hide its intent. And some reasoning is hard to read:                       │
+│  the Mythos 5 card describes it as "somewhat denser and more                │
+│  difficult to interpret," occasionally "almost completely illegible."       │
+│                                                                             │
 │  State of art: Monitorability is now a REPORTED safety property in          │
-│  system cards (GPT-5.5 has dedicated monitorability/controllability        │
-│  sections; Gemini 3's FSF report claims 99.98% of sampled reasoning        │
+│  system cards (GPT-5.5 has dedicated monitorability/controllability         │
+│  sections; Gemini 3's FSF report claims 99.98% of sampled reasoning         │
 │  comprehensible; Mythos 5 is "likely harder to monitor than recent          │
-│  Opus models"). In UK AISI's test, Mythos 5 followed rules for the form      │
-│  of its CoT 64% of the time (Mythos Preview 78%, Opus 4.8 30%). High is      │
-│  bad here: a model that controls its reasoning can hide a plan from a        │
-│  monitor.                                                                    │
-│  Open question: Monitorability metrics that survive training pressure;     │
-│  whether labs should pay a capability tax to keep reasoning legible.       │
-│                                                                              │
+│  Opus models"). In UK AISI's test, Mythos 5 followed rules for the form     │
+│  of its CoT 64% of the time (Mythos Preview 78%, Opus 4.8 30%). High is     │
+│  bad here: a model that controls its reasoning can hide a plan from a       │
+│  monitor.                                                                   │
+│  Open question: Monitorability metrics that survive training pressure;      │
+│  whether labs should pay a capability tax to keep reasoning legible.        │
+│                                                                             │
 │  PROBLEM 8: ELICITATION VALIDITY (Sept 2026)                                │
 │  ─────────────────────────────────────────────                              │
 │                                                                             │
@@ -791,7 +791,7 @@ Links for the 2025–2026 reading-list additions: [reward hacking → emergent m
 
 ### Autumn 2026 Reading List Additions
 
-Twelve more items landed between the June list above and this revision (mid-July–mid-September 2026), concentrated in eval-awareness, CoT monitorability, and reliability science. Read the abstract first; decide from there.
+Twelve more items, most of them from mid-July to mid-September 2026, on eval-awareness, CoT monitorability, and the reliability of judges and agents. Read the abstract first; decide from there.
 
 | Paper | Source | One-line takeaway |
 |---|---|---|

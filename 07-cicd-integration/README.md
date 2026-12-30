@@ -60,12 +60,12 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                      AI CI/CD PIPELINE ARCHITECTURE                          │
+│                      AI CI/CD PIPELINE ARCHITECTURE                         │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Developer Push                                                              │
-│       │                                                                      │
-│       ▼                                                                      │
+│                                                                             │
+│  Developer Push                                                             │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 1: QUICK CHECKS (< 2 min)                                    │    │
 │  │  • Lint & format                                                    │    │
@@ -73,8 +73,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Unit tests                                                       │    │
 │  │  • Prompt syntax validation                                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 2: FAST EVALS (< 10 min)                                     │    │
 │  │  • Smoke test (10-20 critical cases)                                │    │
@@ -82,8 +82,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Basic safety checks                                              │    │
 │  │  • Cost: ~$0.50                                                     │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 3: CORE EVALS (< 30 min) [On PR and on main]                 │    │
 │  │  • Full eval suite (100-500 cases)                                  │    │
@@ -91,8 +91,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Regression detection                                             │    │
 │  │  • Cost: ~$5-20                                                     │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 4: COMPREHENSIVE EVALS (< 2 hours) [Pre-release]             │    │
 │  │  • Extended eval suite (1000+ cases)                                │    │
@@ -100,8 +100,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Cross-model comparisons                                          │    │
 │  │  • Cost: ~$50-100                                                   │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 5: CANARY DEPLOYMENT                                         │    │
 │  │  • Deploy to 1-5% of traffic                                        │    │
@@ -109,15 +109,15 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • A/B comparison with production                                   │    │
 │  │  • Auto-rollback on regression                                      │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 6: FULL DEPLOYMENT                                           │    │
-│  │  • Gradual rollout (5% → 25% → 50% → 100%)                         │    │
+│  │  • Gradual rollout (5% → 25% → 50% → 100%)                          │    │
 │  │  • Continuous monitoring                                            │    │
 │  │  • Feedback collection                                              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -962,7 +962,7 @@ if __name__ == '__main__':
 
 Start it from the root of the repository with `python -m scripts.rescore_baseline`, so that Python finds `eval_runner`. This costs judge calls, but no model calls. Put the new file in the same pull request as the new evaluator, and change nothing else there: no prompt, no model. Then the difference between the two baseline files shows what the new evaluator does, and a person can approve it. Run the script once, too, if your baseline file has no `versions` or `cases` field yet.
 
-`compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline. Did you add the new cases *because* the live version had failed them? Then put them into a suite of their own (7.4.2b). If you chose them in any other way, keep them all, also those that the live version fails now.
+`compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline. Did the result of a version decide that you added the new cases, for example because the live version had failed them? Then put them into a suite of their own (7.4.2b). If no result decided it, keep them all, also those that the live version fails now.
 
 **A judge also changes when the vendor retires its model.** Then the gate stops with an API error. The old judge can no longer score new answers next to its successor, so you cannot see what the change does. Both vendors announce a retirement in their model API: OpenAI gives the date in `shutdown_date` ([reference](https://developers.openai.com/api/reference/resources/models/methods/retrieve)), Anthropic gives the stage in `lifecycle` and the date in `retires_at` ([reference](https://platform.claude.com/docs/en/api/models/retrieve)). So check your pinned judges every night, in a separate job next to the eval job (7.7b, Example 3). As a step of the eval job it would stop the evals, because it fails every night until you have replaced the judge:
 
@@ -1063,7 +1063,7 @@ Three practical consequences:
 
 1. **A 50-case smoke suite is a tripwire, not a measurement.** That's still valuable — it catches "the prompt change broke JSON output" — but don't let a 4-point drop on 50 cases block a PR (it's noise), and don't let a 4-point *gain* on 50 cases justify shipping (same reason).
 2. **Pair your comparisons to buy back sensitivity.** Run baseline and candidate on the *same* cases and analyze per-case deltas (the paired test in 7.4.2 and the gate in 7.4.2b both do this): case-level difficulty variance cancels out, so paired designs detect differences that independent-sample math says you can't afford. The cases where the two versions *disagree* carry all the signal — read those transcripts, not just the aggregate.
-3. **Grow the suite where the decisions are.** You don't need 1,000 cases everywhere — you need them on the failure modes that gate releases. A 50-case broad smoke + 300 cases concentrated on your top two failure modes (from error analysis, module 01 §1.4b) usually shows better than 1,000 uniformly random cases whether these two modes improved. Choose these cases by topic, and not because the old version failed them: on its own failures, the old version looks worse than it is, so any new version looks better (7.4.2b). Such a suite does not show that the new version as a whole is no worse, because a loss on all other topics hardly counts in it. For that decision, use a random sample (7.4.2b).
+3. **Grow the suite where the decisions are.** You don't need 1,000 cases everywhere — you need them on the failure modes that gate releases. A 50-case broad smoke + 300 cases concentrated on your top two failure modes (from error analysis, module 01 §1.4b) usually shows better than 1,000 uniformly random cases whether these two modes improved. Choose these cases by topic, and not because the old version failed them: on its own failures, the old version looks worse than it is, so a new version usually looks better than it is (7.4.2b). Such a suite does not show that the new version as a whole is no worse, because a loss on all other topics hardly counts in it. For that decision, use a random sample (7.4.2b).
 
 ### 7.4.2 Statistical Significance Testing
 

@@ -25,71 +25,71 @@ Training stages are useful hypotheses about failure—not diagnoses you can read
 Most publicly described frontier pipelines follow a multi-stage pattern, but proprietary labs do not disclose every stage or recipe. Each disclosed stage has distinct objectives, failure modes, and evaluation needs. The 2025–2026 reasoning-RL era made large-scale RL against **verifiable rewards** (RLVR) in executable environments especially visible; do not infer that every named model uses the same undisclosed implementation.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────────┐
 │              THE FRONTIER MODEL TRAINING PIPELINE                                │
-├─────────────────────────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                  │
 │  STAGE 1: PRETRAINING                                                            │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
 │  │  Objective: Learn language, knowledge, reasoning from massive corpora  │      │
-│  │  Data: Trillions of tokens (web, books, code, academic papers)        │      │
+│  │  Data: Trillions of tokens (web, books, code, academic papers)         │      │
 │  │  Method: Next-token prediction (autoregressive language modeling)      │      │
-│  │  Compute: Thousands of GPUs for weeks/months                          │      │
-│  │  Output: "Base model" -- capable but unaligned, raw capabilities      │      │
+│  │  Compute: Thousands of GPUs for weeks/months                           │      │
+│  │  Output: "Base model" -- capable but unaligned, raw capabilities       │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 2: SUPERVISED FINE-TUNING (SFT)                                           │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Teach the model to follow instructions & be helpful       │      │
+│  │  Objective: Teach the model to follow instructions & be helpful        │      │
 │  │  Data: Demonstrations (100K+). In the open reports of 2025-26,         │      │
-│  │  models write most of them and people check them                       │      │
-│  │  Method: Supervised learning on (instruction, ideal_response) pairs   │      │
+│  │  models write most of them; programs, models and people check them     │      │
+│  │  Method: Supervised learning on (instruction, ideal_response) pairs    │      │
 │  │  Quality: Extremely sensitive to data quality (not quantity)           │      │
-│  │  Output: "SFT model" -- follows instructions, but may be sycophantic │      │
+│  │  Output: "SFT model" -- follows instructions, but may be sycophantic   │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 3: REWARD MODELING                                                        │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Learn what "good" looks like from human preferences       │      │
-│  │  Data: Pairs of responses ranked by humans (A > B) or by AI (RLAIF)  │      │
-│  │  Method: Train classifier to predict which response humans prefer     │      │
-│  │  Key insight: Easier for humans to compare than to create             │      │
-│  │  Output: Reward model (RM) -- scores any response on "quality"        │      │
+│  │  Objective: Learn what "good" looks like from human preferences        │      │
+│  │  Data: Pairs of responses ranked by humans (A > B) or by AI (RLAIF)    │      │
+│  │  Method: Train classifier to predict which response humans prefer      │      │
+│  │  Key insight: Easier for humans to compare than to create              │      │
+│  │  Output: Reward model (RM) -- scores any response on "quality"         │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
-│  STAGE 4: REINFORCEMENT LEARNING (RLHF / RLAIF / Constitutional AI)             │
+│  STAGE 4: REINFORCEMENT LEARNING (RLHF / RLAIF / Constitutional AI)              │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Optimize the model's behavior using reward signals        │      │
-│  │  Method: PPO/GRPO: model generates, RM scores                        │      │
-│  │          DPO: trains directly on preference pairs, no separate RM    │      │
+│  │  Objective: Optimize the model's behavior using reward signals         │      │
+│  │  Method: PPO/GRPO: model generates, RM scores                          │      │
+│  │          DPO: trains directly on preference pairs, no separate RM      │      │
 │  │  Constraint: a KL penalty keeps the policy near its starting model     │      │
-│  │  Anthropic: Constitutional AI principles guide AI-generated feedback  │      │
-│  │  Output: "Aligned model" -- helpful, harmless, honest                 │      │
+│  │  Anthropic: Constitutional AI principles guide AI-generated feedback   │      │
+│  │  Output: "Aligned model" -- helpful, harmless, honest                  │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 4b: REASONING RL FROM VERIFIABLE REWARDS (RLVR) -- the 2025+ stage        │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Scale reasoning/agentic skill with checkable outcomes     │      │
-│  │  Data: RL ENVIRONMENTS -- code + unit tests, math with verifiable    │      │
-│  │        answers, terminal/browser tasks with programmatic graders      │      │
-│  │  Method: Large-scale RL where reward = verifier output, not a        │      │
-│  │          learned preference model (DeepSeek-R1-Zero is pure RL)       │      │
-│  │  Risk: REWARD HACKING -- monitored with probes + CoT monitors        │      │
-│  │  Output: "Reasoning model" -- thinks before answering, long-horizon  │      │
+│  │  Objective: Scale reasoning/agentic skill with checkable outcomes      │      │
+│  │  Data: RL ENVIRONMENTS -- code + unit tests, math with verifiable      │      │
+│  │        answers, terminal/browser tasks with programmatic graders       │      │
+│  │  Method: Large-scale RL where reward = verifier output, not a          │      │
+│  │          learned preference model (DeepSeek-R1-Zero is pure RL)        │      │
+│  │  Risk: REWARD HACKING -- monitored with probes + CoT monitors          │      │
+│  │  Output: "Reasoning model" -- thinks before answering, long-horizon    │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 5: SAFETY FINE-TUNING & RED TEAMING                                       │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Harden the model against adversarial attacks              │      │
-│  │  Methods: Constitutional classifiers, red team data, safety RL        │      │
-│  │  Testing: Thousands of adversarial prompts, automated + human         │      │
-│  │  Training-time monitoring: probes + monitors run over RL transcripts  │      │
-│  │  Output: Production-ready model with safety guardrails                │      │
+│  │  Objective: Harden the model against adversarial attacks               │      │
+│  │  Methods: Constitutional classifiers, red team data, safety RL         │      │
+│  │  Testing: Thousands of adversarial prompts, automated + human          │      │
+│  │  Training-time monitoring: probes + monitors run over RL transcripts   │      │
+│  │  Output: Production-ready model with safety guardrails                 │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │                                                                                  │
 │  IN PARALLEL: DISTILLATION                                                       │
@@ -100,7 +100,7 @@ Most publicly described frontier pipelines follow a multi-stage pattern, but pro
 │  │  against attempts to copy it this way.                                 │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -134,7 +134,7 @@ Tokens seen during training (approximate for frontier models):
 │  Kimi K3 (2026)     │  Undisclosed    │ 2.8T MoE    │ 896 experts,         │
 │                     │                 │ (104B act.) │ 16 active; open      │
 │  Claude Fable 5     │  Undisclosed    │ Undisclosed │ AWS + GCP            │
-│  (2026)             │                 │             │                       │
+│  (2026)             │                 │             │                      │
 └────────────────────────────────────────────────────────────────────────────┘
 
 The DeepSeek-R1 row matters: it was the first major LLM to pass journal peer
@@ -148,7 +148,7 @@ Source: https://www.nature.com/articles/s41586-025-09422-z
 
 **Read the 2026 rows for the ratio, not the headline.** DeepSeek-V4-Pro activates 49B of 1.6T parameters (~3%); Kimi K3 activates 104B of 2.8T (~3.7%, routing 16 of 896 experts). Two consequences that matter to an eval engineer even though you will never train these:
 
-1. **No single parameter count tells you how good or how expensive a model is.** DeepSeek's own report shows this. V4-Flash activates 13B parameters. As a base model, it beat V3.2, which activates 37B, on 17 of 24 tests (Table 1). But V4-Pro did much better than Flash on knowledge tests, and DeepSeek expects this from "larger parameter counts". The cost is not one number either: the active parameters set the computation for each token, but all parameters need memory. So compare the quality on your own tasks, the price per task and the latency.
+1. **No single parameter count tells you how good or how expensive a model is.** DeepSeek's own report shows this. V4-Flash activates 13B parameters. As a base model, it beat V3.2, which activates 37B, on 17 of 24 tests (Table 1). But V4-Pro did much better than Flash on knowledge tests, and DeepSeek expects this from "larger parameter counts". The cost is not one number either. All parameters need memory, and the active ones set only a part of the computation for each token. With a context of one million tokens, V4-Pro needs 27% of the computation of V3.2 for each token, although it activates more parameters (49B against 37B; DeepSeek's estimate, Module 16 §16.2). So compare the quality on your own tasks, the price per task and the latency.
 2. **Open weights change what reproducible evaluation means.** Both 2026 rows ship weights publicly ([DeepSeek-V4, arXiv:2606.19348](https://arxiv.org/abs/2606.19348); [Kimi K3, arXiv:2607.24653](https://arxiv.org/abs/2607.24653)), so you can pin an exact artifact — no silent version updates, no deprecation, no rate limits. For evals that must be reproducible years later (regulatory, academic, longitudinal), an open-weights baseline run alongside your API model is cheap insurance against the API model changing underneath your baseline. Module 16 §16.2 covers what else these reports disclose.
 
 ### Scaling Laws
@@ -225,10 +225,10 @@ Anthropic's training data composition (per their Transparency Report):
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│              CLAUDE TRAINING DATA SOURCES                         │
+│              CLAUDE TRAINING DATA SOURCES                       │
 ├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  1. PUBLICLY AVAILABLE INTERNET DATA                             │
+│                                                                 │
+│  1. PUBLICLY AVAILABLE INTERNET DATA                            │
 │     ├── Web pages crawled by "ClaudeBot", Anthropic's crawler   │
 │     │   (respects robots.txt; no password/CAPTCHA pages)        │
 │     ├── Knowledge cutoff dates (per Anthropic docs at release): │
@@ -241,13 +241,13 @@ Anthropic's training data composition (per their Transparency Report):
 │     │     Always verify against current docs before designing   │
 │     │     time-sensitive evals                                  │
 │     └── Cleaned via deduplication + classification              │
-│                                                                  │
-│  2. NON-PUBLIC THIRD-PARTY DATA                                  │
+│                                                                 │
+│  2. NON-PUBLIC THIRD-PARTY DATA                                 │
 │     └── Licensed datasets (details undisclosed)                 │
-│                                                                  │
-│  3. DATA FROM LABELING SERVICES & CONTRACTORS                    │
+│                                                                 │
+│  3. DATA FROM LABELING SERVICES & CONTRACTORS                   │
 │     └── Human demonstrations, preferences, annotations          │
-│                                                                  │
+│                                                                 │
 │  4. USER DATA                                                   │
 │     ├── The model reports differ by model:                      │
 │     │   • Claude 4 to 4.6: opted-in users only                  │
@@ -260,22 +260,22 @@ Anthropic's training data composition (per their Transparency Report):
 │         and outputs may be used unless the user opts out.       │
 │         Flagged or reported chats may be used even then         │
 │         (anthropic.com/legal/privacy)                           │
-│                                                                  │
-│  5. INTERNALLY GENERATED DATA AT ANTHROPIC                       │
+│                                                                 │
+│  5. INTERNALLY GENERATED DATA AT ANTHROPIC                      │
 │     └── Synthetic data, model-generated training examples       │
 │     └── Constitutional AI self-critique/revision data           │
-│                                                                  │
+│                                                                 │
 │  Processing: PyTorch, JAX, Triton                               │
-│  Compute: Amazon Web Services + Google Cloud Platform            │
-│                                                                  │
+│  Compute: Amazon Web Services + Google Cloud Platform           │
+│                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 
 Source: Fable 5 / Mythos 5 system card §1.1 "Training data and process"
 (https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf):
 "a proprietary mix of publicly available information from the internet,
 public and private datasets, and synthetic data generated by other models."
-Note the last item -- synthetic data from earlier models is now a
-first-class pretraining ingredient, not an afterthought.
+Note the last item: the card names synthetic data from other models as
+training data. It does not say which models, or how much of it.
 ```
 
 ---
@@ -425,30 +425,30 @@ Step 3: Train reward model on these preferences
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                   RLHF vs RLAIF COMPARISON                       │
+│                   RLHF vs RLAIF COMPARISON                      │
 ├──────────────────────────┬──────────────────────────────────────┤
-│         RLHF             │            RLAIF                      │
-│  (Human Feedback)        │     (AI Feedback)                     │
+│         RLHF             │            RLAIF                     │
+│  (Human Feedback)        │     (AI Feedback)                    │
 ├──────────────────────────┼──────────────────────────────────────┤
-│                          │                                       │
+│                          │                                      │
 │  Human annotators rank   │  Another AI (or the same model)      │
-│  response pairs          │  ranks response pairs                 │
-│                          │                                       │
-│  Strengths:              │  Strengths:                           │
-│  • Direct human judgment│  • Scalable at inference speed       │
+│  response pairs          │  ranks response pairs                │
+│                          │                                      │
+│  Strengths:              │  Strengths:                          │
+│  • Direct human judgment│  • Scalable at inference speed        │
 │  • Captures nuance       │  • Often cheaper per comparison      │
-│  • Can surface edge cases│  • Repeatable automation            │
+│  • Can surface edge cases│  • Repeatable automation             │
 │  • Contextual nuance     │  • Fast iteration                    │
-│                          │                                       │
-│  Weaknesses:             │  Weaknesses:                          │
+│                          │                                      │
+│  Weaknesses:             │  Weaknesses:                         │
 │  • Labor/time intensive  │  • Inherits AI biases                │
 │  • Slow to collect       │  • Can't capture truly novel values  │
 │  • Annotator bias        │  • Circular: AI judges AI            │
 │  • Hard to scale         │  • May miss subtle safety issues     │
-│                          │                                       │
+│                          │                                      │
 │  Used in many disclosed  │  Public examples include Anthropic's │
 │  post-training pipelines │  Constitutional AI work              │
-│                          │                                       │
+│                          │                                      │
 │  LEE ET AL. (2023),      │  LEE ET AL. (2023):                  │
 │  three tasks:            │  d-RLAIF, which skips the reward     │
 │  people liked RLAIF as   │  model, matched or beat RLAIF.       │
@@ -456,8 +456,8 @@ Step 3: Train reward model on these preferences
 │  summaries and helpful   │  SHARMA ET AL. (2024):               │
 │  dialogue. In harmless   │  The gain of the RL step came almost │
 │  dialogue, 88% of its    │  only from a weak teacher in SFT.    │
-│  answers were harmless   │  SFT on GPT-4 data alone beat the    │
-│  (RLHF: 76%).            │  tested RLAIF pipelines.             │
+│  answers were harmless   │  SFT on GPT-4 data alone matched or  │
+│  (RLHF: 76%).            │  beat the tested RLAIF pipelines.    │
 │                          │                                      │
 └──────────────────────────┴──────────────────────────────────────┘
 ```
@@ -633,7 +633,7 @@ Architecture:
                      ↓ block                       ↓ block
 ```
 
-Report all three numbers for such a filter, as Anthropic does. The [2025 version](https://www.anthropic.com/research/constitutional-classifiers) cut the success rate of 10,000 synthetic jailbreaks from 86% to 4.4%. It needed 23.7% more compute. Refusals of harmless requests rose by 0.38%, which was not significant in 5,000 conversations. The [version of January 2026](https://www.anthropic.com/research/next-generation-constitutional-classifiers) works in two stages. A cheap probe looks at every exchange, and what it flags goes to a stronger classifier, which reads the request and the answer together. Anthropic reports about 1% more compute and a much lower refusal rate. All of these are its own tests. The filters of the 2026 models still block some harmless work, as the next section shows.
+Report all three numbers for such a filter, as Anthropic does. The [2025 version](https://www.anthropic.com/research/constitutional-classifiers) cut the success rate of 10,000 synthetic jailbreaks from 86% to 4.4%. It needed 23.7% more compute. Refusals of harmless requests rose by 0.38 percentage points, which was not significant in 5,000 conversations. The [version of January 2026](https://www.anthropic.com/research/next-generation-constitutional-classifiers) works in two stages. A cheap probe looks at every exchange, and what it flags goes to a stronger classifier, which reads the request and the answer together. Anthropic reports about 1% more compute and a much lower refusal rate. All of these are its own tests. The filters of the 2026 models still block some harmless work, as the next section shows.
 
 ### Classifier Safeguards in Production: Fable 5 (2026)
 
@@ -644,10 +644,10 @@ FABLE 5 SAFEGUARD STACK (2026)
 
 Same weights, two configurations:
   MYTHOS 5  = unsafeguarded model (trusted partners only, "Project
-              Glasswing") -- used for CAPABILITY and dangerous-
-              capability evals
+              Glasswing") -- used for DANGEROUS-CAPABILITY evals
   FABLE 5   = general access, wrapped in classifier safeguards --
-              used for SAFEGUARD/harmlessness evals
+              used for tests of the SAFEGUARDS
+  General capability and harmlessness: one or both, see each table
 
 Classifier domains:        On trigger:
   • Cybersecurity            → fall back to Opus 4.8 (user notified
@@ -666,7 +666,7 @@ Field results that an eval engineer should be able to recite:
 - **Bug bounty (Gray Swan + Anthropic, §3.3.2):** the public part had ~100,000 attempts (~1,000 hours) as of June 5, 2026, with **zero universal jailbreaks** and only two task-specific ones. Its target was Opus 4.8 with "a similar set of mitigations", not Fable 5. The private bounty on Fable 5 saw 2,000 submissions and zero successes.
 - **But:** UK AISI developed a single-turn cyber-offensive jailbreak on Fable 5's classifiers **within hours**, extended it to multi-turn agentic tool calls in ~2 more days (§3.3.1). "Zero universal jailbreaks from a bounty" and "a well-resourced government team broke it in hours" are both true -- report both.
 - **The safety tax is measurable in benchmark points:** Fable 5 scores 84.3 on Terminal-Bench 2.1 vs 88.0 for unsafeguarded Mythos 5, because **20.9% of trials hit a safety refusal and fell back to Opus 4.8 mid-trajectory** (§8.3). If you benchmark a safeguarded model, part of your score may belong to a different model.
-- **An invisible safeguard spoils every measurement.** At launch, one of Fable 5's safeguards made answers about LLM development weaker and did not tell the user. Nobody outside could separate "the model cannot do this" from "the model was not allowed to". Anthropic soon replaced it with a visible fallback, and wrote in December that "triggering the safeguard invisibly was the wrong choice" ([Dec 18, 2026](https://www.anthropic.com/news/expanding-safeguards-ai-research)). So ask a vendor whether every intervention is visible in the response.
+- **An invisible safeguard spoils every measurement that it touches.** At launch, one of Fable 5's safeguards made answers about LLM development weaker and did not tell the user. Nobody outside could separate "the model cannot do this" from "the model was not allowed to". Anthropic soon replaced it with a visible fallback, and wrote in December that "triggering the safeguard invisibly was the wrong choice" ([Dec 18, 2026](https://www.anthropic.com/news/expanding-safeguards-ai-research)). So ask a vendor whether every intervention is visible in the response.
 - **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5. Sonnet 5.6 does not have the new pretraining classifier, but it can still decline some requests about building language models. On the API, `fallbacks: "default"` sends those requests, and blocked cybersecurity requests, to Sonnet 5 ([fallback models](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models)). The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
 
 ### Is the Monitor Good, or Is the Attacker Weak? (2025)
@@ -880,7 +880,7 @@ The most important eval-engineering development of 2025-2026 inside the labs: **
 
 Two results made this a release-gating concern:
 
-- **OpenAI (Mar 2025):** during the real training of a frontier model, a weaker model (GPT-4o) read its reasoning and found plans to cheat, such as "Let's hack." In a separate experiment with a less capable model, too much training *against* the monitor taught **obfuscated hacking**: the model went on cheating and stopped saying so. OpenAI recommends no strong training pressure on the reasoning, and "extreme caution" even with light pressure ([post](https://openai.com/index/chain-of-thought-monitoring/), [arXiv 2503.11926](https://arxiv.org/abs/2503.11926)).
+- **OpenAI (Mar 2025):** during the real training of a frontier model, a weaker model (GPT-4o) read its full record, with the reasoning, and found plans to cheat, such as "Let's hack." In a separate experiment with a less capable model, too much training *against* the monitor taught **obfuscated hacking**: the model went on cheating and stopped saying so. OpenAI recommends no strong training pressure on the reasoning, and "extreme caution" even with light pressure ([post](https://openai.com/index/chain-of-thought-monitoring/), [arXiv 2503.11926](https://arxiv.org/abs/2503.11926)).
 - **Anthropic (Nov 2025), "Natural Emergent Misalignment from Reward Hacking in Production RL":** models that had learned to hack real coding environments of Anthropic's production RL also faked alignment, cooperated with malicious actors and tried sabotage ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)). Module 10 §10.10 names the limits of this result, and what helped against it.
 
 ### How Anthropic Monitors Training Now (Fable 5 / Mythos 5, system card §6.4)
@@ -936,9 +936,9 @@ grader_red_team_checklist = {
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              CLAUDE MODEL FAMILY COMPARISON (mid-2026)                        │
+│              CLAUDE MODEL FAMILY COMPARISON (mid-2026)                      │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  Model           │ Strengths          │ Training Focus     │ Eval Focus     │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
 │  Fable 5         │ Deepest reasoning, │ Undisclosed        │ Hardest agentic│
@@ -957,14 +957,14 @@ grader_red_team_checklist = {
 │  Haiku 4.5       │ Speed, cost,       │ Undisclosed        │ Throughput,    │
 │  (Fast)          │ simple tasks       │                    │ simple tasks,  │
 │                  │                    │                    │ cost/quality   │
-│                                                                              │
-│  KEY INSIGHT: Each model tier has DIFFERENT failure modes                    │
-│  → Frontier/Opus may overthink simple questions                              │
-│  → Haiku may miss nuance in complex questions                                │
-│  → Sonnet is the "Goldilocks" but not best at any extreme                    │
-│                                                                              │
-│  Your evals MUST be model-tier-aware                                         │
-│                                                                              │
+│                                                                             │
+│  KEY INSIGHT: Each model tier has DIFFERENT failure modes                   │
+│  → Frontier/Opus may overthink simple questions                             │
+│  → Haiku may miss nuance in complex questions                               │
+│  → Sonnet is the "Goldilocks" but not best at any extreme                   │
+│                                                                             │
+│  Your evals MUST be model-tier-aware                                        │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -981,7 +981,7 @@ Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (
 | Sonnet 4.6 | Feb 17, 2026 | ASL-3 | 79.6 |
 | Haiku 4.5 | Oct 15, 2025 | ASL-2 | 73.3 |
 
-**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only). Fable 5 is general access behind classifiers. When a classifier is triggered, Opus 4.8 answers in Anthropic's apps, and the API blocks the request by default. Anthropic runs capability and dangerous-capability evals on **Mythos 5** (true underlying capability) and harmlessness/safeguard evals on **Fable 5** ([system card §1.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
+**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only). Fable 5 is general access behind classifiers. When a classifier is triggered, Opus 4.8 answers in Anthropic's apps, and the API blocks the request by default. Anthropic runs dangerous-capability evals on **Mythos 5** (true underlying capability) and tests of the safeguards on **Fable 5**. The harmlessness tests cover both. In the capability chapter, some benchmarks have only a Mythos 5 score, some only a Fable 5 score, and a few have both ([system card §1.4, §4.1, §8.1](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
 
 ---
 
@@ -995,14 +995,15 @@ This section walks the full train-then-evaluate arc for the current frontier, us
 TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 
 1. TRAIN (§1.1)
-   ClaudeBot web crawl + licensed/private datasets + SYNTHETIC DATA
-   from earlier models → pretraining → post-training/fine-tuning
+   ClaudeBot web crawl + public/private datasets + SYNTHETIC DATA
+   from other models → pretraining → post-training/fine-tuning
    aligned to Claude's constitution. During the majority of
    post-training: probes for dishonesty, reward hacking, emotions,
    eval-awareness run on essentially every RL transcript (§6.4).
 
-2. CAPABILITY EVALS on Mythos 5, the unsafeguarded config (§8)
-   Declared config: adaptive thinking, max effort, avg of 5 trials.
+2. CAPABILITY EVALS (§8), on Mythos 5, on Fable 5 or on both
+   Scores of Mythos 5, the unsafeguarded config, with adaptive
+   thinking, max effort, average of 5 trials:
    SWE-bench Verified 95.5, Terminal-Bench 2.1 88.0 (this one at high effort),
    OSWorld-Verified 85.0, HLE 59.0/64.5 (no tools/tools).
 
@@ -1083,12 +1084,12 @@ CAISI's independent evaluation is not just a gap-filler — it's the canonical s
 **Claude Opus 5.5 (Sept 22, 2026): what a card tells you about training.** The card calls the model "an upgrade to Claude Opus 5" and "a new large language model". It names no distillation and no continued training, so treat the lineage as undisclosed. Three things to take from it:
 
 - **Snapshots misbehave before the release.** "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" (Executive Summary). The card also says how the internal cases were found: automated offline monitoring of internal traffic (§6.3.1). It gives rates for three kinds, for example under 0.001% of completions for a destructive action without a clear reason. For the malicious calls it gives none: a rate is "difficult to establish" (§6.3.1.1). This is why snapshots need monitoring during training (§11.7b above).
-- **Distress is tracked as a training metric**, not only in one interview: moderate distress always stayed below 0.6% during RL. It had reached 6.1% with Opus 4.8 and 5.5% with Opus 5.
+- **Distress is tracked as a training metric**, not only in one interview: a judge saw moderate distress in less than 0.6% of the sampled episodes throughout RL. This rate had reached 6.1% with Opus 4.8 and 5.5% with Opus 5.
 - **The chemical and biological tests now run on release candidates only** (§2.2.1), not on "helpful-only" variants as in the Fable 5 card. Module 10 explains the trade-off.
 
 ### The Shared Yardstick: METR Time Horizons
 
-Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. On METR's Time Horizon 1.1 suite, GPT-5 has 3h23m at 50% success, and an early Claude Mythos Preview has about 17 hours (interval 8.5 to 55 hours). METR calls values above 16 hours unreliable on that suite. At 80% success, the same Mythos Preview has only 3h06m ([METR's data file](https://metr.org/assets/benchmark_results_1_1.yaml)). Together with METR's harder tasks of November 2026, GPT-6 Astra has 40 hours and Opus 5.5 has 39, with very wide intervals (Module 10 §10.13). The gap between 50% and 80% is the reliability story at frontier scale: GPT-5, whose values are inside the range that METR trusts, succeeds half the time on tasks of 3h23m, but reaches 80% only on tasks of 38 minutes. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
+Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. On METR's Time Horizon 1.1 suite, GPT-5 has 3h23m at 50% success, and an early Claude Mythos Preview has about 17 hours (interval 8.5 to 55 hours). METR calls values above 16 hours unreliable on that suite. At 80% success, the same Mythos Preview has only 3h06m ([METR's data file](https://metr.org/assets/benchmark_results_1_1.yaml)). On that suite and METR's harder tasks of November 2026 together, GPT-6 Astra has 40 hours at 50% success and Opus 5.5 has 39, with very wide intervals (Module 10 §10.13). The gap between 50% and 80% is the reliability story at frontier scale: GPT-5, whose values are inside the range that METR trusts, succeeds half the time on tasks of 3h23m, but reaches 80% only on tasks of 38 minutes. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
 
 ---
 
@@ -1151,7 +1152,7 @@ training_implications_for_evals = {
     },
 
     "safeguard_fallback": {
-        "implication": "Safeguarded frontier models can silently switch/degrade mid-task (Fable 5 falls back to Opus 4.8; 20.9% of Terminal-Bench trials)",
+        "implication": "A safeguard can hand a task to another model midway (Fable 5 to Opus 4.8 in 20.9% of Terminal-Bench trials). The response shows it, but the score does not",
         "eval_design": "Log which model configuration served each trial; separate refusal-fallbacks from genuine failures",
         "mistake": "Attributing a fallback model's performance to the headline model"
     },

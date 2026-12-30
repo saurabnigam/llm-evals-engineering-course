@@ -93,6 +93,9 @@ pre {{
     word-wrap: break-word;
     border: 1px solid #ddd;
 }}
+pre code {{
+    padding: 0; /* otherwise the first line of every code block starts 4px to the right */
+}}
 blockquote {{
     border-left: 4px solid #ccc;
     margin-left: 0;

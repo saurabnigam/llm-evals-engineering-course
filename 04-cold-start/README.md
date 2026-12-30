@@ -1144,49 +1144,49 @@ A practical timeline for bootstrapping evaluations:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                        COLD START TIMELINE                                   │
+│                        COLD START TIMELINE                                  │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  DAY 1-2: Foundation                                                         │
+│                                                                             │
+│  DAY 1-2: Foundation                                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Enumerate failure dimensions and sample the grid (§4.2b)          │    │
 │  │ • Inject faults to get cases with known answers (§4.2b)             │    │
 │  │ • Set up basic infrastructure (storage, scoring)                    │    │
 │  │ • Create 10-20 expert examples covering key categories              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  DAY 3-5: Synthetic Expansion                                                │
+│                                     ↓                                       │
+│  DAY 3-5: Synthetic Expansion                                               │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Generate 200+ synthetic test cases                                │    │
 │  │ • Use templates for high-volume generation                          │    │
 │  │ • Create adversarial test cases                                     │    │
 │  │ • Set up LLM-as-judge for automated scoring                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  WEEK 2: Production Data Integration                                         │
+│                                     ↓                                       │
+│  WEEK 2: Production Data Integration                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Start collecting production samples (1-5% sampling)               │    │
 │  │ • Run active sampling for diverse selection                         │    │
 │  │ • Bootstrap labels with LLM                                         │    │
 │  │ • Human review of uncertain cases                                   │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  WEEK 3-4: Validation & Refinement                                           │
+│                                     ↓                                       │
+│  WEEK 3-4: Validation & Refinement                                          │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Validate LLM labels against human judgments                       │    │
 │  │ • Calculate inter-annotator agreement                               │    │
 │  │ • Refine scoring prompts based on disagreements                     │    │
 │  │ • Build first golden test set (100-500 examples)                    │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  MONTH 2+: Continuous Improvement                                            │
+│                                     ↓                                       │
+│  MONTH 2+: Continuous Improvement                                           │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Integrate user feedback into eval data                            │    │
 │  │ • Mine failure cases from production                                │    │
 │  │ • Expand coverage systematically                                    │    │
 │  │ • Set up regular eval runs in CI/CD                                 │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1243,9 +1243,9 @@ print(cells)
 
 Human-review synthetic candidates before treating them as gold. The review fraction should follow risk and measured generator error; high-stakes labels may require expert review of every item, while low-risk variation sets can use a statistically justified audit sample.
 
-#### Example 2 — EvalGen-style criteria discovery
+#### Example 2 — Grade first, then let the LLM propose the criteria
 
-Don't guess your rubric. Grade outputs first, *then* let the LLM propose the criteria your grading implies.
+Don't guess your rubric. Your grades and your one-line reasons already contain it.
 
 ```python
 # 1. Have a human label ~30 outputs as good/bad with a one-line critique.

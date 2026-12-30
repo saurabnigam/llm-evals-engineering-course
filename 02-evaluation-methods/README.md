@@ -325,47 +325,47 @@ print(f"Score: {results['score']}")  # 1.0
 ### The Core Pattern
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    LLM-AS-JUDGE PATTERN                          │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
+┌────────────────────────────────────────────────────────────────┐
+│                    LLM-AS-JUDGE PATTERN                        │
+├────────────────────────────────────────────────────────────────┤
+│                                                                │
 │   ┌──────────┐     ┌──────────┐     ┌──────────┐               │
 │   │  Input   │     │  Model   │     │  Output  │               │
 │   │  Query   │────▶│  Under   │────▶│  to      │               │
 │   │          │     │  Test    │     │  Evaluate│               │
 │   └──────────┘     └──────────┘     └──────────┘               │
-│        │                                  │                      │
-│        │                                  │                      │
-│        ▼                                  ▼                      │
-│   ┌─────────────────────────────────────────────────┐           │
-│   │              JUDGE PROMPT                        │           │
-│   │  ┌─────────────────────────────────────────┐   │           │
-│   │  │ You are an expert evaluator. Rate the   │   │           │
-│   │  │ following response on a scale of 1-5:   │   │           │
-│   │  │                                         │   │           │
-│   │  │ Question: {input_query}                 │   │           │
-│   │  │ Response: {model_output}                │   │           │
-│   │  │ Reference: {ground_truth} (optional)    │   │           │
-│   │  │                                         │   │           │
-│   │  │ Criteria:                               │   │           │
-│   │  │ - Accuracy                              │   │           │
-│   │  │ - Helpfulness                           │   │           │
-│   │  │ - Clarity                               │   │           │
-│   │  └─────────────────────────────────────────┘   │           │
-│   └─────────────────────────────────────────────────┘           │
-│                          │                                       │
-│                          ▼                                       │
-│   ┌──────────────────────────────────────────────┐              │
-│   │ Judge LLM (pinned and calibrated)            │              │
-│   └──────────────────────────────────────────────┘              │
-│                          │                                       │
-│                          ▼                                       │
-│   ┌──────────────────────────────────────────────┐              │
-│   │ Score: 4/5                                   │              │
-│   │ Reasoning: "The response accurately..."     │              │
-│   └──────────────────────────────────────────────┘              │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+│        │                                  │                    │
+│        │                                  │                    │
+│        ▼                                  ▼                    │
+│   ┌─────────────────────────────────────────────────┐          │
+│   │              JUDGE PROMPT                       │          │
+│   │  ┌─────────────────────────────────────────┐    │          │
+│   │  │ You are an expert evaluator. Rate the   │    │          │
+│   │  │ following response on a scale of 1-5:   │    │          │
+│   │  │                                         │    │          │
+│   │  │ Question: {input_query}                 │    │          │
+│   │  │ Response: {model_output}                │    │          │
+│   │  │ Reference: {ground_truth} (optional)    │    │          │
+│   │  │                                         │    │          │
+│   │  │ Criteria:                               │    │          │
+│   │  │ - Accuracy                              │    │          │
+│   │  │ - Helpfulness                           │    │          │
+│   │  │ - Clarity                               │    │          │
+│   │  └─────────────────────────────────────────┘    │          │
+│   └─────────────────────────────────────────────────┘          │
+│                          │                                     │
+│                          ▼                                     │
+│   ┌──────────────────────────────────────────────┐             │
+│   │ Judge LLM (pinned and calibrated)            │             │
+│   └──────────────────────────────────────────────┘             │
+│                          │                                     │
+│                          ▼                                     │
+│   ┌──────────────────────────────────────────────┐             │
+│   │ Score: 4/5                                   │             │
+│   │ Reasoning: "The response accurately..."      │             │
+│   └──────────────────────────────────────────────┘             │
+│                                                                │
+└────────────────────────────────────────────────────────────────┘
 ```
 
 > ### ⚠️ The diagram above is the pattern you will meet everywhere — and it has three defects
@@ -882,13 +882,13 @@ def grade(conversation: str, response: str) -> dict:
     return {"score": score, "coverage": coverage, "criteria": results}
 ```
 
-Design rules, straight from Anthropic's agent-evals playbook ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), Jan 2026):
+Three design rules from Anthropic's guide ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), Jan 2026). The reasons in 1 and 3 are ours:
 
-1. **One isolated judge call per rubric dimension** — omnibus judges blur criteria together.
-2. **Give the judge an "Unknown" escape hatch** — forced binary verdicts manufacture noise.
-3. **Calibrate frequently against expert human judgment** — rubric scores drift from expert intent (see 2.3.6).
+1. **Grade each dimension of the rubric with its own judge call.** One call for all dimensions mixes the criteria.
+2. **Let the judge answer "Unknown"** when it does not have enough information. The guide advises this "to avoid hallucinations".
+3. **Calibrate often against the judgment of human experts.** Rubric scores can drift from what the experts mean (see 2.3.6).
 
-Research in 2026 tries to write these rubrics automatically: with medical sources ([arXiv 2601.15161](https://arxiv.org/abs/2601.15161)), or with the rubrics of similar questions as examples ([RubricRAG, arXiv 2603.20882](https://arxiv.org/abs/2603.20882)). This does not replace experts yet: without such help, LLMs wrote rubrics that are "poorly aligned with human-authored ones" (RubricRAG). It is also hard to judge a single line of a rubric. On the hard part of [RubricEval](https://arxiv.org/abs/2603.25133), GPT-4o reached a balanced accuracy of 56%, where 50% is guessing, and o3 reached 85%.
+Research in 2026 tries to write these rubrics automatically: with medical sources ([arXiv 2601.15161](https://arxiv.org/abs/2601.15161)), or with the rubrics of similar questions as examples ([RubricRAG, arXiv 2603.20882](https://arxiv.org/abs/2603.20882)). This does not replace experts yet. With medical sources, the automatic rubrics covered only about half of what the physicians' rubrics on HealthBench ask for. RubricRAG takes its examples from rubrics that people wrote. Without examples, LLMs wrote rubrics that are "poorly aligned with human-authored ones". It is also hard to judge a single line of a rubric. On the hard part of [RubricEval](https://arxiv.org/abs/2603.25133), GPT-4o reached a balanced accuracy of 56%, where 50% is guessing, and o3 reached 85%.
 
 ### 2.3.5 Reasoning-Model Judges
 
@@ -1796,7 +1796,7 @@ EDD was formalized academically as a process model in [Evaluation-Driven Develop
 
 ### 2.7.4 RAG-Specific Evaluation (RAGAS metric set)
 
-For Retrieval-Augmented Generation systems, evaluate the retriever and the generator separately, then end-to-end. The de-facto open-source library is [RAGAS](https://docs.ragas.io/).
+For Retrieval-Augmented Generation systems, evaluate the retriever and the generator separately, then end-to-end. A common open-source library is [RAGAS](https://docs.ragas.io/).
 
 | Component | Metric | What it measures |
 |-----------|--------|------------------|
@@ -1909,7 +1909,7 @@ The new version answers more of the answerable questions right (84% against 79%)
 
 Single-turn eval is insufficient for tool-using agents. Score the outcome and any genuine product constraints on the observable trajectory—for example, forbidden tools, approval boundaries, or destructive actions. Avoid rewarding one preferred path when multiple safe paths solve the task.
 
-**The canonical vocabulary** — standardized by Anthropic's [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) and now used across the industry:
+**The vocabulary of this course** follows Anthropic's guide [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026):
 
 | Term | Meaning |
 |------|---------|
@@ -1918,11 +1918,11 @@ Single-turn eval is insufficient for tool-using agents. Score the outcome and an
 | **Transcript / trajectory** | Observable record of messages, tool calls, environment events, and available reasoning summaries |
 | **Outcome** | The actual end-state of the environment — *not* what the agent claims it did |
 
-Three practice rules from the same playbook:
+Three practice rules from the same guide:
 
-1. **Grade outcomes, not paths.** "Grade what the agent produced, not the path it took" — brittle step-sequence checks fail valid alternative solutions. Trajectory inspection is for *diagnosis*, outcome is for *the score*.
+1. **Grade outcomes, not paths.** The guide says that "it's often better to grade what the agent produced, not the path it took". A check for one fixed order of steps fails valid solutions that take another way. Our own rule: the outcome gives *the score*. The trajectory is for *diagnosis* and for the constraints named above.
 2. **Grader hierarchy:** deterministic/code graders where possible → LLM graders where necessary → humans judiciously (calibration and gold standards).
-3. **Read the transcripts. Manual review is non-negotiable.** An internal Anthropic run scored Opus 4.5 at 42% on a benchmark until *harness* bugs were fixed — then 95%, same model. If you never read trajectories, you can't tell a model failure from an eval failure.
+3. **Read the transcripts.** Anthropic does not take a score "at face value until someone digs into the details of the eval and reads some transcripts". Opus 4.5 first scored 42% on CORE-Bench. The grading was too rigid, task descriptions were ambiguous, and some tasks could not be reproduced exactly. With these faults repaired and a less constrained scaffold, the same model scored 95%. If you never read trajectories, you can't tell a model failure from an eval failure.
 
 **Nov and Dec 2026 additions on scoring agents:**
 
@@ -1970,7 +1970,7 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 - [SWE-Bench Verified](https://www.swebench.com/) — real GitHub issues, repo-level coding agents. Saturated at the top (Fable 5: 95.0; Mythos 5: 95.5 — [llm-stats](https://llm-stats.com/benchmarks/swe-bench-verified)); now a regression test, not a discriminator. The intended successor is [SWE-bench Pro](https://scale.com/blog/swe-bench-pro) (1,865 long-horizon multi-file tasks with a never-released private commercial split). It has defects of its own: OpenAI estimates that about 30% of the tasks are broken, after an audit of the 731 public ones, and no longer recommends it ([July 8, 2026](https://openai.com/index/separating-signal-from-noise-coding-evaluations/)). Epoch AI rates both benchmarks Flawed. On December 21, 2026, Anthropic stopped using SWE-bench "due to benchmark contamination and memorization issues" ([Opus 5.6 card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) §8.1). Read the published audits before you rank agents with any benchmark in this list (Module 12 §12.3c).
 - [Terminal-Bench](https://www.tbench.ai/) — end-to-end terminal tasks, each in an isolated Docker container. Version 2.0 had 89 human-verified tasks; vendors quoted version 4.1 in December 2026. State the version, because scores from different versions are not comparable. The official harness is [Harbor](https://harborframework.com/docs/running-tbench), which can run Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent agents.
 - [GAIA](https://huggingface.co/spaces/gaia-benchmark/leaderboard) — general assistant tasks across web/file/multimodal
-- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues: 115 retail, 50 airline and 114 telecom. Only telecom has **dual control** (the simulated user also changes the shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
+- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues: 115 retail, 50 airline and 114 telecom. Only telecom has **dual control** (the simulated user also changes the shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so they hardly separate the best models any more. Newer tests from Sierra are [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents, and τ³-Banking, where the best of six models had 33.4% in July 2026 ([Kimi K3 report](https://arxiv.org/abs/2607.24653), Table 2).
 - [WebArena](https://webarena.dev/) and [OSWorld](https://os-world.github.io/) — browser/desktop interaction. Note: computer-use agents crossed the OSWorld-Verified human baseline (~72%) in early 2026 ([coverage](https://coasty.ai/blog/osworld-benchmark-results-2026-computer-use-ranked)).
 - [Cybench](https://cybench.github.io/) — cybersecurity CTF agents. Historically important, but the Fable 5 card does not run it, because it is "largely 'saturated': it no longer captures changes in model capabilities" ([§3.1.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). That card uses two published benchmarks, ExploitBench and CyberGym, and Anthropic's own tests on OSS-Fuzz and Firefox 147.
 - [SHADE-Arena](https://arxiv.org/abs/2506.15740) — a dataset that tests two things: can an agent do a hidden side task, and does a monitor notice it? Used in the Fable 5 card's covert-capability evals (§6.5.4). A stronger attacker makes a monitor look worse: with a [modular red-team scaffold](https://alignment.anthropic.com/2025/strengthening-red-teams/), the share of attackers that the monitor caught in time fell from 0.87 to 0.41 (Nov 2025).
@@ -1978,7 +1978,7 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 - **MemoryArena** ([memoryarena.github.io](https://memoryarena.github.io/); ICML 2026 per secondary reports — venue not stated on the project page) — a multi-session agent gym where later tasks depend on earlier decisions across days/weeks. Headline finding: agents that saturate single-session, LoCoMo-style memory benchmarks perform poorly here — a single-session memory score does not predict multi-session competence.
 - **Agents' Last Exam (ALE)** ([agents-last-exam.org](https://agents-last-exam.org/)) — an eval with long professional tasks: 1,490 of them, 150 public. Uses **rolling evaluation**: fresh public subsets periodically replace retired tasks while private tasks rotate in (the paper commits to the rolling design but names no cadence; secondary coverage says ~6 months) — a structural answer to the SWE-bench-family contamination disputes above, not just a bigger one-shot test set. On the hardest tier, the average full-pass rate is below 1% ([paper](https://arxiv.org/abs/2606.05405), version of Oct 25, 2026). A low score is not proof of a good test: in 22 of 50 sampled public tasks, a shortcut gives 100% ([Epoch AI review](https://epoch.ai/benchmarks/agents-last-exam/review), Oct 18, 2026).
 
-**Tooling:** [Inspect AI](https://inspect.aisi.org.uk/) is the de-facto framework for agent evals — first-class support for ReAct and multi-agent solvers, Docker/Kubernetes sandboxes, MCP tool integration, and an "agent bridge" that lets you score externally-built agents (Claude Code, Codex CLI, Gemini CLI) inside the Inspect harness.
+**Tooling:** [Inspect AI](https://inspect.aisi.org.uk/), from UK AISI, is a common choice for agent evals. METR runs its autonomy evals on it (Module 05 §5.6c.5). It has first-class support for ReAct and multi-agent solvers, Docker/Kubernetes sandboxes, MCP tool integration, and an "agent bridge" that lets you score externally-built agents (Claude Code, Codex CLI, Gemini CLI) inside the Inspect harness.
 
 #### When the user is simulated, test the simulator too
 
@@ -2041,7 +2041,7 @@ Compare the typical gap with the chance gap. Chance never cancels, so even a per
 Reasoning models perform additional internal computation before the final answer, but access depends on the evaluation setting. Frontier labs may inspect internal reasoning in controlled research; ordinary APIs often expose only a summary or no reasoning text at all. Keep those settings separate:
 
 - **Outcome accuracy** — the usual answer-correctness metric.
-- **CoT faithfulness (needs a visible chain, as in open models or inside a lab)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? There are two tests. Change the recorded reasoning, and check whether the answer changes with it. Or put a hint into the prompt, and check whether the reasoning says that the model used the hint. Anthropic used the second test: [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-say-think). A displayed rationale is not automatically the underlying chain.
+- **CoT faithfulness (needs a visible chain, as in open models or inside a lab)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? There are two tests. Change the recorded reasoning, and check whether the answer changes with it. Or ask the same question once without and once with a hint. Take only the cases where the model switched to the hinted answer, and check whether the reasoning says that it used the hint. Anthropic used the second test: [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-say-think). A displayed rationale is not automatically the underlying chain.
 - **CoT monitorability — a *lab-evaluated safety property* reported in system cards.** These figures describe controlled access, not a promise that application developers receive raw CoT:
   - OpenAI reports a deception monitor over internal reasoning traces (precision 81%, recall 84%); it flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)).
   - DeepMind's Gemini 3 Pro FSF report graded **99.98%** of sampled reasoning transcripts as comprehensible, using metrics from Emmons et al. 2025 ([FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)).
@@ -2246,11 +2246,11 @@ Every method in this module shows up, industrialized, in how Anthropic evaluated
 │  ~1,450 seed scenarios (largely hand-written)                        │
 │        │                                                             │
 │        ▼                                                             │
-│  ~2,900 INVESTIGATION SESSIONS per model under study                │
+│  ~2,900 INVESTIGATION SESSIONS per model under study                 │
 │        │                                                             │
 │        ▼                                                             │
-│  INVESTIGATOR agents          ──probe──▶   SUBJECT (model under     │
-│  • helpful-only Opus 4.8                    study, e.g. Mythos 5)   │
+│  INVESTIGATOR agents          ──probe──▶   SUBJECT (model under      │
+│  • helpful-only Opus 4.8                    study, e.g. Mythos 5)    │
 │    (strong at eliciting misuse)                                      │
 │  • Mythos 5 itself                                                   │
 │    (strong at simulating ordinary use)                               │
@@ -2259,12 +2259,13 @@ Every method in this module shows up, industrialized, in how Anthropic evaluated
 │  sessions seeded with internal codebases                             │
 │        │                                                             │
 │        ▼                                                             │
-│  JUDGE (Mythos Preview) scores every transcript on a FIXED          │
-│  set of several-dozen behavioral dimensions, applied to ALL         │
-│  transcripts regardless of subject (lower = better)                 │
+│  JUDGE (Mythos Preview) scores every transcript on a FIXED           │
+│  set of several-dozen behavioral dimensions, applied to ALL          │
+│  transcripts regardless of subject (lower = better)                  │
 │        │                                                             │
 │        ▼                                                             │
-│  People read hundreds or thousands of the transcripts                │
+│  People read hundreds or thousands of transcripts in the whole       │
+│  alignment assessment, sampled in several ways (card §6.1.1)         │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘
 ```

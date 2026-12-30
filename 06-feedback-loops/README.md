@@ -466,44 +466,44 @@ class ABTestFeedbackCollector:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                    FEEDBACK PROCESSING PIPELINE                              │
+│                    FEEDBACK PROCESSING PIPELINE                             │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Raw Feedback Stream                                                         │
-│       │                                                                      │
-│       ▼                                                                      │
+│                                                                             │
+│  Raw Feedback Stream                                                        │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  1. INGESTION & VALIDATION                                          │    │
 │  │  - Schema validation                                                │    │
 │  │  - Spam/abuse detection                                             │    │
 │  │  - Deduplication                                                    │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  2. ENRICHMENT                                                      │    │
 │  │  - Add user context (history, expertise)                            │    │
 │  │  - Add request context (model, prompt)                              │    │
 │  │  - Compute implicit signals                                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  3. CLASSIFICATION                                                  │    │
 │  │  - Categorize feedback type                                         │    │
 │  │  - Identify failure modes                                           │    │
 │  │  - Detect patterns                                                  │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  4. AGGREGATION                                                     │    │
 │  │  - Time-based aggregation                                           │    │
 │  │  - Category aggregation                                             │    │
 │  │  - Trend detection                                                  │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  5. ROUTING                                                         │    │
 │  │  - Urgent issues → Immediate alert                                  │    │
@@ -511,7 +511,7 @@ class ABTestFeedbackCollector:
 │  │  - Corrections → Human review queue (candidate, not gold)           │    │
 │  │  - Trends → Dashboard/Reports                                       │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -805,55 +805,55 @@ Active learning uses model uncertainty and feedback patterns to intelligently se
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                        ACTIVE LEARNING LOOP                                  │
+│                        ACTIVE LEARNING LOOP                                 │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │                    ┌─────────────────────────────┐                          │
 │                    │     Unlabeled Data Pool     │                          │
 │                    │   (Production Traffic)      │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Selection Strategy       │                          │
-│                    │  ┌─────────────────────┐   │                          │
-│                    │  │ • Uncertainty       │   │                          │
-│                    │  │ • Diversity         │   │                          │
-│                    │  │ • Expected Impact   │   │                          │
-│                    │  │ • Error Patterns    │   │                          │
-│                    │  └─────────────────────┘   │                          │
+│                    │  ┌─────────────────────┐    │                          │
+│                    │  │ • Uncertainty       │    │                          │
+│                    │  │ • Diversity         │    │                          │
+│                    │  │ • Expected Impact   │    │                          │
+│                    │  │ • Error Patterns    │    │                          │
+│                    │  └─────────────────────┘    │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Selected Samples         │                          │
 │                    │    for Labeling             │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
+│                                   │                                         │
 │              ┌────────────────────┴────────────────────┐                    │
 │              ▼                                         ▼                    │
-│  ┌─────────────────────┐                 ┌─────────────────────┐           │
-│  │   Human Labeling    │                 │   LLM Labeling      │           │
-│  │   (High Value)      │                 │   (Bootstrapping)   │           │
-│  └──────────┬──────────┘                 └──────────┬──────────┘           │
+│  ┌─────────────────────┐                 ┌─────────────────────┐            │
+│  │   Human Labeling    │                 │   LLM Labeling      │            │
+│  │   (High Value)      │                 │   (Bootstrapping)   │            │
+│  └──────────┬──────────┘                 └──────────┬──────────┘            │
 │             │                                       ▼                       │
-│             │                            ┌─────────────────────┐           │
-│             │                            │ Human Verification  │           │
-│             │                            └──────────┬──────────┘           │
+│             │                            ┌─────────────────────┐            │
+│             │                            │ Human Verification  │            │
+│             │                            └──────────┬──────────┘            │
 │             │                                       │                       │
 │             └───────────────────┬───────────────────┘                       │
-│                                 │                                            │
-│                                 ▼                                            │
+│                                 │                                           │
+│                                 ▼                                           │
 │                    ┌─────────────────────────────┐                          │
 │                    │ Update Eval Set OR Training │                          │
 │                    │ Data (never the same case)  │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Retrain/Update Model     │                          │
 │                    └─────────────────────────────┘                          │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1224,7 +1224,7 @@ How big is the error? We calculated it for the release gate of Module 07 (§7.4.
 | 0.95 | 1% to 3% |
 | 1 | less than 1% |
 
-The higher number in a row is for versions that seldom change their answer from run to run. (We assume that each case has a difficulty for each version, with a normal distribution. Every run adds chance to it, with a standard deviation of 0.25 or 0.5 of the one of the difficulty. The correlation in the table is the one between the two difficulties. The correlation of the pass/fail results on a random sample is lower: in the row 0.9, it is only about 0.4 to 0.6. So do not look up a number that you calculated from results.) In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Use a separate random sample instead.
+The higher number in a row is for versions that seldom change their answer from run to run. (We assume that each case has a difficulty for each version, with a normal distribution. Every run adds chance to it, with a standard deviation 0.25 or 0.5 times that of the difficulty. The correlation in the table is the one between the two difficulties. The correlation of the pass/fail results on a random sample is lower: in the row 0.9, it is only about 0.4 to 0.6. So do not look up a number that you calculated from results.) In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Use a separate random sample instead.
 
 **Repaired failures.** They work against the new version. Suppose that your live version was released because it passed the known failures. The next version was not chosen in this way, so on these cases it looks worse than it is. In our simulation, one case in five was such a repaired failure. A next version that was as good as the live one passed the release gate of Module 07 in 27% to 75% of the runs, instead of 91% to 98%.
 
@@ -1623,7 +1623,7 @@ FROM   scored;
 
 #### Example 3 — Trace → dataset promotion (LangSmith API)
 
-When a trace is human-labeled “bad” in your review tool, push it into the regression dataset so CI tests it next time. `redact_pii` stands for your own redaction step. It must raise when it fails, so that an unredacted row is never promoted. The code uses the call names of the Python SDK 0.18.3 (Dec 23, 2026). `read_run` still works there, but it is deprecated and will be removed after Feb 15, 2027. A self-hosted LangSmith needs v0.16 or later for `runs.retrieve`. We read the SDK source and did not call a live server.
+When a trace is human-labeled “bad” in your review tool, push it into the regression dataset so CI tests it next time. `redact_pii` stands for your own redaction step. It must raise when it fails, so that an unredacted row is never promoted. The code uses the call names of the Python SDK 0.18.3 (Dec 23, 2026). `read_run` still works there, but it is deprecated and will be removed after Feb 15, 2027. A self-hosted LangSmith needs v0.16 or later for `runs.retrieve_v2`. We read the SDK source and did not call a live server.
 
 ```python
 from langsmith import Client
@@ -1632,7 +1632,7 @@ ls = Client()
 DATASET = "support-bot-regressions"
 
 async def promote(trace_id: str, project_id: str, human_label: dict):
-    run = await ls.runs.retrieve(trace_id, project_id=project_id, selects=["ID", "INPUTS"])
+    run = await ls.runs.retrieve_v2(trace_id, project_id=project_id, selects=["ID", "INPUTS"])
     ls.create_example(
         inputs={"question": redact_pii(run.inputs["question"])},
         reference_outputs={"expected": redact_pii(human_label["corrected_answer"])},

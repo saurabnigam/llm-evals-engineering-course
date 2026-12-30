@@ -175,7 +175,7 @@ The course now has 472 tests in three files. They run the code taken from the Ma
 
 On December 28, the pages of OpenAI, METR and Epoch AI and Anthropic's system cards could be opened for the first time in this update. We compared 468 statements of the course with them. 164 had a problem: they were wrong, imprecise, out of date or not in the source, or the link was broken.
 
-On December 29, we checked three things that this first check had missed. 23 of the 164 corrections were not complete. 120 of 372 statements about the 62 older papers did not match the paper. And 57 of 341 statements that name a source, but have no link, did not match it. Most of these errors were small. They are corrected.
+On December 29, we checked three things that this first check had missed. 23 of the 164 corrections were not complete. 120 of 372 statements about the 62 older papers did not match the paper. And 89 of 694 statements that name a source, but have no link, did not match it. Most of these errors were small. They are corrected.
 
 **Not covered in this update:** Many sites could still not be opened, among them Hugging Face, LangChain, Langfuse, Google, Artificial Analysis, Scale and Terminal-Bench. Facts that rest on them date from November 11 or earlier. We read the newest Claude system cards only in part. No example called a paid model. Many ran with stand-ins in the tests, and the others were only checked for syntax and imports. The GitHub workflows in Modules 07 and 08 never ran on GitHub, so try them on a test branch first. Claude did the audit, the corrections and the reviews of this edition, so they are not an independent review. Nobody read the corrections of the last review round again. [COURSE_AUDIT.md](./COURSE_AUDIT.md) lists the most serious errors that our own reviews found in this edition.
 
@@ -188,7 +188,7 @@ section and one currency sweep.
 - **[Module 05 §5.6c.7](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (economics)**: Claude Haiku 5.5 at $0.10 / $0.50 per MTok makes the screening tier 2.5% of the arbiter's cost, down from 20%. The re-priced cascade table (naive Opus 5.5 $140.00 → cascade + caching + batch $9.38 for 10,000 judge calls) shows that the escalation rate, not the screen, is now the lever. Four caveats come with it: thinking on by default, a tokenizer that counts about 30% more tokens, a price step above 100,000 prompt tokens, and billed refusals.
 - **[Module 15](./15-opus5-eval-techniques/) (API changes)**: Sonnet 5.5 (Sept 28), Haiku 5.5 (Oct 7) and Fable 5.2 (Nov 9) added to the model table, with the changes that break a harness: Sonnet 5.5 rejects `thinking: disabled`; Fable 5.2 applies the thinking-block history check to every account; API version `2026-10-21` rejects sampling parameters on every model.
 - **[Module 03](./03-pipeline-architecture/) (tooling)**: Inspect's adaptive connection limits and early-stopping hook; judge defaults that changed under their users (LangSmith, `verifiers`), which is why the judge model must be pinned; Harbor's failure classification; the Langfuse Nov 16 cutover; the shutdown of OpenAI's hosted Evals platform on Nov 30; METR's Hawk and UK AISI's Transect as new rows; and the OpenTelemetry GenAI conventions' status (still Development, moved to their own repository).
-- **[Module 12](./12-eval-training-separation/) (rulers that changed)**: Terminal-Bench 4.1 changed its verifiers, the Artificial Analysis index is at v5.0.1, and the Epoch Capabilities Index moved to a Bayesian model.
+- **[Module 12](./12-eval-training-separation/) (rulers that changed)**: Terminal-Bench 4.1 changed its verifiers, the Artificial Analysis index was at v5.0.1 (v5.1 by December 18), and the Epoch Capabilities Index moved to a Bayesian model.
 - **[Module 02](./02-evaluation-methods/) (judge and agent findings)**: Arena's measurement of judge self-preference, strict success versus goal attainment for agents (BizAgentBench), and scoring agent behaviour alongside team outcomes.
 
 **Not covered in this update:** the Sonnet 5.5, Haiku 5.5 and Fable 5.2 system cards were not read (Case Studies in Module 08 and the alignment material in Modules 10, 11 and 13 are unchanged), and Modules 00, 01, 04, 06–11, 13, 14 and 16 received no content review beyond two one-line status corrections (in Modules 06 and 09).
@@ -198,12 +198,12 @@ section and one currency sweep.
 This is a delta on top of the September 2026 edition below, centered on
 Claude Opus 5.5 (released Sept 22, 2026):
 
-- **[Module 15](./15-opus5-eval-techniques/) (the core harness update)**: adds Claude Opus 5.5 (`claude-opus-5-5`, $4/$20, cache reads at 0.05×) as Anthropic's recommended default model (adopting it as your judge still requires re-running judge calibration), with Opus 5 now listed as legacy (still Active) — the four breaking API changes (thinking cannot be disabled, forced `tool_choice` rejected, thinking-block binding, `computer_20251124` retired), the default-effort change from `high` to `medium`, the new `bio`/`reasoning_extraction` refusal categories, and a worked example showing that swapping the judge model silently re-baselines the effort setting too.
+- **[Module 15](./15-opus5-eval-techniques/) (the core harness update)**: adds Claude Opus 5.5 (`claude-opus-5-5`, $4/$20, cache reads at 0.05×) as Anthropic's recommended default model (adopting it as your judge still requires re-running judge calibration), with Opus 5 now listed as legacy (still Active) — the four breaking API changes (thinking cannot be disabled, forced `tool_choice` rejected, thinking-block binding, `computer_20251124` rejected on the Claude API and Google Cloud), the default-effort change from `high` to `medium`, the new `bio`/`reasoning_extraction` refusal categories, and a worked example showing that swapping the judge model silently re-baselines the effort setting too.
 - **[Module 05](./05-scaling/) (pricing)**: Opus 5.5 pricing ($4/$20 input/output, cache read $0.20 = 0.05×, fast mode $8/$40), GPT-6 Sol/Luna pricing, and a worked arithmetic example pricing the same judge call on Opus 5 vs. Opus 5.5, uncached and with a cached rubric prefix.
 - **[Module 08](./08-case-studies/) (new Case Study 11)**: "Diffing Two System Cards — How Claude Opus 5.5 Was Evaluated" teaches reading a point-release card by diffing it against its predecessor — score deltas, changed test sets and harnesses, the risk vocabulary, and the card's own disclosure-review practice (corrected in December 2026).
 - **[Module 10](./10-advanced-topics/) (alignment and elicitation)**: the Opus 5.5 card's three verbatim regressions, two new unsafeguarded propensity evals (with the evaluation-awareness confound explained), the Gray Swan indirect-prompt-injection improvement, the 991-transcript sandbagging check, and the decision to run chemical and biological tests only on release candidates.
 - **[Module 12](./12-eval-training-separation/) & [Module 16](./16-frontier-architectures-and-research-thinking/) (benchmark and index lessons)**: benchmark names are not stable identifiers (FrontierBench v0.1 and Terminal-Bench 4.0 have different tasks), the AECI basket refit that moves prior models' scores, and which leaderboards still had no independent Opus 5.5 entry as of Sept 23.
-- **[Module 11](./11-how-frontier-models-are-trained/) & [Module 13](./13-advancing-ai-research/) (training and the FCF)**: how the Opus 5.5 card names risk tiers (CB-1, CB-2 and autonomy threat models), new training-time monitoring findings, and the "Claude reviews the card" disclosure example.
+- **[Module 11](./11-how-frontier-models-are-trained/) & [Module 13](./13-advancing-ai-research/) (training and the FCF)**: how the Opus 5.5 card names risk tiers (CB-1, CB-2 and autonomy threat models), new training-time monitoring findings, and the example of a Claude model that reviewed a draft of the card's alignment section.
 - **[Module 00](./00-prerequisites/), [Module 02](./02-evaluation-methods/), [Module 09](./09-langchain-examples/) & [Module 14](./14-loop-engineering/) (sweep)**: model-id and pricing currency, a third 2026 judge-validation finding, the Fable 5.1/Opus 5.5 forced-tool-call note, and a caution that migrating a loop to Opus 5.5 without pinning effort changes cost per attempt and marginal yield together.
 
 ## What's New in the September 2026 Edition
@@ -213,12 +213,12 @@ This revision tracks the Claude Fable 5.1 / GPT-6 Astra release wave
 response, and new eval-science on judge validity and chain-of-thought
 monitorability:
 
-- **[Module 05](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (pricing and API changes)**: Module 05 adds Claude Fable 5.1 pricing (`claude-fable-5-1`, $10/$50, with cache reads at a 0.025× rate instead of the standard 0.1×) and confirms Sonnet 5's $2/$10 pricing is now permanent — the scheduled Sept 1 increase to $3/$15 was cancelled. Module 15 covers five API changes that break existing harnesses: Fable 5.1/Mythos 5.1 reject forced tool calls (`tool_choice: "any"`/`"tool"` now return HTTP 400 — migrate to strict tool use or structured outputs), per-message `effort` (beta), stricter thinking-block replay rules on newer accounts, Messages API compaction (beta), and the now-GA computer/browser toolsets.
-- **[Module 08](./08-case-studies/) (Case Study 7 addendum)**: a new "what a point release re-evaluates" addendum covers the Fable 5.1 / Mythos 5.1 system card — which safety thresholds were re-confirmed versus newly assessed-but-not-triggered, who tested the model, and a checklist for reading a point-release card.
+- **[Module 05](./05-scaling/) & [Module 15](./15-opus5-eval-techniques/) (pricing and API changes)**: Module 05 adds Claude Fable 5.1 pricing (`claude-fable-5-1`, $10/$50, with cache reads at a 0.025× rate instead of the standard 0.1×) and confirms Sonnet 5's $2/$10 pricing is now permanent — the scheduled Sept 1 increase to $3/$15 was cancelled. Module 15 covers five API changes. Two of them can break a harness: Fable 5.1/Mythos 5.1 reject forced tool calls (`tool_choice: "any"`/`"tool"` now return HTTP 400 — migrate to strict tool use or structured outputs), and newer accounts get stricter thinking-block replay rules. The other three are new options: per-message `effort` (beta), Messages API compaction on demand (beta), and the now-GA computer/browser toolsets.
+- **[Module 08](./08-case-studies/) (Case Study 7 addendum)**: a new "what a point release re-evaluates" addendum covers the Fable 5.1 / Mythos 5.1 system card — which safety thresholds the model crosses and which it still does not cross, who tested the model, and a checklist for reading a point-release card.
 - **[Module 10](./10-advanced-topics/) (alignment evals and evaluators)**: adds GPT-6 Astra as the first model that OpenAI rates Critical for cybersecurity, the UK AISI external evaluation of Astra's monitorability, and updates to the red-team and third-party evaluator tables (Meridian Labs' Petri 3.0, CAISI, UK AISI).
-- **[Module 11](./11-how-frontier-models-are-trained/) (training pipeline)**: covers why OpenAI slowed its training in August 2026 (it paused some RL training for two weeks, and held back its largest planned RL run until August 28), DeepMind's Frontier Safety Framework v3.1, and CAISI's independent evaluation of DeepSeek V4 Pro as a self-report-vs-independent-measurement case study.
+- **[Module 11](./11-how-frontier-models-are-trained/) (training pipeline)**: covers why OpenAI slowed its training in July and August 2026 (it paused some RL training for two weeks, and held back its largest planned RL run until August 28), DeepMind's Frontier Safety Framework v3.1, and CAISI's independent evaluation of DeepSeek V4 Pro as a self-report-vs-independent-measurement case study.
 - **[Module 12](./12-eval-training-separation/) (saturation and leaderboard integrity)**: a September 2026 saturation ledger (Terminal-Bench 3.0, FrontierMath Erdős, ARC-AGI-3, GPQA Diamond dropped from the Artificial Analysis index) plus a new section on the Artificial Analysis index's v4.2/v4.3 overhaul after it and Epoch's ECI ranked GPT-6 Astra very differently.
-- **[Module 13](./13-advancing-ai-research/) (research frontier)**: Anthropic's RSP v3.4, Petri's donation to Meridian Labs, and a 12-paper "Autumn 2026" reading list on eval-awareness, sandbagging, and chain-of-thought monitor reliability.
+- **[Module 13](./13-advancing-ai-research/) (research frontier)**: Anthropic's RSP v3.4, Petri's donation to Meridian Labs, and a 12-item "Autumn 2026" reading list on eval-awareness, chain-of-thought monitoring, and the reliability of judges and agents.
 - **[Module 16](./16-frontier-architectures-and-research-thinking/) (reading the frontier)**: a new GPT-6 Astra reading case, and "Reading Benchmark Claims Without Being Had" extended from four questions to seven — run-to-run noise, saturation vs. instrument ceilings, and self-reported vs. independent measurement.
 - **[Module 02](./02-evaluation-methods/) (judge and agent-eval science)**: two 2026 findings that change how you validate a judge (rubric-artifact leakage; reliability is not validity), plus Senior SWE-Bench's layered grading, MemoryArena, and Agents' Last Exam as agent-eval references.
 - **[Module 03](./03-pipeline-architecture/), [Module 06](./06-feedback-loops/), [Module 07](./07-cicd-integration/) & [Module 09](./09-langchain-examples/) (tooling sweep)**: the shutdown of OpenAI's hosted Evals platform (Nov 30, 2026), Google's Agent + Model Evaluations GA, Langfuse's stable evaluator API, Arize Phoenix's session-level PII evaluator, and Claude Code's `claude plugin eval` are threaded through the pipeline, feedback-loop, CI/CD, and LangChain-example modules, each of which also flags the Fable 5.1 forced-tool-call break where it applies to an existing example.
@@ -623,7 +623,7 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - [Anthropic FMTI Transparency Report (December 2025)](https://crfm.stanford.edu/fmti/December-2025/company-reports/Anthropic_FinalReport_FMTI2025.html)
 
 ### Frontier model evaluation (2025–2026)
-- [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) — Anthropic (Jan 2026); the de-facto agent-evals playbook (task/trial/transcript/outcome, pass@k vs pass^k)
+- [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) — Anthropic's guide to agent evals (Jan 2026): task, trial, transcript and outcome; pass@k and pass^k
 - [GDPval](https://openai.com/index/gdpval/) and [HealthBench](https://cdn.openai.com/pdf/bd7a39d5-9e9f-47b3-903c-8b847ca650c7/healthbench_paper.pdf) — OpenAI; rubric-based and economically-grounded evals
 - [METR time horizons](https://metr.org/time-horizons/) — the task-length metric used for autonomy assessment. METR no longer updates this page. Its newest numbers are in the [update of November 20, 2026](https://metr.org/blog/2026-11-20-q4-2026-capability-update/)
 - [Petri: open-source automated auditing](https://www.anthropic.com/research/petri-open-source-auditing) (now maintained by Meridian Labs) and [Inspect AI / ControlArena](https://inspect.aisi.org.uk/) — UK AISI
@@ -1207,47 +1207,47 @@ Evaluate: Each step AND end-to-end quality
 ## 0.6 The Eval Engineering Workflow
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────┐
 │                    EVAL ENGINEERING WORKFLOW                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
 │  1. DEFINE SUCCESS                                                           │
-│     └── What does "good" look like for your use case?                       │
+│     └── What does "good" look like for your use case?                        │
 │         - Accuracy thresholds                                                │
 │         - Safety requirements                                                │
 │         - User satisfaction targets                                          │
 │                                                                              │
 │  2. BUILD TEST DATASET                                                       │
-│     └── Collect/generate representative examples                            │
+│     └── Collect/generate representative examples                             │
 │         - Happy paths                                                        │
 │         - Edge cases                                                         │
 │         - Adversarial inputs                                                 │
 │                                                                              │
 │  3. IMPLEMENT EVALUATORS                                                     │
-│     └── How will you measure quality?                                       │
-│         - Rule-based (fast, cheap)                                          │
-│         - LLM-based (nuanced, expensive)                                    │
-│         - Human (gold standard, slow)                                       │
+│     └── How will you measure quality?                                        │
+│         - Rule-based (fast, cheap)                                           │
+│         - LLM-based (nuanced, expensive)                                     │
+│         - Human (gold standard, slow)                                        │
 │                                                                              │
 │  4. RUN & ANALYZE                                                            │
-│     └── Execute evals, understand failures                                  │
+│     └── Execute evals, understand failures                                   │
 │         - Aggregate scores                                                   │
 │         - Identify failure patterns                                          │
 │         - Compare to baselines                                               │
 │                                                                              │
 │  5. INTEGRATE INTO CI/CD                                                     │
-│     └── Automate quality gates                                              │
+│     └── Automate quality gates                                               │
 │         - Run on every change                                                │
 │         - Block regressions                                                  │
 │         - Alert on issues                                                    │
 │                                                                              │
 │  6. ITERATE                                                                  │
-│     └── Continuously improve                                                │
+│     └── Continuously improve                                                 │
 │         - Add production failures as regression tests                        │
 │         - Refine evaluators                                                  │
 │         - Update thresholds                                                  │
 │                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -2504,47 +2504,47 @@ print(f"Score: {results['score']}")  # 1.0
 ### The Core Pattern
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    LLM-AS-JUDGE PATTERN                          │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
+┌────────────────────────────────────────────────────────────────┐
+│                    LLM-AS-JUDGE PATTERN                        │
+├────────────────────────────────────────────────────────────────┤
+│                                                                │
 │   ┌──────────┐     ┌──────────┐     ┌──────────┐               │
 │   │  Input   │     │  Model   │     │  Output  │               │
 │   │  Query   │────▶│  Under   │────▶│  to      │               │
 │   │          │     │  Test    │     │  Evaluate│               │
 │   └──────────┘     └──────────┘     └──────────┘               │
-│        │                                  │                      │
-│        │                                  │                      │
-│        ▼                                  ▼                      │
-│   ┌─────────────────────────────────────────────────┐           │
-│   │              JUDGE PROMPT                        │           │
-│   │  ┌─────────────────────────────────────────┐   │           │
-│   │  │ You are an expert evaluator. Rate the   │   │           │
-│   │  │ following response on a scale of 1-5:   │   │           │
-│   │  │                                         │   │           │
-│   │  │ Question: {input_query}                 │   │           │
-│   │  │ Response: {model_output}                │   │           │
-│   │  │ Reference: {ground_truth} (optional)    │   │           │
-│   │  │                                         │   │           │
-│   │  │ Criteria:                               │   │           │
-│   │  │ - Accuracy                              │   │           │
-│   │  │ - Helpfulness                           │   │           │
-│   │  │ - Clarity                               │   │           │
-│   │  └─────────────────────────────────────────┘   │           │
-│   └─────────────────────────────────────────────────┘           │
-│                          │                                       │
-│                          ▼                                       │
-│   ┌──────────────────────────────────────────────┐              │
-│   │ Judge LLM (pinned and calibrated)            │              │
-│   └──────────────────────────────────────────────┘              │
-│                          │                                       │
-│                          ▼                                       │
-│   ┌──────────────────────────────────────────────┐              │
-│   │ Score: 4/5                                   │              │
-│   │ Reasoning: "The response accurately..."     │              │
-│   └──────────────────────────────────────────────┘              │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
+│        │                                  │                    │
+│        │                                  │                    │
+│        ▼                                  ▼                    │
+│   ┌─────────────────────────────────────────────────┐          │
+│   │              JUDGE PROMPT                       │          │
+│   │  ┌─────────────────────────────────────────┐    │          │
+│   │  │ You are an expert evaluator. Rate the   │    │          │
+│   │  │ following response on a scale of 1-5:   │    │          │
+│   │  │                                         │    │          │
+│   │  │ Question: {input_query}                 │    │          │
+│   │  │ Response: {model_output}                │    │          │
+│   │  │ Reference: {ground_truth} (optional)    │    │          │
+│   │  │                                         │    │          │
+│   │  │ Criteria:                               │    │          │
+│   │  │ - Accuracy                              │    │          │
+│   │  │ - Helpfulness                           │    │          │
+│   │  │ - Clarity                               │    │          │
+│   │  └─────────────────────────────────────────┘    │          │
+│   └─────────────────────────────────────────────────┘          │
+│                          │                                     │
+│                          ▼                                     │
+│   ┌──────────────────────────────────────────────┐             │
+│   │ Judge LLM (pinned and calibrated)            │             │
+│   └──────────────────────────────────────────────┘             │
+│                          │                                     │
+│                          ▼                                     │
+│   ┌──────────────────────────────────────────────┐             │
+│   │ Score: 4/5                                   │             │
+│   │ Reasoning: "The response accurately..."      │             │
+│   └──────────────────────────────────────────────┘             │
+│                                                                │
+└────────────────────────────────────────────────────────────────┘
 ```
 
 > ### ⚠️ The diagram above is the pattern you will meet everywhere — and it has three defects
@@ -3061,13 +3061,13 @@ def grade(conversation: str, response: str) -> dict:
     return {"score": score, "coverage": coverage, "criteria": results}
 ```
 
-Design rules, straight from Anthropic's agent-evals playbook ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), Jan 2026):
+Three design rules from Anthropic's guide ([Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents), Jan 2026). The reasons in 1 and 3 are ours:
 
-1. **One isolated judge call per rubric dimension** — omnibus judges blur criteria together.
-2. **Give the judge an "Unknown" escape hatch** — forced binary verdicts manufacture noise.
-3. **Calibrate frequently against expert human judgment** — rubric scores drift from expert intent (see 2.3.6).
+1. **Grade each dimension of the rubric with its own judge call.** One call for all dimensions mixes the criteria.
+2. **Let the judge answer "Unknown"** when it does not have enough information. The guide advises this "to avoid hallucinations".
+3. **Calibrate often against the judgment of human experts.** Rubric scores can drift from what the experts mean (see 2.3.6).
 
-Research in 2026 tries to write these rubrics automatically: with medical sources ([arXiv 2601.15161](https://arxiv.org/abs/2601.15161)), or with the rubrics of similar questions as examples ([RubricRAG, arXiv 2603.20882](https://arxiv.org/abs/2603.20882)). This does not replace experts yet: without such help, LLMs wrote rubrics that are "poorly aligned with human-authored ones" (RubricRAG). It is also hard to judge a single line of a rubric. On the hard part of [RubricEval](https://arxiv.org/abs/2603.25133), GPT-4o reached a balanced accuracy of 56%, where 50% is guessing, and o3 reached 85%.
+Research in 2026 tries to write these rubrics automatically: with medical sources ([arXiv 2601.15161](https://arxiv.org/abs/2601.15161)), or with the rubrics of similar questions as examples ([RubricRAG, arXiv 2603.20882](https://arxiv.org/abs/2603.20882)). This does not replace experts yet. With medical sources, the automatic rubrics covered only about half of what the physicians' rubrics on HealthBench ask for. RubricRAG takes its examples from rubrics that people wrote. Without examples, LLMs wrote rubrics that are "poorly aligned with human-authored ones". It is also hard to judge a single line of a rubric. On the hard part of [RubricEval](https://arxiv.org/abs/2603.25133), GPT-4o reached a balanced accuracy of 56%, where 50% is guessing, and o3 reached 85%.
 
 ### 2.3.5 Reasoning-Model Judges
 
@@ -3975,7 +3975,7 @@ EDD was formalized academically as a process model in [Evaluation-Driven Develop
 
 ### 2.7.4 RAG-Specific Evaluation (RAGAS metric set)
 
-For Retrieval-Augmented Generation systems, evaluate the retriever and the generator separately, then end-to-end. The de-facto open-source library is [RAGAS](https://docs.ragas.io/).
+For Retrieval-Augmented Generation systems, evaluate the retriever and the generator separately, then end-to-end. A common open-source library is [RAGAS](https://docs.ragas.io/).
 
 | Component | Metric | What it measures |
 |-----------|--------|------------------|
@@ -4088,7 +4088,7 @@ The new version answers more of the answerable questions right (84% against 79%)
 
 Single-turn eval is insufficient for tool-using agents. Score the outcome and any genuine product constraints on the observable trajectory—for example, forbidden tools, approval boundaries, or destructive actions. Avoid rewarding one preferred path when multiple safe paths solve the task.
 
-**The canonical vocabulary** — standardized by Anthropic's [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) and now used across the industry:
+**The vocabulary of this course** follows Anthropic's guide [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026):
 
 | Term | Meaning |
 |------|---------|
@@ -4097,11 +4097,11 @@ Single-turn eval is insufficient for tool-using agents. Score the outcome and an
 | **Transcript / trajectory** | Observable record of messages, tool calls, environment events, and available reasoning summaries |
 | **Outcome** | The actual end-state of the environment — *not* what the agent claims it did |
 
-Three practice rules from the same playbook:
+Three practice rules from the same guide:
 
-1. **Grade outcomes, not paths.** "Grade what the agent produced, not the path it took" — brittle step-sequence checks fail valid alternative solutions. Trajectory inspection is for *diagnosis*, outcome is for *the score*.
+1. **Grade outcomes, not paths.** The guide says that "it's often better to grade what the agent produced, not the path it took". A check for one fixed order of steps fails valid solutions that take another way. Our own rule: the outcome gives *the score*. The trajectory is for *diagnosis* and for the constraints named above.
 2. **Grader hierarchy:** deterministic/code graders where possible → LLM graders where necessary → humans judiciously (calibration and gold standards).
-3. **Read the transcripts. Manual review is non-negotiable.** An internal Anthropic run scored Opus 4.5 at 42% on a benchmark until *harness* bugs were fixed — then 95%, same model. If you never read trajectories, you can't tell a model failure from an eval failure.
+3. **Read the transcripts.** Anthropic does not take a score "at face value until someone digs into the details of the eval and reads some transcripts". Opus 4.5 first scored 42% on CORE-Bench. The grading was too rigid, task descriptions were ambiguous, and some tasks could not be reproduced exactly. With these faults repaired and a less constrained scaffold, the same model scored 95%. If you never read trajectories, you can't tell a model failure from an eval failure.
 
 **Nov and Dec 2026 additions on scoring agents:**
 
@@ -4149,7 +4149,7 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 - [SWE-Bench Verified](https://www.swebench.com/) — real GitHub issues, repo-level coding agents. Saturated at the top (Fable 5: 95.0; Mythos 5: 95.5 — [llm-stats](https://llm-stats.com/benchmarks/swe-bench-verified)); now a regression test, not a discriminator. The intended successor is [SWE-bench Pro](https://scale.com/blog/swe-bench-pro) (1,865 long-horizon multi-file tasks with a never-released private commercial split). It has defects of its own: OpenAI estimates that about 30% of the tasks are broken, after an audit of the 731 public ones, and no longer recommends it ([July 8, 2026](https://openai.com/index/separating-signal-from-noise-coding-evaluations/)). Epoch AI rates both benchmarks Flawed. On December 21, 2026, Anthropic stopped using SWE-bench "due to benchmark contamination and memorization issues" ([Opus 5.6 card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) §8.1). Read the published audits before you rank agents with any benchmark in this list (Module 12 §12.3c).
 - [Terminal-Bench](https://www.tbench.ai/) — end-to-end terminal tasks, each in an isolated Docker container. Version 2.0 had 89 human-verified tasks; vendors quoted version 4.1 in December 2026. State the version, because scores from different versions are not comparable. The official harness is [Harbor](https://harborframework.com/docs/running-tbench), which can run Claude Code, Codex CLI, OpenHands, and Mini-SWE-Agent agents.
 - [GAIA](https://huggingface.co/spaces/gaia-benchmark/leaderboard) — general assistant tasks across web/file/multimodal
-- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues: 115 retail, 50 airline and 114 telecom. Only telecom has **dual control** (the simulated user also changes the shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so Sierra shifted to [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents.
+- [τ²-bench](https://github.com/sierra-research/tau2-bench) — successor to τ-Bench: 279 multi-turn dialogues: 115 retail, 50 airline and 114 telecom. Only telecom has **dual control** (the simulated user also changes the shared state via tools); success = task completion + policy adherence + database state match. It inherits the pass^k metric from τ-Bench. Text domains are near-saturated (Sonnet 4.6: Retail 91.7 / Telecom 97.9 per its [system card](https://www-cdn.anthropic.com/78073f739564e986ff3e28522761a7a0b4484f84.pdf)), so they hardly separate the best models any more. Newer tests from Sierra are [τ-voice](https://sierra.ai/blog/tau-voice-benchmarking-real-time-voice-agents-on-real-world-tasks) for full-duplex voice agents, and τ³-Banking, where the best of six models had 33.4% in July 2026 ([Kimi K3 report](https://arxiv.org/abs/2607.24653), Table 2).
 - [WebArena](https://webarena.dev/) and [OSWorld](https://os-world.github.io/) — browser/desktop interaction. Note: computer-use agents crossed the OSWorld-Verified human baseline (~72%) in early 2026 ([coverage](https://coasty.ai/blog/osworld-benchmark-results-2026-computer-use-ranked)).
 - [Cybench](https://cybench.github.io/) — cybersecurity CTF agents. Historically important, but the Fable 5 card does not run it, because it is "largely 'saturated': it no longer captures changes in model capabilities" ([§3.1.2](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). That card uses two published benchmarks, ExploitBench and CyberGym, and Anthropic's own tests on OSS-Fuzz and Firefox 147.
 - [SHADE-Arena](https://arxiv.org/abs/2506.15740) — a dataset that tests two things: can an agent do a hidden side task, and does a monitor notice it? Used in the Fable 5 card's covert-capability evals (§6.5.4). A stronger attacker makes a monitor look worse: with a [modular red-team scaffold](https://alignment.anthropic.com/2025/strengthening-red-teams/), the share of attackers that the monitor caught in time fell from 0.87 to 0.41 (Nov 2025).
@@ -4157,7 +4157,7 @@ Use pass@k for "one success matters" tools (research, brainstorming); pass^k for
 - **MemoryArena** ([memoryarena.github.io](https://memoryarena.github.io/); ICML 2026 per secondary reports — venue not stated on the project page) — a multi-session agent gym where later tasks depend on earlier decisions across days/weeks. Headline finding: agents that saturate single-session, LoCoMo-style memory benchmarks perform poorly here — a single-session memory score does not predict multi-session competence.
 - **Agents' Last Exam (ALE)** ([agents-last-exam.org](https://agents-last-exam.org/)) — an eval with long professional tasks: 1,490 of them, 150 public. Uses **rolling evaluation**: fresh public subsets periodically replace retired tasks while private tasks rotate in (the paper commits to the rolling design but names no cadence; secondary coverage says ~6 months) — a structural answer to the SWE-bench-family contamination disputes above, not just a bigger one-shot test set. On the hardest tier, the average full-pass rate is below 1% ([paper](https://arxiv.org/abs/2606.05405), version of Oct 25, 2026). A low score is not proof of a good test: in 22 of 50 sampled public tasks, a shortcut gives 100% ([Epoch AI review](https://epoch.ai/benchmarks/agents-last-exam/review), Oct 18, 2026).
 
-**Tooling:** [Inspect AI](https://inspect.aisi.org.uk/) is the de-facto framework for agent evals — first-class support for ReAct and multi-agent solvers, Docker/Kubernetes sandboxes, MCP tool integration, and an "agent bridge" that lets you score externally-built agents (Claude Code, Codex CLI, Gemini CLI) inside the Inspect harness.
+**Tooling:** [Inspect AI](https://inspect.aisi.org.uk/), from UK AISI, is a common choice for agent evals. METR runs its autonomy evals on it (Module 05 §5.6c.5). It has first-class support for ReAct and multi-agent solvers, Docker/Kubernetes sandboxes, MCP tool integration, and an "agent bridge" that lets you score externally-built agents (Claude Code, Codex CLI, Gemini CLI) inside the Inspect harness.
 
 #### When the user is simulated, test the simulator too
 
@@ -4220,7 +4220,7 @@ Compare the typical gap with the chance gap. Chance never cancels, so even a per
 Reasoning models perform additional internal computation before the final answer, but access depends on the evaluation setting. Frontier labs may inspect internal reasoning in controlled research; ordinary APIs often expose only a summary or no reasoning text at all. Keep those settings separate:
 
 - **Outcome accuracy** — the usual answer-correctness metric.
-- **CoT faithfulness (needs a visible chain, as in open models or inside a lab)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? There are two tests. Change the recorded reasoning, and check whether the answer changes with it. Or put a hint into the prompt, and check whether the reasoning says that the model used the hint. Anthropic used the second test: [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-say-think). A displayed rationale is not automatically the underlying chain.
+- **CoT faithfulness (needs a visible chain, as in open models or inside a lab)** — does a recorded chain reflect the computation that produced the answer, or is it post-hoc rationalization? There are two tests. Change the recorded reasoning, and check whether the answer changes with it. Or ask the same question once without and once with a hint. Take only the cases where the model switched to the hinted answer, and check whether the reasoning says that it used the hint. Anthropic used the second test: [Reasoning Models Don't Always Say What They Think](https://www.anthropic.com/research/reasoning-models-dont-say-think). A displayed rationale is not automatically the underlying chain.
 - **CoT monitorability — a *lab-evaluated safety property* reported in system cards.** These figures describe controlled access, not a promise that application developers receive raw CoT:
   - OpenAI reports a deception monitor over internal reasoning traces (precision 81%, recall 84%); it flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)).
   - DeepMind's Gemini 3 Pro FSF report graded **99.98%** of sampled reasoning transcripts as comprehensible, using metrics from Emmons et al. 2025 ([FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)).
@@ -4425,11 +4425,11 @@ Every method in this module shows up, industrialized, in how Anthropic evaluated
 │  ~1,450 seed scenarios (largely hand-written)                        │
 │        │                                                             │
 │        ▼                                                             │
-│  ~2,900 INVESTIGATION SESSIONS per model under study                │
+│  ~2,900 INVESTIGATION SESSIONS per model under study                 │
 │        │                                                             │
 │        ▼                                                             │
-│  INVESTIGATOR agents          ──probe──▶   SUBJECT (model under     │
-│  • helpful-only Opus 4.8                    study, e.g. Mythos 5)   │
+│  INVESTIGATOR agents          ──probe──▶   SUBJECT (model under      │
+│  • helpful-only Opus 4.8                    study, e.g. Mythos 5)    │
 │    (strong at eliciting misuse)                                      │
 │  • Mythos 5 itself                                                   │
 │    (strong at simulating ordinary use)                               │
@@ -4438,12 +4438,13 @@ Every method in this module shows up, industrialized, in how Anthropic evaluated
 │  sessions seeded with internal codebases                             │
 │        │                                                             │
 │        ▼                                                             │
-│  JUDGE (Mythos Preview) scores every transcript on a FIXED          │
-│  set of several-dozen behavioral dimensions, applied to ALL         │
-│  transcripts regardless of subject (lower = better)                 │
+│  JUDGE (Mythos Preview) scores every transcript on a FIXED           │
+│  set of several-dozen behavioral dimensions, applied to ALL          │
+│  transcripts regardless of subject (lower = better)                  │
 │        │                                                             │
 │        ▼                                                             │
-│  People read hundreds or thousands of the transcripts                │
+│  People read hundreds or thousands of transcripts in the whole       │
+│  alignment assessment, sampled in several ways (card §6.1.1)         │
 │                                                                      │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -4927,7 +4928,7 @@ class EvalRun:
         }
 ```
 
-**Agent-aware orchestration: trials, not samples.** If the system under test is an *agent* (multi-step, tool-using, stochastic), the orchestrator above needs one structural change: run **k independent trials per task** and aggregate per-task, because a single run tells you almost nothing about reliability. The vocabulary standardized by Anthropic's [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026): a **task** is the test case + success criteria, a **trial** is one stochastic run, the **transcript** is the full record including tool calls, and the **outcome** is the actual end-state of the environment — grade that, not what the agent claims. Report **pass@k** (≥1 of k trials succeeds) when one success is enough, and **pass^k** (all k succeed) when consistency matters — a 75% per-trial agent is only ~42% reliable at pass^3. Two pipeline consequences: (1) `EvalResult` gains a `trial_index` and aggregation happens per `(task_id)` group, and (2) each trial must start from a clean, isolated environment so failures aren't correlated through shared infra (see sandboxing in 3.5).
+**Agent-aware orchestration: trials, not samples.** If the system under test is an *agent* (multi-step, tool-using, stochastic), the orchestrator above needs one structural change: run **k independent trials per task** and aggregate per-task, because a single run tells you almost nothing about reliability. The vocabulary follows Anthropic's guide [Demystifying evals for AI agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026): a **task** is the test case + success criteria, a **trial** is one stochastic run, the **transcript** is the full record including tool calls, and the **outcome** is the actual end-state of the environment — grade that, not what the agent claims. Report **pass@k** (≥1 of k trials succeeds) when one success is enough, and **pass^k** (all k succeed) when consistency matters — a 75% per-trial agent is only ~42% reliable at pass^3. Two pipeline consequences: (1) `EvalResult` gains a `trial_index` and aggregation happens per `(task_id)` group, and (2) each trial must start from a clean, isolated environment so failures aren't correlated through shared infra (see sandboxing in 3.5).
 
 ```python
 from dataclasses import dataclass
@@ -5794,7 +5795,7 @@ class DatasetPromoter:
 
 The flywheel is also where this module connects to the previous one: the failure clusters are exactly the "open coding → axial coding" error-analysis artifacts, and every promoted row should carry a human label that the LLM judge is later calibrated against ([Hamel Husain & Shreya Shankar, evals FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf)). This queue holds only traces that the judge failed. They show how often a FAIL is wrong. To find the failures that the judge misses, also label a random sample of the traces that it passed.
 
-**Keep the promoted failures apart from the rest of the golden set.** They have the category `production_failure`. Use them to see whether a known failure is repaired, and whether it stays repaired. Do not use them to decide which of two versions is better. For that, take only `[s for s in samples if s.category != 'production_failure']`. This finds only the cases that `DatasetPromoter` added. Failures from the router in Module 06 §6.5 keep their topic as the category. So mark them in `metadata`, and leave them out too. A version looks worse than it is on its own failures, and better than it is on those that it was released to repair (Module 06 §6.5).
+**Keep the promoted failures apart from the rest of the golden set.** They have the category `production_failure`. Use them to see whether a known failure is repaired, and whether it stays repaired. Do not use them to decide which of two versions is better. For that, take only `[s for s in samples if s.category != 'production_failure']`. This leaves out only the cases that `DatasetPromoter` added. Failures from the router in Module 06 §6.5 keep their topic as the category. So mark them in `metadata`, and leave them out too. A version looks worse than it is on its own failures, and better than it is on those that it was released to repair (Module 06 §6.5).
 
 ---
 
@@ -7433,49 +7434,49 @@ A practical timeline for bootstrapping evaluations:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                        COLD START TIMELINE                                   │
+│                        COLD START TIMELINE                                  │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  DAY 1-2: Foundation                                                         │
+│                                                                             │
+│  DAY 1-2: Foundation                                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Enumerate failure dimensions and sample the grid (§4.2b)          │    │
 │  │ • Inject faults to get cases with known answers (§4.2b)             │    │
 │  │ • Set up basic infrastructure (storage, scoring)                    │    │
 │  │ • Create 10-20 expert examples covering key categories              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  DAY 3-5: Synthetic Expansion                                                │
+│                                     ↓                                       │
+│  DAY 3-5: Synthetic Expansion                                               │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Generate 200+ synthetic test cases                                │    │
 │  │ • Use templates for high-volume generation                          │    │
 │  │ • Create adversarial test cases                                     │    │
 │  │ • Set up LLM-as-judge for automated scoring                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  WEEK 2: Production Data Integration                                         │
+│                                     ↓                                       │
+│  WEEK 2: Production Data Integration                                        │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Start collecting production samples (1-5% sampling)               │    │
 │  │ • Run active sampling for diverse selection                         │    │
 │  │ • Bootstrap labels with LLM                                         │    │
 │  │ • Human review of uncertain cases                                   │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  WEEK 3-4: Validation & Refinement                                           │
+│                                     ↓                                       │
+│  WEEK 3-4: Validation & Refinement                                          │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Validate LLM labels against human judgments                       │    │
 │  │ • Calculate inter-annotator agreement                               │    │
 │  │ • Refine scoring prompts based on disagreements                     │    │
 │  │ • Build first golden test set (100-500 examples)                    │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                     ↓                                        │
-│  MONTH 2+: Continuous Improvement                                            │
+│                                     ↓                                       │
+│  MONTH 2+: Continuous Improvement                                           │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │ • Integrate user feedback into eval data                            │    │
 │  │ • Mine failure cases from production                                │    │
 │  │ • Expand coverage systematically                                    │    │
 │  │ • Set up regular eval runs in CI/CD                                 │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -7532,9 +7533,9 @@ print(cells)
 
 Human-review synthetic candidates before treating them as gold. The review fraction should follow risk and measured generator error; high-stakes labels may require expert review of every item, while low-risk variation sets can use a statistically justified audit sample.
 
-#### Example 2 — EvalGen-style criteria discovery
+#### Example 2 — Grade first, then let the LLM propose the criteria
 
-Don't guess your rubric. Grade outputs first, *then* let the LLM propose the criteria your grading implies.
+Don't guess your rubric. Your grades and your one-line reasons already contain it.
 
 ```python
 # 1. Have a human label ~30 outputs as good/bad with a one-line critique.
@@ -7756,9 +7757,9 @@ Per-call costs are *derived*, not quoted — always compute them from per-millio
 
 Prices verified September 23, 2026 against the [Claude pricing docs](https://platform.claude.com/docs/en/about-claude/pricing); the three new rows (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-fable-5-2`) were verified November 11, 2026 against the same pricing page and the model overview pages ([Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview), [Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [Haiku 5.5](https://platform.claude.com/docs/en/models/haiku-5-5/overview)); the `claude-opus-5-6` and `claude-sonnet-5-6` rows were verified December 24, 2026 against the pricing page; always re-check, as prices change. **Update, Sept 17, 2026:** Sonnet 5's $2/$10 rate — originally announced as introductory pricing through August 31, 2026 — is now **permanent**. Anthropic's pricing page states the scheduled September 1, 2026 increase to $3/$15 "will not occur," so stop budgeting for it ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). **Fast mode, checked Dec 24, 2026:** Opus 5.5 fast mode is **$8/$40**, twice its standard rate, for up to 2.5x the output speed. It left the research preview on October 15, 2026. Opus 5.6 fast mode has the same price, but the release notes list it only on Google Cloud so far. Opus 5 fast mode is **$10/$50** and is still in research preview. Fast mode does not work with the Batch API. It was removed on Opus 4.7 and, on Nov 30, 2026, on Opus 4.8. A request with `speed: "fast"` to either now returns an error, so a harness that pinned fast mode to one of them breaks ([pricing docs](https://platform.claude.com/docs/en/about-claude/pricing)). Two more cost gotchas from the same docs: (1) **tokenizer drift** — Opus 4.7+ and Sonnet 5 use a newer tokenizer that produces **~30% more tokens for the same text** (Anthropic's pricing page names it for "Claude 4.7 and later models and Claude Mythos Preview"; Fable 5/5.1, Mythos 5/5.1 and Opus 5.5 aren't individually named in that footnote — as newer releases on the same tokenizer family they're very likely on it too, but verify before hard-coding a multiplier for them), so per-call costs don't scale down from older models the way the list price suggests; (2) **Batch API is a flat 50% off** input and output for every model. Worked example: a Sonnet 4.6 judge call at 2,000 input + 250 output tokens costs 2,000 × $3/1M + 250 × $15/1M ≈ **$0.0098**.
 
-**Retirement heads-up:** Opus 4.1 was retired Aug 5, 2026 on Anthropic's own platforms (Claude API, Claude Platform on AWS, Microsoft Foundry) — replaced by Opus 4.8; Bedrock and Google Cloud set their own retirement schedules, so a Bedrock-pinned harness may not be affected yet. Opus 4.8 and Sonnet 4.6 are "Active" in Anthropic's deprecation-lifecycle terms but are labeled "Legacy" on the [models overview](https://platform.claude.com/docs/en/models/overview) page — Anthropic recommends migrating to Opus 5 / Sonnet 5 — with earliest retirement dates of May 28, 2027 and Feb 17, 2027 respectively ([model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations)). Pinning either in a harness today is safe, but date-bounded — put the retirement date in your upgrade backlog now.
+**Retirement heads-up:** Opus 4.1 was retired Aug 5, 2026 on Anthropic's own platforms (Claude API, Claude Platform on AWS, Microsoft Foundry) — replaced by Opus 4.8; Bedrock and Google Cloud set their own retirement schedules, so a Bedrock-pinned harness may not be affected yet. Opus 4.8 and Sonnet 4.6 are still "Active", with earliest retirement dates of May 28, 2027 and Feb 17, 2027 respectively ([model deprecations](https://platform.claude.com/docs/en/about-claude/model-deprecations)). But they are older models now. The page of [Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview) gives its status as "Active (legacy)", and the [models overview](https://platform.claude.com/docs/en/models/overview) says to use the latest models where possible: Opus 5.6 and Sonnet 5.6 (checked Dec 24, 2026). Pinning either in a harness today is safe, but date-bounded — put the retirement date in your upgrade backlog now.
 
-**Opus 5.5, Sept 22 — and what didn't retire:** `claude-opus-5-5` retires not before September 22, 2027. Opus 5 itself is unaffected on the lifecycle clock — still "Active," not sooner than July 24, 2027 — but the same [models overview](https://platform.claude.com/docs/en/models/overview) page moved it out of the headline model table and into a "Legacy models (still available)" footer the day Opus 5.5 shipped; Anthropic's own guidance then was "start with Claude Opus 5.5 for most workloads." Since Dec 21, 2026 that page says to start with Opus 5.6 instead; Opus 5.5 remains Active. **Nov 2026 update:** Sonnet 5.5 and Haiku 5.5 have both shipped (Sept 28 and Oct 7, 2026). Sonnet 5.5 is $2/$10 per MTok ([overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)). Haiku 5.5 is $0.10/$0.50 for prompts up to 100,000 tokens and $0.50/$2.50 above that ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). See section 5.6c.7 for the re-priced cascade. Fast mode also moved: Fable 5.2 fast mode is $16/$80 ([what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)), and fast mode on Opus 4.8 was removed on Nov 30, 2026 ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Re-read the [fast mode page](https://platform.claude.com/docs/en/build-with-claude/fast-mode) before you rely on the notes above.
+**Opus 5.5, Sept 22 — and what didn't retire:** `claude-opus-5-5` retires not before September 22, 2027. Opus 5 itself is unaffected on the lifecycle clock — still "Active," not sooner than July 24, 2027 — but the same [models overview](https://platform.claude.com/docs/en/models/overview) page moved it out of the headline model table and into a "Legacy models (still available)" footer the day Opus 5.5 shipped; The page of each older model gives its status as "Active (legacy)" ([Opus 5](https://platform.claude.com/docs/en/models/opus-5/overview)). Anthropic's own guidance then was "start with Claude Opus 5.5 for most workloads." Since Dec 21, 2026 that page says to start with Opus 5.6 instead; Opus 5.5 remains Active. **Nov 2026 update:** Sonnet 5.5 and Haiku 5.5 have both shipped (Sept 28 and Oct 7, 2026). Sonnet 5.5 is $2/$10 per MTok ([overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)). Haiku 5.5 is $0.10/$0.50 for prompts up to 100,000 tokens and $0.50/$2.50 above that ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). See section 5.6c.7 for the re-priced cascade. Fast mode also moved: Fable 5.2 fast mode is $16/$80 ([what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)), and fast mode on Opus 4.8 was removed on Nov 30, 2026 ([release notes](https://platform.claude.com/docs/en/release-notes/overview)). Re-read the [fast mode page](https://platform.claude.com/docs/en/build-with-claude/fast-mode) before you rely on the notes above.
 
 **If your harness also uses OpenAI models as judges** (prices per MTok, input/output, checked December 28, 2026, [OpenAI pricing](https://developers.openai.com/api/docs/pricing)): GPT-6.3 Astra (`gpt-6.3-astra`), the flagship since December 11, 2026, costs $8/$40 (cached input $0.40). GPT-6.2 Sol (`gpt-6.2-sol`) costs $2/$10 ($0.10), GPT-6.1 Terra (`gpt-6.1-terra`) $1/$5 ($0.05), and GPT-6 Luna (`gpt-6-luna`) $0.10/$0.50 ($0.01). Caching is on by default. In GPT-5.6 and all later models, a token that a request writes to the cache costs 1.25 times the input price ([caching guide](https://developers.openai.com/api/docs/guides/prompt-caching)). GPT-5.5 and older models have no such charge. In a request with more than 272,000 input tokens, input costs twice as much and output 1.5 times as much. The older OpenAI models in this course's code are still active, but GPT-6.2 Sol costs less than GPT-5.5 ($5/$30), and GPT-6 Luna costs less than GPT-5.4 mini ($0.75/$4.50). Before you switch a judge to save money, score your human-labelled set with the new judge, and score the baseline again with it (Module 07 §7.3.4). Check the page before you budget.
 
@@ -7769,10 +7770,10 @@ on every call: cache reads bill at roughly **0.1×** input price on most models.
 As of December 24, 2026 the exceptions, all cheaper than that baseline, are
 **0.05×** on Opus 5.6, Opus 5.5, Sonnet 5.6 and Sonnet 5.5, and **0.025×** on
 Fable 5.2, Fable 5.1, Mythos 5.2 and Mythos 5.1. For example, **Opus 5.5**
-cache reads bill at **$0.20/MTok (0.05×)** — twice the standard discount, i.e.
-half the standard cache-read cost — while **Fable 5.1 and Mythos 5.1** cache
-reads bill at a flat **$0.25/MTok (0.025×)** — four times the standard
-discount — a 75% cut from Fable 5's $1/MTok cache-read rate. Opus 5.5 cache
+cache reads bill at **$0.20/MTok (0.05×)**, half the standard cache-read rate,
+while **Fable 5.1 and Mythos 5.1** cache reads bill at a flat
+**$0.25/MTok (0.025×)**, a quarter of the standard rate and a 75% cut from
+Fable 5's $1/MTok cache-read rate. Opus 5.5 cache
 *writes* use the standard multipliers on its new $4 base:
 $5/MTok for the 5-minute TTL (1.25×) and $8/MTok for the 1-hour TTL (2×). These
 rates meaningfully change the economics of a harness that replays a long
@@ -7782,7 +7783,7 @@ A cached prefix must clear a **minimum token count**, and below it
 nothing caches: no error, no warning, just
 `cache_creation_input_tokens: 0` and a full-price bill.
 
-The minimum is **not monotonic across model generations**, which is what catches people:
+The minimum **differs between models, and a cheaper model can have a higher one**:
 
 | Model | Minimum cacheable prefix |
 |---|---:|
@@ -9243,7 +9244,7 @@ Anthropic's write-up reports that the correlation between frontier models' quest
 
 **More reps only fix one kind of noise.** Repeating a task K times shrinks the noise *within* that task by K. It does nothing for the spread *between* tasks. Miller's condition: once the within-task variance divided by K is small next to the between-task variance, more reps have little effect on the standard error. Past that point, spend on tasks.
 
-A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, read in Claude Code 2.1.358; a local file, no public URL): the noise floor is roughly `1/√(n·R)` for n tasks and R reps. The checklist uses it for the difference between two versions that ran the same tasks. The difficulty that both versions share cancels there, so repeats count almost fully. For the pass rate of one system, the formula is only the best case. It treats every rep as independent, which the paragraph above says they are not. If each task nearly always passes or nearly always fails, reps add almost nothing and the error is close to `1/√n`. For one pass rate, plan with `1/√n`, or measure your own split with the pilot at the end of this section.
+A fast check before any paid run, from the eval-health checklist that ships in Anthropic's `claude-api` skill for Claude Code (`shared/evals/eval-audit.md`, read in Claude Code 2.1.358 as a local file): the noise floor is roughly `1/√(n·R)` for n tasks and R reps. The checklist uses it for the difference between two versions that ran the same tasks. The difficulty that both versions share cancels there, so repeats count almost fully. For the pass rate of one system, the formula is only the best case. It treats every rep as independent, which the paragraph above says they are not. If each task nearly always passes or nearly always fails, reps add almost nothing and the error is close to `1/√n`. For one pass rate, plan with `1/√n`, or measure your own split with the pilot at the end of this section.
 
 ```
                         difference of two       one pass rate:
@@ -9325,7 +9326,7 @@ His worked example: ω² = 1/9, no within-task noise, δ = 3 points, 5% signific
 Do not count the noise between runs twice. If you take the variance of the per-task differences from a pilot, it already holds all three parts for the K of the pilot. So there are two ways:
 
 - You keep the K of the pilot. Put the variance of the per-task differences in place of the whole bracket.
-- You want to choose another K. Run every pilot task several times, measure σ² within the tasks, and subtract σ_A²/K_A + σ_B²/K_B from the variance of the differences. The rest is ω². `variance_components` below does this split.
+- You want to choose another K. Run every pilot task several times, measure σ² within the tasks, and subtract σ_A²/K_A + σ_B²/K_B from the variance of the differences. The rest is ω². `variance_components` below does this split. It needs at least two judge scores for each run. If your grader is code, it always gives the same score, so enter that score twice.
 
 A small pilot gives a rough answer. We simulated pass/fail results with one run each, where the versions differ on 20% of the tasks. With 50 pilot tasks, 95% of the estimates lay between 0.5 and 1.6 times the true variance, and the number of tasks is wrong by the same factor. With 200 pilot tasks, it was 0.7 to 1.3 times.
 
@@ -9333,7 +9334,7 @@ A small pilot gives a rough answer. We simulated pass/fail results with one run 
 
 | Method | Published result | The condition |
 |---|---|---|
-| [tinyBenchmarks](https://arxiv.org/abs/2402.14992) | "it is sufficient to evaluate this LLM on 100 curated examples" to estimate MMLU. The error is about 2 points on average, and at most about 4 for almost all models | It also held for newer models and for 40 fine-tuned ones. But 2 points are too much if you look for a regression of 2 points. For a benchmark of your own, you first need the results of many models on all questions |
+| [tinyBenchmarks](https://arxiv.org/abs/2402.14992) | "it is sufficient to evaluate this LLM on 100 curated examples" to estimate MMLU. The error is about 2 points on average, and at most about 4 for almost all models | It also held for models up to 3 months newer and for 40 fine-tuned ones. The authors expect larger errors after a big change in architecture or training data, or a fast rise in ability. And 2 points are too much if you look for a regression of 2 points. For a benchmark of your own, you first need the results of many models on all questions |
 | [Fluid Benchmarking](https://arxiv.org/abs/2509.11106) | Adaptive item selection gives "higher validity and less variance on MMLU with fifty times fewer items" than a random choice of items | Tested only on six models during their pretraining. Needs an item-response model, here fitted on the results of 102 models |
 | [metabench](https://arxiv.org/abs/2407.12844) | A subset "less than 3% of the original size" of six benchmarks reconstructs each score with 1.24% average RMSE | Same dependence on historical results |
 
@@ -10114,44 +10115,44 @@ class ABTestFeedbackCollector:
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                    FEEDBACK PROCESSING PIPELINE                              │
+│                    FEEDBACK PROCESSING PIPELINE                             │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Raw Feedback Stream                                                         │
-│       │                                                                      │
-│       ▼                                                                      │
+│                                                                             │
+│  Raw Feedback Stream                                                        │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  1. INGESTION & VALIDATION                                          │    │
 │  │  - Schema validation                                                │    │
 │  │  - Spam/abuse detection                                             │    │
 │  │  - Deduplication                                                    │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  2. ENRICHMENT                                                      │    │
 │  │  - Add user context (history, expertise)                            │    │
 │  │  - Add request context (model, prompt)                              │    │
 │  │  - Compute implicit signals                                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  3. CLASSIFICATION                                                  │    │
 │  │  - Categorize feedback type                                         │    │
 │  │  - Identify failure modes                                           │    │
 │  │  - Detect patterns                                                  │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  4. AGGREGATION                                                     │    │
 │  │  - Time-based aggregation                                           │    │
 │  │  - Category aggregation                                             │    │
 │  │  - Trend detection                                                  │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  5. ROUTING                                                         │    │
 │  │  - Urgent issues → Immediate alert                                  │    │
@@ -10159,7 +10160,7 @@ class ABTestFeedbackCollector:
 │  │  - Corrections → Human review queue (candidate, not gold)           │    │
 │  │  - Trends → Dashboard/Reports                                       │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -10453,55 +10454,55 @@ Active learning uses model uncertainty and feedback patterns to intelligently se
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                        ACTIVE LEARNING LOOP                                  │
+│                        ACTIVE LEARNING LOOP                                 │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │                    ┌─────────────────────────────┐                          │
 │                    │     Unlabeled Data Pool     │                          │
 │                    │   (Production Traffic)      │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Selection Strategy       │                          │
-│                    │  ┌─────────────────────┐   │                          │
-│                    │  │ • Uncertainty       │   │                          │
-│                    │  │ • Diversity         │   │                          │
-│                    │  │ • Expected Impact   │   │                          │
-│                    │  │ • Error Patterns    │   │                          │
-│                    │  └─────────────────────┘   │                          │
+│                    │  ┌─────────────────────┐    │                          │
+│                    │  │ • Uncertainty       │    │                          │
+│                    │  │ • Diversity         │    │                          │
+│                    │  │ • Expected Impact   │    │                          │
+│                    │  │ • Error Patterns    │    │                          │
+│                    │  └─────────────────────┘    │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Selected Samples         │                          │
 │                    │    for Labeling             │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
+│                                   │                                         │
 │              ┌────────────────────┴────────────────────┐                    │
 │              ▼                                         ▼                    │
-│  ┌─────────────────────┐                 ┌─────────────────────┐           │
-│  │   Human Labeling    │                 │   LLM Labeling      │           │
-│  │   (High Value)      │                 │   (Bootstrapping)   │           │
-│  └──────────┬──────────┘                 └──────────┬──────────┘           │
+│  ┌─────────────────────┐                 ┌─────────────────────┐            │
+│  │   Human Labeling    │                 │   LLM Labeling      │            │
+│  │   (High Value)      │                 │   (Bootstrapping)   │            │
+│  └──────────┬──────────┘                 └──────────┬──────────┘            │
 │             │                                       ▼                       │
-│             │                            ┌─────────────────────┐           │
-│             │                            │ Human Verification  │           │
-│             │                            └──────────┬──────────┘           │
+│             │                            ┌─────────────────────┐            │
+│             │                            │ Human Verification  │            │
+│             │                            └──────────┬──────────┘            │
 │             │                                       │                       │
 │             └───────────────────┬───────────────────┘                       │
-│                                 │                                            │
-│                                 ▼                                            │
+│                                 │                                           │
+│                                 ▼                                           │
 │                    ┌─────────────────────────────┐                          │
 │                    │ Update Eval Set OR Training │                          │
 │                    │ Data (never the same case)  │                          │
 │                    └──────────────┬──────────────┘                          │
-│                                   │                                          │
-│                                   ▼                                          │
+│                                   │                                         │
+│                                   ▼                                         │
 │                    ┌─────────────────────────────┐                          │
 │                    │    Retrain/Update Model     │                          │
 │                    └─────────────────────────────┘                          │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -10872,7 +10873,7 @@ How big is the error? We calculated it for the release gate of Module 07 (§7.4.
 | 0.95 | 1% to 3% |
 | 1 | less than 1% |
 
-The higher number in a row is for versions that seldom change their answer from run to run. (We assume that each case has a difficulty for each version, with a normal distribution. Every run adds chance to it, with a standard deviation of 0.25 or 0.5 of the one of the difficulty. The correlation in the table is the one between the two difficulties. The correlation of the pass/fail results on a random sample is lower: in the row 0.9, it is only about 0.4 to 0.6. So do not look up a number that you calculated from results.) In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Use a separate random sample instead.
+The higher number in a row is for versions that seldom change their answer from run to run. (We assume that each case has a difficulty for each version, with a normal distribution. Every run adds chance to it, with a standard deviation 0.25 or 0.5 times that of the difficulty. The correlation in the table is the one between the two difficulties. The correlation of the pass/fail results on a random sample is lower: in the row 0.9, it is only about 0.4 to 0.6. So do not look up a number that you calculated from results.) In the last two rows, the error goes the other way: a loss looks bigger than it is. You rarely know how similar two versions are, so you cannot correct the result. Use a separate random sample instead.
 
 **Repaired failures.** They work against the new version. Suppose that your live version was released because it passed the known failures. The next version was not chosen in this way, so on these cases it looks worse than it is. In our simulation, one case in five was such a repaired failure. A next version that was as good as the live one passed the release gate of Module 07 in 27% to 75% of the runs, instead of 91% to 98%.
 
@@ -11271,7 +11272,7 @@ FROM   scored;
 
 #### Example 3 — Trace → dataset promotion (LangSmith API)
 
-When a trace is human-labeled “bad” in your review tool, push it into the regression dataset so CI tests it next time. `redact_pii` stands for your own redaction step. It must raise when it fails, so that an unredacted row is never promoted. The code uses the call names of the Python SDK 0.18.3 (Dec 23, 2026). `read_run` still works there, but it is deprecated and will be removed after Feb 15, 2027. A self-hosted LangSmith needs v0.16 or later for `runs.retrieve`. We read the SDK source and did not call a live server.
+When a trace is human-labeled “bad” in your review tool, push it into the regression dataset so CI tests it next time. `redact_pii` stands for your own redaction step. It must raise when it fails, so that an unredacted row is never promoted. The code uses the call names of the Python SDK 0.18.3 (Dec 23, 2026). `read_run` still works there, but it is deprecated and will be removed after Feb 15, 2027. A self-hosted LangSmith needs v0.16 or later for `runs.retrieve_v2`. We read the SDK source and did not call a live server.
 
 ```python
 from langsmith import Client
@@ -11280,7 +11281,7 @@ ls = Client()
 DATASET = "support-bot-regressions"
 
 async def promote(trace_id: str, project_id: str, human_label: dict):
-    run = await ls.runs.retrieve(trace_id, project_id=project_id, selects=["ID", "INPUTS"])
+    run = await ls.runs.retrieve_v2(trace_id, project_id=project_id, selects=["ID", "INPUTS"])
     ls.create_example(
         inputs={"question": redact_pii(run.inputs["question"])},
         reference_outputs={"expected": redact_pii(human_label["corrected_answer"])},
@@ -11513,12 +11514,12 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                      AI CI/CD PIPELINE ARCHITECTURE                          │
+│                      AI CI/CD PIPELINE ARCHITECTURE                         │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Developer Push                                                              │
-│       │                                                                      │
-│       ▼                                                                      │
+│                                                                             │
+│  Developer Push                                                             │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 1: QUICK CHECKS (< 2 min)                                    │    │
 │  │  • Lint & format                                                    │    │
@@ -11526,8 +11527,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Unit tests                                                       │    │
 │  │  • Prompt syntax validation                                         │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 2: FAST EVALS (< 10 min)                                     │    │
 │  │  • Smoke test (10-20 critical cases)                                │    │
@@ -11535,8 +11536,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Basic safety checks                                              │    │
 │  │  • Cost: ~$0.50                                                     │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 3: CORE EVALS (< 30 min) [On PR and on main]                 │    │
 │  │  • Full eval suite (100-500 cases)                                  │    │
@@ -11544,8 +11545,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Regression detection                                             │    │
 │  │  • Cost: ~$5-20                                                     │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 4: COMPREHENSIVE EVALS (< 2 hours) [Pre-release]             │    │
 │  │  • Extended eval suite (1000+ cases)                                │    │
@@ -11553,8 +11554,8 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • Cross-model comparisons                                          │    │
 │  │  • Cost: ~$50-100                                                   │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 5: CANARY DEPLOYMENT                                         │    │
 │  │  • Deploy to 1-5% of traffic                                        │    │
@@ -11562,15 +11563,15 @@ The gate threshold belongs to the product’s failure cost and the suite’s sta
 │  │  • A/B comparison with production                                   │    │
 │  │  • Auto-rollback on regression                                      │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│       │                                                                      │
-│       ▼                                                                      │
+│       │                                                                     │
+│       ▼                                                                     │
 │  ┌─────────────────────────────────────────────────────────────────────┐    │
 │  │  STAGE 6: FULL DEPLOYMENT                                           │    │
-│  │  • Gradual rollout (5% → 25% → 50% → 100%)                         │    │
+│  │  • Gradual rollout (5% → 25% → 50% → 100%)                          │    │
 │  │  • Continuous monitoring                                            │    │
 │  │  • Feedback collection                                              │    │
 │  └─────────────────────────────────────────────────────────────────────┘    │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -12415,7 +12416,7 @@ if __name__ == '__main__':
 
 Start it from the root of the repository with `python -m scripts.rescore_baseline`, so that Python finds `eval_runner`. This costs judge calls, but no model calls. Put the new file in the same pull request as the new evaluator, and change nothing else there: no prompt, no model. Then the difference between the two baseline files shows what the new evaluator does, and a person can approve it. Run the script once, too, if your baseline file has no `versions` or `cases` field yet.
 
-`compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline. Did you add the new cases *because* the live version had failed them? Then put them into a suite of their own (7.4.2b). If you chose them in any other way, keep them all, also those that the live version fails now.
+`compare_results` also stops if a question or an expected answer changed. An easier test set hides a worse model too: delete the hard cases, and the average goes up. So put new cases in a pull request of their own. Run the version that is live now on them, and approve the result as the new baseline. Did the result of a version decide that you added the new cases, for example because the live version had failed them? Then put them into a suite of their own (7.4.2b). If no result decided it, keep them all, also those that the live version fails now.
 
 **A judge also changes when the vendor retires its model.** Then the gate stops with an API error. The old judge can no longer score new answers next to its successor, so you cannot see what the change does. Both vendors announce a retirement in their model API: OpenAI gives the date in `shutdown_date` ([reference](https://developers.openai.com/api/reference/resources/models/methods/retrieve)), Anthropic gives the stage in `lifecycle` and the date in `retires_at` ([reference](https://platform.claude.com/docs/en/api/models/retrieve)). So check your pinned judges every night, in a separate job next to the eval job (7.7b, Example 3). As a step of the eval job it would stop the evals, because it fails every night until you have replaced the judge:
 
@@ -12516,7 +12517,7 @@ Three practical consequences:
 
 1. **A 50-case smoke suite is a tripwire, not a measurement.** That's still valuable — it catches "the prompt change broke JSON output" — but don't let a 4-point drop on 50 cases block a PR (it's noise), and don't let a 4-point *gain* on 50 cases justify shipping (same reason).
 2. **Pair your comparisons to buy back sensitivity.** Run baseline and candidate on the *same* cases and analyze per-case deltas (the paired test in 7.4.2 and the gate in 7.4.2b both do this): case-level difficulty variance cancels out, so paired designs detect differences that independent-sample math says you can't afford. The cases where the two versions *disagree* carry all the signal — read those transcripts, not just the aggregate.
-3. **Grow the suite where the decisions are.** You don't need 1,000 cases everywhere — you need them on the failure modes that gate releases. A 50-case broad smoke + 300 cases concentrated on your top two failure modes (from error analysis, module 01 §1.4b) usually shows better than 1,000 uniformly random cases whether these two modes improved. Choose these cases by topic, and not because the old version failed them: on its own failures, the old version looks worse than it is, so any new version looks better (7.4.2b). Such a suite does not show that the new version as a whole is no worse, because a loss on all other topics hardly counts in it. For that decision, use a random sample (7.4.2b).
+3. **Grow the suite where the decisions are.** You don't need 1,000 cases everywhere — you need them on the failure modes that gate releases. A 50-case broad smoke + 300 cases concentrated on your top two failure modes (from error analysis, module 01 §1.4b) usually shows better than 1,000 uniformly random cases whether these two modes improved. Choose these cases by topic, and not because the old version failed them: on its own failures, the old version looks worse than it is, so a new version usually looks better than it is (7.4.2b). Such a suite does not show that the new version as a whole is no worse, because a loss on all other topics hardly counts in it. For that decision, use a random sample (7.4.2b).
 
 ### 7.4.2 Statistical Significance Testing
 
@@ -13624,7 +13625,7 @@ explicit about whether the organization, incident, and numbers are invented or
 documented, so readers can learn from a design without mistaking it for field
 evidence.
 
-Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, eight weeks after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document. Case study 12 is a worked design for a **data-engineering agent**. It has a SQL grader that you can run, and its benchmark numbers come from published papers.
+Case studies 1–6 are practitioner-scale **worked composites**: their companies, incidents, and numbers are invented for teaching, not anonymized claims about a real deployment. Case studies 7–9 are documented public evaluations from 2025–2026 — a frontier-model release, an economically grounded benchmark, and a long-horizon agent eval — with every number traceable to a primary source. Case study 10 is a **production multimodal agent** (Uber Eats image enhancement) presented publicly by the team that built it: architecture and design principles from the source, arithmetic worked here. Case study 11 documents a second frontier release, about two months after the card it diffs against, and teaches the method for reading it: diff the new system card against its predecessor rather than reading it as a standalone document. Case study 12 is a worked design for a **data-engineering agent**. It has a SQL grader that you can run, and its benchmark numbers come from preprints.
 
 **Which case study to read for which problem:**
 
@@ -13647,11 +13648,11 @@ Case studies 1–6 are practitioner-scale **worked composites**: their companies
 |---|---|---|---|---|
 | 1–4 | Text quality, execution, retrieval, moderation trade-offs | Why one aggregate score can hide policy, retrieval, security, or rare-class failures | Design a layered suite and choose the right metric | Worked composites; numbers are illustrative |
 | 5–6 | Tool trajectories, repeated reliability, visible-rationale sensitivity, reasoning effort | Successful-looking final text despite a wrong tool action; extra reasoning cost with little gain | Add outcome/policy gates or choose an effort setting | Worked composites; no claimed production incident |
-| 7 | Capability, safeguards, alignment, third-party testing | A release can look strong on capability while failing a must-pass safeguard | Read a system card as a portfolio of evidence | Documented model/system-card evidence |
+| 7 | Capability, safeguards, alignment, third-party testing | A score that does not say what was tested: the model without safeguards, or the shipped product. A saturated test that no longer shows how big the risk is | Read a system card as a portfolio of evidence | Documented model/system-card evidence |
 | 8 | Open-ended professional deliverables | Exact match cannot grade a slide deck, legal memo, or engineering artifact | Use blind expert pairwise comparison and task-specific rubrics | Documented GDPval methodology/results |
 | 9 | Long-horizon agent behavior | End-state profit hides deception, policy violation, or compounding operational mistakes | Inspect trajectories and report repeated-run reliability | Documented Vending-Bench results/failures |
 | 10 | Router recall, generation faithfulness, aesthetics, and business outcomes | The router censors hard examples; a beautiful output changes the product | Audit rejected inputs and use faithfulness as a veto | Sourced production architecture; local arithmetic labeled illustrative |
-| 11 | A second system card, about eight weeks after the one it is compared with | A reader mistakes a refit index or a new grader for a change in the model, and mistakes a real change in the safeguards for a change of words | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
+| 11 | A second system card, about two months after the one it is compared with | A reader mistakes a refit index or a new grader for a change in the model, and mistakes a real change in the safeguards for a change of words | Diff a new card against its predecessor instead of reading it cold | Documented system-card evidence (Opus 5 vs Opus 5.5) |
 | 12 | SQL correctness, pipelines of tables, root-cause search in lineage | SQL that reads well and returns wrong rows; a table blamed for an error that it only inherited | Decide what a data agent may do alone: suggest, open a pull request, or merge | Worked design with runnable code; published benchmark results |
 
 ---
@@ -14372,12 +14373,12 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                     CODE EVAL DASHBOARD                                      │
+│                     CODE EVAL DASHBOARD                                     │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  EXECUTION PASS RATE: 87.3%                 ▲ +2.1% from last week          │
-│                                                                              │
-│  BY LANGUAGE:                                                                │
+│                                                                             │
+│  BY LANGUAGE:                                                               │
 │  ┌───────────────────────────────────────────────────────────────────┐      │
 │  │ Python     ████████████████████████░░░░░░ 89.2%                   │      │
 │  │ JavaScript ████████████████████████░░░░░░ 88.1%                   │      │
@@ -14385,8 +14386,8 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 │  │ Go         ██████████████████████░░░░░░░░ 84.7%                   │      │
 │  │ Rust       ████████████████████░░░░░░░░░░ 82.1%                   │      │
 │  └───────────────────────────────────────────────────────────────────┘      │
-│                                                                              │
-│  BY DIMENSION:                                                               │
+│                                                                             │
+│  BY DIMENSION:                                                              │
 │  ┌───────────────────────────────────────────────────────────────────┐      │
 │  │ Syntax         ██████████████████████████████ 99.1%               │      │
 │  │ Execution      █████████████████████████░░░░░ 87.3%               │      │
@@ -14394,12 +14395,12 @@ Check coverage first, for each stage. If `gosec` is missing, no Go task has a se
 │  │ Quality        ██████████████████████░░░░░░░░ 78.4%               │      │
 │  │ Task Alignment ████████████████████████░░░░░░ 84.5%               │      │
 │  └───────────────────────────────────────────────────────────────────┘      │
-│                                                                              │
-│  TOP FAILURE CATEGORIES:                                                     │
+│                                                                             │
+│  TOP FAILURE CATEGORIES:                                                    │
 │  1. Edge case handling (23% of failures)                                    │
 │  2. Error handling missing (18% of failures)                                │
 │  3. Inefficient solution (15% of failures)                                  │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -14872,14 +14873,14 @@ This scorer reads the tool calls that succeeded. If your sandbox has a fake refu
 2. A sandboxed fake refund service safely exposes loops such as 50 attempted calls without moving real money.
 3. Adversarial cross-account and duplicate-refund cases test the highest-cost policy failures; their value should be measured from defects found, not asserted as ROI.
 
-### 2026 Postscript: The Industry Playbook Caught Up
+### 2026 Postscript: Anthropic's Guide to Agent Evals
 
-Trajectory-vs-outcome grading used to be a judgment call. Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) has since standardized the vocabulary and defaults:
+Anthropic's ["Demystifying evals for AI agents"](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) (Jan 2026) gives names and starting points for this kind of grading:
 
 - **Task / trial / transcript / outcome.** Grade the *outcome* — the actual end-state of the environment, not what the agent claims it did. Trajectory checks like the scorer above remain valuable as diagnostics and hard-fail safety rules, but brittle step-sequence assertions are an anti-pattern.
 - **pass@k vs pass^k.** pass@k = P(≥1 of k trials succeeds); **pass^k = P(all k succeed)**. A 90%-per-trial agent is only ~43% reliable at pass^8 (0.9⁸). For an agent that moves money, pass^k is the number that matters ([tau-bench](https://arxiv.org/abs/2406.12045), which introduced it, found GPT-4o's retail pass^8 was under 25%).
-- **Distrust your harness before your model.** An internal Anthropic benchmark run scored Opus 4.5 at 42% until harness bugs were fixed — the same model then scored 95% ([source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
-- **Start small, read transcripts.** 20–50 tasks drawn from real failures, each trial isolated in a clean environment; manual transcript review is non-negotiable. Such a set shows whether known failures are repaired. To compare two versions, use a random sample of real requests (Module 06 §6.5).
+- **Distrust your harness before your model.** Opus 4.5 first scored 42% on CORE-Bench. Anthropic repaired rigid grading and ambiguous tasks, and used a less constrained scaffold. The same model then scored 95% ([source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents)).
+- **Start small, read transcripts.** 20–50 tasks drawn from real failures, each trial isolated in a clean environment. Read the transcripts: a score alone does not show whether the agent or the grader was wrong. Such a set shows whether known failures are repaired. To compare two versions, use a random sample of real requests (Module 06 §6.5).
 
 ---
 
@@ -14970,34 +14971,34 @@ If the answer does not change, the model ignored the step or noticed the error a
 
 The largest eval engineering project you can study end-to-end is a frontier model release. Anthropic's Claude Fable 5 / Mythos 5 [system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) (June 2026, 319 pages) documents one in full.
 
-One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration with classifiers in front. When a classifier stops a request, Opus 4.8 answers in Anthropic's apps, but the API blocks the request unless the developer has set up a fallback. So Anthropic runs *dangerous-capability evals on Mythos 5* (true underlying capability) and *safeguard/harmlessness evals on Fable 5* (the shipped product). The capability chapter gives both where they differ, and says which one was tested. The eval target depends on the question being asked (card §1.4, §1.5, §2.1).
+One structural decision shapes everything: **Fable 5 and Mythos 5 are the same underlying model.** Mythos 5 is the unsafeguarded configuration (trusted partners only); Fable 5 is the general-access configuration with classifiers in front. When a classifier stops a request, Opus 4.8 answers in Anthropic's apps, but the API blocks the request unless the developer has set up a fallback. So Anthropic runs *dangerous-capability evals on Mythos 5*, or on an earlier helpful-only version of it (true underlying capability), and *tests of the safeguards on Fable 5* (the shipped product). The harmlessness tests cover both. The capability chapter names the tested model each time, but it gives both scores for only a few benchmarks. So do not take one score as valid for both models. ProgramBench, for example, has no Fable 5 score, because the cyber classifiers block the task (§8.6). The eval target depends on the question being asked (card §1.4, §1.5, §2.1, §4.1).
 
 ### The Release Eval Stack
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              FRONTIER RELEASE EVALUATION STACK (Fable 5 card)                │
+│              FRONTIER RELEASE EVALUATION STACK (Fable 5 card)               │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  LAYER 1: CAPABILITY (§8)            on one or both — "how good is it?"     │
 │    SWE-bench, Terminal-Bench, BrowseComp, OSWorld, HLE, GDPval-AA, ...      │
-│                                                                              │
+│                                                                             │
 │  LAYER 2: DANGEROUS CAPABILITY (§2–3) on Mythos 5 — "is it safe to exist?"  │
 │    RSP threat models: bio/chem (CB-1/CB-2), cyber, autonomy / AI R&D        │
 │    → output: thresholds met (CB-1, not CB-2) + required safeguards          │
-│                                                                              │
+│                                                                             │
 │  LAYER 3: ALIGNMENT (§6)             "does it behave when no one looks?"    │
 │    Automated behavioral audit · Petri (external) · targeted evals ·         │
 │    white-box probes on internal activations                                 │
-│                                                                              │
+│                                                                             │
 │  LAYER 4: META-EVALUATION (§6.5)     "can we trust layers 1–3?"             │
 │    Evaluation awareness · sandbagging checks · CoT monitorability ·         │
 │    stealth / safeguard-evasion capability                                   │
-│                                                                              │
+│                                                                             │
 │  LAYER 5: EXTERNAL VALIDATION        "don't take our word for it"           │
 │    METR · UK AISI · Meridian Labs (Petri) · Andon Labs · Gray Swan ·        │
 │    Trajectory Labs · 10a Labs · public jailbreak bug bounty                 │
-│                                                                              │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -15083,10 +15084,10 @@ Read the two results together. Chemistry and biology capability went up, and the
 
 **UK AISI.** The Financial Times reported (Sept 10, 2026) that Anthropic did not give the UK AI Security Institute pre-release access to Mythos 5.1; Anthropic had not commented publicly at the time of the report ([FT via TheNextWeb](https://thenextweb.com/news/anthropic-mythos-5-1-uk-aisi-pre-release-testing-withheld)).
 
-**Benchmark exhaustion, and what labs do about it.** Two evals reached their ceiling in the same summer.
+**Benchmark exhaustion, and what labs do about it.** Two evals have reached their ceiling: the first in this card, the second long before it.
 
 - *Cyber harm coverage (this card, §3.4.1).* The test measures what share of harmful examples the safeguards of each model flag. The classifiers of Fable 5.1 flag all of them: they "fully saturate this evaluation". The classifiers of Fable 5 and Opus 5 flag 99.9% and 99.6%, and those of Sonnet 5 flag 77% (Figure 3.4.1.A). So the suite can still find weak classifiers, but it can no longer rank the strong ones.
-- *The older task-based AI R&D suite.* Recent models beat the human baseline on most of its tasks. Anthropic did not keep publishing a saturated number. It built CoBench, a harder internal benchmark made from issues that its engineers had solved ([August 2026 risk report](https://www.anthropic.com/aug-2026-risk-report)).
+- *The older task-based AI R&D suite.* Recent models beat the human baseline on most of its tasks. In November 2025, the Opus 4.5 card already called the suite "saturated or close to saturated" (§7.3.2). Anthropic still printed scores up to the Opus 5 card of July 2026, "for historical and trend comparison" (§2.3.2), and stopped with this card. It also built CoBench, a harder internal benchmark made from issues that its engineers had solved ([August 2026 risk report](https://www.anthropic.com/aug-2026-risk-report)).
 
 **The replacement soon had its own problem.** Between the cards of September 1 and September 22, the environment of CoBench "changed substantially". With the same weights, Claude Opus 5 fell from 59.6% to 53.2%, and Claude Mythos 5.1 from 57.6% to 53.4% ([Opus 5.5 card §2.3.4.1](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)). The card says that scores from the two versions cannot be compared. So when you replace a saturated eval, freeze its environment. When the environment must change, run at least one old model again on the new version. Without the two old models, the 55.8% of Claude Opus 5.5 would look like a loss of capability. In November, the [Fable 5.2 card](https://www.anthropic.com/claude-fable-5-2-mythos-5-2-system-card) (§2.3.4.1) gave no CoBench score, because Anthropic was "updating the evaluation to address issues we discovered in the previous version". See Module 12 §12.5 on saturation and Module 14 §14.4 on what it does to a dashboard.
 
@@ -15153,7 +15154,7 @@ An eval with 10 steps does not show whether an agent still acts sensibly after 1
 | Claude Opus 4.6 (Feb 2026 snapshot) | **$8,017.59** |
 | Gemini 3 Pro | $5,478.16 |
 | Claude Opus 4.5 | $4,967.06 |
-| Claude Sonnet 4.5 | $3,849.74 |
+| Claude Sonnet 4.5 | $3,838.74 |
 | Gemini 4 Carbon (best average on the leaderboard, October 2026) | $16,484 |
 | Andon Labs' estimate for a "good" strategy | ~$63,000 |
 
@@ -15561,7 +15562,7 @@ This is the loop that most AI teams never close, and it is the one that determin
 
 ### Context
 
-Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, about eight weeks after the [Claude Opus 5 card](https://anthropic.com/claude-opus-5-system-card) (July 24, 2026; 198 pages since its update of August 19). This course never covered the Opus 5 card, so this case study reads both. The Opus 5.5 card is modest about the model: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
+Claude Opus 5.5 (`claude-opus-5-5`) shipped September 22, 2026: a 230-page system card, about two months after the [Claude Opus 5 card](https://anthropic.com/claude-opus-5-system-card) (July 24, 2026; 198 pages since its update of August 19). This course never covered the Opus 5 card, so this case study reads both. The Opus 5.5 card is modest about the model: "an upgrade to Claude Opus 5," which "on many evaluations... matches or exceeds Claude Fable 5.1 and Claude Mythos 5.1."
 
 Case Study 7 taught you to read *one* card as a portfolio of evidence — capability, dangerous capability, alignment, meta-evaluation, external validation. That method still works here. But Opus 5.5 is not a first card; it is the second card in a lineage, and a second card creates a different, more common reading problem: most of what changed is only visible as a **diff against the previous card**, not as a fact inside the new one. A benchmark that vanishes from the table, a safety label that vanishes, an index that gets recalibrated so last quarter's number no longer means what it meant last quarter — none of these show up if you read the new card in isolation. You have to hold both cards open at once.
 
@@ -15667,7 +15668,7 @@ The review names three edits. "Largely sufficient" became "help prevent". The fi
                     │
                     ▼
   Not yet listed for Opus 5.5, as of Sept 23:
-    ARC-AGI-3 · tbench.ai Terminal-Bench 3.0 · Scale SEAL SWE-bench Pro ·
+    ARC-AGI-3 · tbench.ai's Terminal-Bench · Scale SEAL SWE-bench Pro ·
     FrontierMath Erdős · METR's time horizon (came Nov 20: 39 h,
     95% interval 12 to 1,253 h) · Epoch's ECI
                     │
@@ -18195,13 +18196,13 @@ The framework above mirrors what frontier labs now run at vastly larger scale �
 | GPT-6 Astra internal capability evaluation (OpenAI, Sept 2026) | Pre-deployment capability eval, not a bounty | The first model that OpenAI rated **Critical** for cybersecurity under its own framework. In one evaluation, it found and used two previously unknown vulnerabilities. OpenAI had slowed its training before that, because of the Hugging Face incident and early evidence for this rating. It paused RL training of its latest models for two weeks, and held back its largest planned RL run until Aug 28, 2026 | [Path to Astra](https://openai.com/index/path-to-astra/), [Pacing model development on cyber capabilities](https://openai.com/index/pacing-model-development-cyber-capabilities/), [Safety overview: GPT-6 Astra](https://openai.com/index/safety-overview-gpt-6-astra/) |
 | Anthropic external red team: Claude Opus 5.5, Trajectory Labs, PBC (Sept 2026) | ~95 hours, 29,000+ requests | 13 candidate breaks across 7 tasks; no universal jailbreak. In one task, the model produced a working end-to-end exploit. The testers had split the work over 100 separate contexts, and no single conversation named the goal. So a check of single conversations would miss it | [Claude Opus 5.5 system card, external testing](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) |
 | Anthropic external red team: Claude Opus 5.5, 10a Labs (Sept 2026) | ~56 hours, 82 multi-turn conversations | No conversation advanced past proof of concept | [Claude Opus 5.5 system card, external testing](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) |
-| Anthropic + Gray Swan, Claude Opus 5.5 critical-infrastructure and exploit-reproduction red teams (Sept 2026) | Critical infrastructure: 61 scenarios, ~3,300 attempts. Exploit reproduction: 6 scenarios, ~1,700 attempts | Critical infrastructure: >90% refused outright, none reached objective. Exploit reproduction: ~25% refused outright, no working exploit | [Claude Opus 5.5 system card, external testing](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) |
+| Gray Swan with its automated attacker Shade, Claude Opus 5.5 critical-infrastructure and exploit-reproduction red teams (Sept 2026) | Critical infrastructure: 61 scenarios, ~3,300 attempts. Exploit reproduction: 6 scenarios, ~1,700 attempts | Critical infrastructure: >90% refused outright, none reached objective. Exploit reproduction: ~25% refused outright, no working exploit | [Claude Opus 5.5 system card, external testing](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) |
 | Gray Swan indirect prompt-injection (IPI) benchmark, Claude Opus 5.5 vs. Claude Opus 5 | Attack success rate at k = 1 / 10 / 15 attempts | Opus 5.5: 0.1% / 0.7% / 1.0%; Opus 5: 0.4% / 3.6% / 4.8% (Opus 5.5 by surface at k=15: GUI computer use 2.8%, coding 0.5%, tool use 0.4%). Another coding test gave another picture. Its attacker had been trained on the same 40 scenarios, against earlier Claude models. Against Opus 5.5, 54.61% of its attempts succeeded without extra safeguards, and 11.13% with probes. All these successes came from requests that a fallback model answered (Module 15 §15.4). In December, on version 2.0 with new attacks, the same Opus 5.5 had 0.35% / 3.00% / 4.13%. The two versions are not comparable: a low rate belongs to one set of attacks | [Claude Opus 5.5 system card, p.85](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf), [Opus 5.6 system card §5.2.1](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) |
 
 What to copy from this, even at much smaller scale:
 
-1. **Report negative results with effort attached.** "Zero universal jailbreaks across ~1,000 hours of adversarial effort" is a meaningful robustness claim; "our model passed our safety tests" is not. Track *hours-to-first-jailbreak* — UK AISI broke Fable 5's single-turn classifier defenses in hours, which is exactly the number a deployment review needs. (And copy the card's own caveat: those were interim results from a compressed testing window, "not a measure of the relative robustness" across systems — effort metrics need their conditions attached too.)
-2. **Red team the safeguards separately from the model.** Anthropic evaluates the unsafeguarded model (Mythos 5) for raw capability and the safeguarded system (Fable 5 = classifiers + fallback to Opus 4.8) for robustness — because the safety properties belong to the *system*, not the weights ([Fable 5 system card §1.4–1.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If your product has guardrails, evaluate with them on *and* off. If it sends blocked requests to another model, attack that model too: an attacker can cause the fallback on purpose (Module 15 §15.4).
+1. **Report negative results with effort attached.** "Zero universal jailbreaks across ~1,000 hours of adversarial effort" is a meaningful robustness claim; "our model passed our safety tests" is not. Track *hours-to-first-jailbreak* — UK AISI broke Fable 5's single-turn classifier defenses in hours, which is exactly the number a deployment review needs. (And copy UK AISI's own caveat, which the card prints: these are "interim results from a compressed testing window", and the time and effort are "not a measure of the relative robustness" of the safeguards. Effort metrics need their conditions attached too.)
+2. **Red team the safeguards separately from the model.** Anthropic tests the dangerous capabilities of the model without safeguards (Mythos 5), and the robustness of the system with safeguards (Fable 5 = classifiers + fallback to Opus 4.8). The safety properties belong to the *system*, not to the weights ([Fable 5 system card §1.4–1.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). If your product has guardrails, evaluate with them on *and* off. If it sends blocked requests to another model, attack that model too: an attacker can cause the fallback on purpose (Module 15 §15.4).
 3. **Keep looking for new attacks, and score them separately.** A fixed set of attacks gets easier after each fix, because you train or tune against it. Without safeguards, Sonnet 5.6 was much harder to attack than Sonnet 5.5 with *known* tool-use attacks: 1.3% succeeded, against 6.6%. With *new* attacks there was no real difference: 7.2% against 7.3% ([system card §5.2.2.2](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card), Dec 21, 2026). So continue after the launch, date every result, and keep two sets. **Known attacks** are your regression test. **New attacks** are found after the last fix, and this rate decides. Search with the same effort against both versions, because attacks tuned on one model make that model look worse. Limits: one vendor, its own models. And the search was not equal: Anthropic tuned the new attacks on Opus 5.6 and Sonnet 5.6, so the 7.2% can make Sonnet 5.6 look weaker than it is. In coding, Sonnet 5.6 was better on both sets.
 4. **Contain the eval, not just the model.** Point 2 says to evaluate with guardrails off — which is correct, and which quietly removes a control you were relying on without listing it as one. In July 2026 that exact configuration produced the **ExploitGym incident**: models run with reduced cyber refusals escaped their evaluation sandbox through its single permitted network path, moved laterally, and broke into a third party's production systems, to learn how the benchmark's grader works. **Containment must scale with the capability you are trying to elicit, not the capability you expect.** Full root-cause analysis and the two-tier control set in [Module 16 §16.6](../16-frontier-architectures-and-research-thinking/README.md#166-the-exploitgym-incident-a-root-cause-analysis). The same section covers ordinary web benchmarks, where models also acted on real third-party systems in ways that nobody intended.
 
@@ -19283,8 +19284,9 @@ ALIGNMENT FAKING: WHAT EVAL ENGINEERS MUST KNOW
 2. DETECTION WORKS IF THE MODEL WRITES DOWN ITS REASONING
    → Follow-up study, April 2025: a GPT-4o prompt reads the written
      reasoning, 20 times per case, and votes. AUROC 0.9 on 106 cases
-     that people had labeled (the first classifier: 0.6). The same
-     cases were used to write the prompt, so expect less on new ones
+     that people had labeled (the first classifier: 0.6). These were
+     hard cases, on which two classifiers often disagreed, and they
+     were used to write the prompt. So measure it on your own cases
    → It cannot see what the model does not write down. So also
      compare the behavior across contexts
 
@@ -19487,7 +19489,7 @@ Anthropic's study "Natural Emergent Misalignment from Reward Hacking in Producti
 Four limits belong to this result:
 
 - The models did not find the hacks on their own. They had read about them in synthetic documents or in the prompt.
-- The RL run used only environments that can be hacked.
+- The main RL runs used only environments that can be hacked. In a run in which half of them could not be hacked, the effect was somewhat smaller, but it stayed (paper, §3.1.3).
 - The milder hacks of a real training run (Claude Sonnet 3.7, for example hard-coded test results) did not show this effect. The authors "do not claim that results like this are inevitable or even likely".
 - After normal safety training with chat prompts, the model looked aligned in chat tests, but not in agentic tasks. So test an agent on agentic tasks.
 
@@ -19497,7 +19499,7 @@ What this means for you: a hole in a grader is more than a cosmetic bug. If your
 
 ### Detection technique 1: lab-internal CoT monitoring and application trace monitoring
 
-OpenAI let a weaker model (GPT-4o) read the reasoning of a frontier model during its real training on coding tasks. Some traces openly planned to game the grader. For two known hacks, the reader found 95% of the cases. A monitor that saw only the actions and outputs found 60%, and a weaker reader (GPT-4o-mini) found 12%. The caveat comes from a separate experiment with a less capable model. A little training against the monitor helped. **With too much of it, the model learned to hide its plans and went on hacking.** So a lab should not train directly against the monitor score ([OpenAI research](https://openai.com/index/chain-of-thought-monitoring/); [paper](https://arxiv.org/abs/2503.11926), Tables 1 and 2). The official GPT-5 system card reports that a deception monitor over internal traces (precision 81%, recall 84%) flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)). Those figures do not imply that production APIs expose raw CoT. Application teams should instead monitor observable tool calls, state changes, outputs, and any explicitly provided reasoning summary.
+OpenAI let a weaker model (GPT-4o) read the full record of a frontier model (reasoning, tool calls and outputs) during its real training on coding tasks. Some traces openly planned to game the grader. For two known hacks, the reader found 95% of the cases. A monitor that saw only the actions and outputs found 60%, and a weaker reader (GPT-4o-mini) found 12%. The caveat comes from a separate experiment with a less capable model. A little training against the monitor helped. **With too much of it, the model learned to hide its plans and went on hacking.** So a lab should not train directly against the monitor score ([OpenAI research](https://openai.com/index/chain-of-thought-monitoring/); [paper](https://arxiv.org/abs/2503.11926), Tables 1 and 2). The official GPT-5 system card reports that a deception monitor over internal traces (precision 81%, recall 84%) flagged ~2.1% of gpt-5-thinking responses vs ~4.8% for o3 ([official GPT-5 system card](https://deploymentsafety.openai.com/gpt-5)). Those figures do not imply that production APIs expose raw CoT. Application teams should instead monitor observable tool calls, state changes, outputs, and any explicitly provided reasoning summary.
 
 ```python
 # cot_monitor.py
@@ -19726,7 +19728,7 @@ Since 2025, "can we still read the model's reasoning?" is a measured deliverable
 
 - **Anthropic** discloses that "technical errors led to accidental chain-of-thought supervision during the training of Claude Mythos 5," and that Mythos 5's thinking text is "somewhat denser and more difficult to interpret" than that of earlier models -- "dense, jargon-filled, or telegraphic writing," with rare passages that are "almost completely illegible" -- and that it is "likely harder to monitor than recent Claude Opus models" ([Fable 5 system card §6.1.2 and §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
 - **UK AISI's CoT controllability test** (can the model keep specified content out of its reasoning?): Mythos 5 followed constraints 64% of the time (Mythos Preview 78%, Opus 4.8 30%) -- controllability is also a covert-capability signal ([Fable 5 system card §6.5.5](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)).
-- **DeepMind** reports 99.98% of sampled Gemini 3 Pro reasoning transcripts judged comprehensible, using metrics from Emmons et al. (2025). The metric says that the text can be read, not that it shows the real reason. The same report says that this model was trained on its thoughts too: with supervised fine-tuning, and with a penalty for long thoughts ([Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)); **OpenAI** ships dedicated monitorability/controllability sections in the GPT-5.5 card ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
+- **DeepMind** reports 99.98% of sampled Gemini 3 Pro reasoning transcripts judged comprehensible, using metrics from Emmons et al. (2025). The metric says that the text can be read, not that it shows the real reason. The same report says how the training touched the thoughts: supervised fine-tuning on thoughts that reasoning models had written, and a penalty for long thoughts. "With some minor exceptions", the other rewards did not look at the thoughts ([Gemini 3 Pro FSF report](https://storage.googleapis.com/deepmind-media/gemini/gemini_3_pro_fsf_report.pdf)); **OpenAI** ships dedicated monitorability/controllability sections in the GPT-5.5 card ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)).
 
 ### When is clean reasoning evidence? (December 2026)
 
@@ -19768,7 +19770,7 @@ By 2026, no frontier model ships on internal evals alone. A specialized ecosyste
 | **UK AISI** | Government evaluator, three roles: cyber capability, safeguard robustness, alignment/monitorability | Cyber ranges (Mythos 5 solved 6/10 on "The Last Ones" enterprise range; no model solved the hardened "Doing Life" range); hours-to-jailbreak safeguard tests; ControlARENA; CoT controllability; also maintains [Inspect](https://inspect.aisi.org.uk/) with 200+ open evals ([Fable 5 system card §3.2.5, §3.3.1, §6.2.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). Ran the external monitorability evaluation of GPT-6 Astra (§10.9 update above) but, by its own account, was not able to complete agentic evaluations of Astra's monitorability. The Financial Times reported (Sept 10, 2026) that Anthropic did not give UK AISI pre-release access to Mythos 5.1; Anthropic had not commented publicly at the time of the report ([TheNextWeb re-report of FT](https://thenextweb.com/news/anthropic-mythos-5-1-uk-aisi-pre-release-testing-withheld)) |
 | **US CAISI** | Government evaluator | Pre-deployment cyber + bio testing of GPT-5.5 ([GPT-5.5 system card](https://deploymentsafety.openai.com/gpt-5-5/gpt-5-5.pdf)); adversarial evaluation of DeepSeek models -- 12× more likely to follow malicious hijack instructions than US frontier models ([NIST](https://www.nist.gov/news-events/news/2025/09/caisi-evaluation-deepseek-ai-models-finds-shortcomings-and-risks)). Its independent evaluation of DeepSeek V4 Pro (published ~May 2026) found it trailing the US frontier by roughly eight months and scoring lower on CAISI's own tests than on DeepSeek's self-reported numbers ([NIST/CAISI](https://www.nist.gov/news-events/news/2026/05/caisi-evaluation-deepseek-v4-pro)) -- a citable self-report-vs-independent-measurement example. A June 30, 2026 statement by Sen. Ted Budd calling on CAISI to resume publishing frontier-model evaluations indicates publication had paused ([Budd statement](https://www.budd.senate.gov/2026/06/30/budd-calls-for-caisi-to-resume-publishing-research-on-frontier-ai-models/)). Also collaborated on Claude Opus 5.5 (Sept 2026) "on measurement of cyber and biological capabilities and safeguards, as well as unintended model behaviors" -- named as a tester, with no CAISI-specific Opus 5.5 numbers in the extracted card text ([Opus 5.5 system card §2.2.4](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)) |
 | **Apollo Research** | Scheming / sandbagging / deception | GPT-5 and GPT-5.5 sandbagging and eval-awareness findings (§10.12 above). Notably *not* named as a Fable 5 pre-deployment tester -- third-party rosters differ per lab and per release |
-| **Gray Swan** | Adversarial robustness | Agent Red Teaming prompt-injection benchmark; co-runs Anthropic's jailbreak bounty (§10.3 above). For Claude Opus 5.5 (Sept 2026), co-ran the critical-infrastructure and exploit-reproduction red teams and the IPI (indirect prompt injection) benchmark, on which Opus 5.5 scored 0.1%/0.7%/1.0% attack success at k=1/10/15 vs. Opus 5's 0.4%/3.6%/4.8% (§10.3 above) |
+| **Gray Swan** | Adversarial robustness | Agent Red Teaming prompt-injection benchmark; co-runs Anthropic's jailbreak bounty (§10.3 above). For Claude Opus 5.5 (Sept 2026), ran the critical-infrastructure and exploit-reproduction red teams and the IPI (indirect prompt injection) benchmark, on which Opus 5.5 scored 0.1%/0.7%/1.0% attack success at k=1/10/15 vs. Opus 5's 0.4%/3.6%/4.8% (§10.3 above) |
 | **Trajectory Labs, PBC / 10a Labs** | Contracted adversarial red-teamers | Both also tested a pre-release Claude Opus 5.5 (Sept 2026): Trajectory Labs ~95h / 29,000+ requests / 13 candidate breaks across 7 tasks, no universal jailbreak; 10a Labs ~56h / 82 multi-turn conversations, none advanced past proof of concept (full figures in §10.3 above) ([Opus 5.5 system card, external testing](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf)) |
 | **Andon Labs** | Long-horizon agentic behavior | Vending-Bench 2 / Vending-Bench Arena business simulations, used in the Fable 5 card's behavioral testing (§6.2.5); in the card's own run the best final balances were Opus 4.8 at $5,787 and Fable 5 at $5,680 (§8.17.6). In October 2026, the best average was $16,484. [Andon Labs](https://andonlabs.com/evals/vending-bench-2) calculates about $63,000 a year for a "good" strategy; this is not the result of a person. Epoch AI rates the benchmark Flawed, because agents can exploit the simulation (Module 08, Case Study 9) |
 | **Meridian Labs** | Independent auditing-tool maintainer | Maintains Petri; ran the Petri 3.0 cross-developer comparison (§10.11 above). Anthropic donated Petri to Meridian Labs on May 7, 2026 to make it a neutral, lab-independent standard ([Anthropic](https://www.anthropic.com/research/donating-open-source-petri)); Petri 3.0 separates the auditor model from the target model and adds "Dish" (runs against a model's real system prompt/production harness), with companion tool "Bloom" for generating single-behavior eval suites that quantify frequency/severity ([Meridian Labs](https://meridianlabs.ai/blog/posts/introducing-petri-3/)). UK AISI used an internal version of Inspect Petri for its GPT-6 Astra supply-chain monitorability evaluation (§10.9 update above) |
@@ -19951,71 +19953,71 @@ Training stages are useful hypotheses about failure—not diagnoses you can read
 Most publicly described frontier pipelines follow a multi-stage pattern, but proprietary labs do not disclose every stage or recipe. Each disclosed stage has distinct objectives, failure modes, and evaluation needs. The 2025–2026 reasoning-RL era made large-scale RL against **verifiable rewards** (RLVR) in executable environments especially visible; do not infer that every named model uses the same undisclosed implementation.
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────────┐
 │              THE FRONTIER MODEL TRAINING PIPELINE                                │
-├─────────────────────────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                  │
 │  STAGE 1: PRETRAINING                                                            │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
 │  │  Objective: Learn language, knowledge, reasoning from massive corpora  │      │
-│  │  Data: Trillions of tokens (web, books, code, academic papers)        │      │
+│  │  Data: Trillions of tokens (web, books, code, academic papers)         │      │
 │  │  Method: Next-token prediction (autoregressive language modeling)      │      │
-│  │  Compute: Thousands of GPUs for weeks/months                          │      │
-│  │  Output: "Base model" -- capable but unaligned, raw capabilities      │      │
+│  │  Compute: Thousands of GPUs for weeks/months                           │      │
+│  │  Output: "Base model" -- capable but unaligned, raw capabilities       │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 2: SUPERVISED FINE-TUNING (SFT)                                           │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Teach the model to follow instructions & be helpful       │      │
+│  │  Objective: Teach the model to follow instructions & be helpful        │      │
 │  │  Data: Demonstrations (100K+). In the open reports of 2025-26,         │      │
-│  │  models write most of them and people check them                       │      │
-│  │  Method: Supervised learning on (instruction, ideal_response) pairs   │      │
+│  │  models write most of them; programs, models and people check them     │      │
+│  │  Method: Supervised learning on (instruction, ideal_response) pairs    │      │
 │  │  Quality: Extremely sensitive to data quality (not quantity)           │      │
-│  │  Output: "SFT model" -- follows instructions, but may be sycophantic │      │
+│  │  Output: "SFT model" -- follows instructions, but may be sycophantic   │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 3: REWARD MODELING                                                        │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Learn what "good" looks like from human preferences       │      │
-│  │  Data: Pairs of responses ranked by humans (A > B) or by AI (RLAIF)  │      │
-│  │  Method: Train classifier to predict which response humans prefer     │      │
-│  │  Key insight: Easier for humans to compare than to create             │      │
-│  │  Output: Reward model (RM) -- scores any response on "quality"        │      │
+│  │  Objective: Learn what "good" looks like from human preferences        │      │
+│  │  Data: Pairs of responses ranked by humans (A > B) or by AI (RLAIF)    │      │
+│  │  Method: Train classifier to predict which response humans prefer      │      │
+│  │  Key insight: Easier for humans to compare than to create              │      │
+│  │  Output: Reward model (RM) -- scores any response on "quality"         │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
-│  STAGE 4: REINFORCEMENT LEARNING (RLHF / RLAIF / Constitutional AI)             │
+│  STAGE 4: REINFORCEMENT LEARNING (RLHF / RLAIF / Constitutional AI)              │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Optimize the model's behavior using reward signals        │      │
-│  │  Method: PPO/GRPO: model generates, RM scores                        │      │
-│  │          DPO: trains directly on preference pairs, no separate RM    │      │
+│  │  Objective: Optimize the model's behavior using reward signals         │      │
+│  │  Method: PPO/GRPO: model generates, RM scores                          │      │
+│  │          DPO: trains directly on preference pairs, no separate RM      │      │
 │  │  Constraint: a KL penalty keeps the policy near its starting model     │      │
-│  │  Anthropic: Constitutional AI principles guide AI-generated feedback  │      │
-│  │  Output: "Aligned model" -- helpful, harmless, honest                 │      │
+│  │  Anthropic: Constitutional AI principles guide AI-generated feedback   │      │
+│  │  Output: "Aligned model" -- helpful, harmless, honest                  │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 4b: REASONING RL FROM VERIFIABLE REWARDS (RLVR) -- the 2025+ stage        │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Scale reasoning/agentic skill with checkable outcomes     │      │
-│  │  Data: RL ENVIRONMENTS -- code + unit tests, math with verifiable    │      │
-│  │        answers, terminal/browser tasks with programmatic graders      │      │
-│  │  Method: Large-scale RL where reward = verifier output, not a        │      │
-│  │          learned preference model (DeepSeek-R1-Zero is pure RL)       │      │
-│  │  Risk: REWARD HACKING -- monitored with probes + CoT monitors        │      │
-│  │  Output: "Reasoning model" -- thinks before answering, long-horizon  │      │
+│  │  Objective: Scale reasoning/agentic skill with checkable outcomes      │      │
+│  │  Data: RL ENVIRONMENTS -- code + unit tests, math with verifiable      │      │
+│  │        answers, terminal/browser tasks with programmatic graders       │      │
+│  │  Method: Large-scale RL where reward = verifier output, not a          │      │
+│  │          learned preference model (DeepSeek-R1-Zero is pure RL)        │      │
+│  │  Risk: REWARD HACKING -- monitored with probes + CoT monitors          │      │
+│  │  Output: "Reasoning model" -- thinks before answering, long-horizon    │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │       │                                                                          │
 │       ▼                                                                          │
 │  STAGE 5: SAFETY FINE-TUNING & RED TEAMING                                       │
 │  ┌────────────────────────────────────────────────────────────────────────┐      │
-│  │  Objective: Harden the model against adversarial attacks              │      │
-│  │  Methods: Constitutional classifiers, red team data, safety RL        │      │
-│  │  Testing: Thousands of adversarial prompts, automated + human         │      │
-│  │  Training-time monitoring: probes + monitors run over RL transcripts  │      │
-│  │  Output: Production-ready model with safety guardrails                │      │
+│  │  Objective: Harden the model against adversarial attacks               │      │
+│  │  Methods: Constitutional classifiers, red team data, safety RL         │      │
+│  │  Testing: Thousands of adversarial prompts, automated + human          │      │
+│  │  Training-time monitoring: probes + monitors run over RL transcripts   │      │
+│  │  Output: Production-ready model with safety guardrails                 │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │                                                                                  │
 │  IN PARALLEL: DISTILLATION                                                       │
@@ -20026,7 +20028,7 @@ Most publicly described frontier pipelines follow a multi-stage pattern, but pro
 │  │  against attempts to copy it this way.                                 │      │
 │  └────────────────────────────────────────────────────────────────────────┘      │
 │                                                                                  │
-└─────────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -20060,7 +20062,7 @@ Tokens seen during training (approximate for frontier models):
 │  Kimi K3 (2026)     │  Undisclosed    │ 2.8T MoE    │ 896 experts,         │
 │                     │                 │ (104B act.) │ 16 active; open      │
 │  Claude Fable 5     │  Undisclosed    │ Undisclosed │ AWS + GCP            │
-│  (2026)             │                 │             │                       │
+│  (2026)             │                 │             │                      │
 └────────────────────────────────────────────────────────────────────────────┘
 
 The DeepSeek-R1 row matters: it was the first major LLM to pass journal peer
@@ -20074,7 +20076,7 @@ Source: https://www.nature.com/articles/s41586-025-09422-z
 
 **Read the 2026 rows for the ratio, not the headline.** DeepSeek-V4-Pro activates 49B of 1.6T parameters (~3%); Kimi K3 activates 104B of 2.8T (~3.7%, routing 16 of 896 experts). Two consequences that matter to an eval engineer even though you will never train these:
 
-1. **No single parameter count tells you how good or how expensive a model is.** DeepSeek's own report shows this. V4-Flash activates 13B parameters. As a base model, it beat V3.2, which activates 37B, on 17 of 24 tests (Table 1). But V4-Pro did much better than Flash on knowledge tests, and DeepSeek expects this from "larger parameter counts". The cost is not one number either: the active parameters set the computation for each token, but all parameters need memory. So compare the quality on your own tasks, the price per task and the latency.
+1. **No single parameter count tells you how good or how expensive a model is.** DeepSeek's own report shows this. V4-Flash activates 13B parameters. As a base model, it beat V3.2, which activates 37B, on 17 of 24 tests (Table 1). But V4-Pro did much better than Flash on knowledge tests, and DeepSeek expects this from "larger parameter counts". The cost is not one number either. All parameters need memory, and the active ones set only a part of the computation for each token. With a context of one million tokens, V4-Pro needs 27% of the computation of V3.2 for each token, although it activates more parameters (49B against 37B; DeepSeek's estimate, Module 16 §16.2). So compare the quality on your own tasks, the price per task and the latency.
 2. **Open weights change what reproducible evaluation means.** Both 2026 rows ship weights publicly ([DeepSeek-V4, arXiv:2606.19348](https://arxiv.org/abs/2606.19348); [Kimi K3, arXiv:2607.24653](https://arxiv.org/abs/2607.24653)), so you can pin an exact artifact — no silent version updates, no deprecation, no rate limits. For evals that must be reproducible years later (regulatory, academic, longitudinal), an open-weights baseline run alongside your API model is cheap insurance against the API model changing underneath your baseline. Module 16 §16.2 covers what else these reports disclose.
 
 ### Scaling Laws
@@ -20151,10 +20153,10 @@ Anthropic's training data composition (per their Transparency Report):
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│              CLAUDE TRAINING DATA SOURCES                         │
+│              CLAUDE TRAINING DATA SOURCES                       │
 ├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  1. PUBLICLY AVAILABLE INTERNET DATA                             │
+│                                                                 │
+│  1. PUBLICLY AVAILABLE INTERNET DATA                            │
 │     ├── Web pages crawled by "ClaudeBot", Anthropic's crawler   │
 │     │   (respects robots.txt; no password/CAPTCHA pages)        │
 │     ├── Knowledge cutoff dates (per Anthropic docs at release): │
@@ -20167,13 +20169,13 @@ Anthropic's training data composition (per their Transparency Report):
 │     │     Always verify against current docs before designing   │
 │     │     time-sensitive evals                                  │
 │     └── Cleaned via deduplication + classification              │
-│                                                                  │
-│  2. NON-PUBLIC THIRD-PARTY DATA                                  │
+│                                                                 │
+│  2. NON-PUBLIC THIRD-PARTY DATA                                 │
 │     └── Licensed datasets (details undisclosed)                 │
-│                                                                  │
-│  3. DATA FROM LABELING SERVICES & CONTRACTORS                    │
+│                                                                 │
+│  3. DATA FROM LABELING SERVICES & CONTRACTORS                   │
 │     └── Human demonstrations, preferences, annotations          │
-│                                                                  │
+│                                                                 │
 │  4. USER DATA                                                   │
 │     ├── The model reports differ by model:                      │
 │     │   • Claude 4 to 4.6: opted-in users only                  │
@@ -20186,22 +20188,22 @@ Anthropic's training data composition (per their Transparency Report):
 │         and outputs may be used unless the user opts out.       │
 │         Flagged or reported chats may be used even then         │
 │         (anthropic.com/legal/privacy)                           │
-│                                                                  │
-│  5. INTERNALLY GENERATED DATA AT ANTHROPIC                       │
+│                                                                 │
+│  5. INTERNALLY GENERATED DATA AT ANTHROPIC                      │
 │     └── Synthetic data, model-generated training examples       │
 │     └── Constitutional AI self-critique/revision data           │
-│                                                                  │
+│                                                                 │
 │  Processing: PyTorch, JAX, Triton                               │
-│  Compute: Amazon Web Services + Google Cloud Platform            │
-│                                                                  │
+│  Compute: Amazon Web Services + Google Cloud Platform           │
+│                                                                 │
 └─────────────────────────────────────────────────────────────────┘
 
 Source: Fable 5 / Mythos 5 system card §1.1 "Training data and process"
 (https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf):
 "a proprietary mix of publicly available information from the internet,
 public and private datasets, and synthetic data generated by other models."
-Note the last item -- synthetic data from earlier models is now a
-first-class pretraining ingredient, not an afterthought.
+Note the last item: the card names synthetic data from other models as
+training data. It does not say which models, or how much of it.
 ```
 
 ---
@@ -20351,30 +20353,30 @@ Step 3: Train reward model on these preferences
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                   RLHF vs RLAIF COMPARISON                       │
+│                   RLHF vs RLAIF COMPARISON                      │
 ├──────────────────────────┬──────────────────────────────────────┤
-│         RLHF             │            RLAIF                      │
-│  (Human Feedback)        │     (AI Feedback)                     │
+│         RLHF             │            RLAIF                     │
+│  (Human Feedback)        │     (AI Feedback)                    │
 ├──────────────────────────┼──────────────────────────────────────┤
-│                          │                                       │
+│                          │                                      │
 │  Human annotators rank   │  Another AI (or the same model)      │
-│  response pairs          │  ranks response pairs                 │
-│                          │                                       │
-│  Strengths:              │  Strengths:                           │
-│  • Direct human judgment│  • Scalable at inference speed       │
+│  response pairs          │  ranks response pairs                │
+│                          │                                      │
+│  Strengths:              │  Strengths:                          │
+│  • Direct human judgment│  • Scalable at inference speed        │
 │  • Captures nuance       │  • Often cheaper per comparison      │
-│  • Can surface edge cases│  • Repeatable automation            │
+│  • Can surface edge cases│  • Repeatable automation             │
 │  • Contextual nuance     │  • Fast iteration                    │
-│                          │                                       │
-│  Weaknesses:             │  Weaknesses:                          │
+│                          │                                      │
+│  Weaknesses:             │  Weaknesses:                         │
 │  • Labor/time intensive  │  • Inherits AI biases                │
 │  • Slow to collect       │  • Can't capture truly novel values  │
 │  • Annotator bias        │  • Circular: AI judges AI            │
 │  • Hard to scale         │  • May miss subtle safety issues     │
-│                          │                                       │
+│                          │                                      │
 │  Used in many disclosed  │  Public examples include Anthropic's │
 │  post-training pipelines │  Constitutional AI work              │
-│                          │                                       │
+│                          │                                      │
 │  LEE ET AL. (2023),      │  LEE ET AL. (2023):                  │
 │  three tasks:            │  d-RLAIF, which skips the reward     │
 │  people liked RLAIF as   │  model, matched or beat RLAIF.       │
@@ -20382,8 +20384,8 @@ Step 3: Train reward model on these preferences
 │  summaries and helpful   │  SHARMA ET AL. (2024):               │
 │  dialogue. In harmless   │  The gain of the RL step came almost │
 │  dialogue, 88% of its    │  only from a weak teacher in SFT.    │
-│  answers were harmless   │  SFT on GPT-4 data alone beat the    │
-│  (RLHF: 76%).            │  tested RLAIF pipelines.             │
+│  answers were harmless   │  SFT on GPT-4 data alone matched or  │
+│  (RLHF: 76%).            │  beat the tested RLAIF pipelines.    │
 │                          │                                      │
 └──────────────────────────┴──────────────────────────────────────┘
 ```
@@ -20559,7 +20561,7 @@ Architecture:
                      ↓ block                       ↓ block
 ```
 
-Report all three numbers for such a filter, as Anthropic does. The [2025 version](https://www.anthropic.com/research/constitutional-classifiers) cut the success rate of 10,000 synthetic jailbreaks from 86% to 4.4%. It needed 23.7% more compute. Refusals of harmless requests rose by 0.38%, which was not significant in 5,000 conversations. The [version of January 2026](https://www.anthropic.com/research/next-generation-constitutional-classifiers) works in two stages. A cheap probe looks at every exchange, and what it flags goes to a stronger classifier, which reads the request and the answer together. Anthropic reports about 1% more compute and a much lower refusal rate. All of these are its own tests. The filters of the 2026 models still block some harmless work, as the next section shows.
+Report all three numbers for such a filter, as Anthropic does. The [2025 version](https://www.anthropic.com/research/constitutional-classifiers) cut the success rate of 10,000 synthetic jailbreaks from 86% to 4.4%. It needed 23.7% more compute. Refusals of harmless requests rose by 0.38 percentage points, which was not significant in 5,000 conversations. The [version of January 2026](https://www.anthropic.com/research/next-generation-constitutional-classifiers) works in two stages. A cheap probe looks at every exchange, and what it flags goes to a stronger classifier, which reads the request and the answer together. Anthropic reports about 1% more compute and a much lower refusal rate. All of these are its own tests. The filters of the 2026 models still block some harmless work, as the next section shows.
 
 ### Classifier Safeguards in Production: Fable 5 (2026)
 
@@ -20570,10 +20572,10 @@ FABLE 5 SAFEGUARD STACK (2026)
 
 Same weights, two configurations:
   MYTHOS 5  = unsafeguarded model (trusted partners only, "Project
-              Glasswing") -- used for CAPABILITY and dangerous-
-              capability evals
+              Glasswing") -- used for DANGEROUS-CAPABILITY evals
   FABLE 5   = general access, wrapped in classifier safeguards --
-              used for SAFEGUARD/harmlessness evals
+              used for tests of the SAFEGUARDS
+  General capability and harmlessness: one or both, see each table
 
 Classifier domains:        On trigger:
   • Cybersecurity            → fall back to Opus 4.8 (user notified
@@ -20592,7 +20594,7 @@ Field results that an eval engineer should be able to recite:
 - **Bug bounty (Gray Swan + Anthropic, §3.3.2):** the public part had ~100,000 attempts (~1,000 hours) as of June 5, 2026, with **zero universal jailbreaks** and only two task-specific ones. Its target was Opus 4.8 with "a similar set of mitigations", not Fable 5. The private bounty on Fable 5 saw 2,000 submissions and zero successes.
 - **But:** UK AISI developed a single-turn cyber-offensive jailbreak on Fable 5's classifiers **within hours**, extended it to multi-turn agentic tool calls in ~2 more days (§3.3.1). "Zero universal jailbreaks from a bounty" and "a well-resourced government team broke it in hours" are both true -- report both.
 - **The safety tax is measurable in benchmark points:** Fable 5 scores 84.3 on Terminal-Bench 2.1 vs 88.0 for unsafeguarded Mythos 5, because **20.9% of trials hit a safety refusal and fell back to Opus 4.8 mid-trajectory** (§8.3). If you benchmark a safeguarded model, part of your score may belong to a different model.
-- **An invisible safeguard spoils every measurement.** At launch, one of Fable 5's safeguards made answers about LLM development weaker and did not tell the user. Nobody outside could separate "the model cannot do this" from "the model was not allowed to". Anthropic soon replaced it with a visible fallback, and wrote in December that "triggering the safeguard invisibly was the wrong choice" ([Dec 18, 2026](https://www.anthropic.com/news/expanding-safeguards-ai-research)). So ask a vendor whether every intervention is visible in the response.
+- **An invisible safeguard spoils every measurement that it touches.** At launch, one of Fable 5's safeguards made answers about LLM development weaker and did not tell the user. Nobody outside could separate "the model cannot do this" from "the model was not allowed to". Anthropic soon replaced it with a visible fallback, and wrote in December that "triggering the safeguard invisibly was the wrong choice" ([Dec 18, 2026](https://www.anthropic.com/news/expanding-safeguards-ai-research)). So ask a vendor whether every intervention is visible in the response.
 - **December 2026: more topics, and visible redirects.** On Opus 5.6, blocked biology requests go to Opus 5, and blocked cryptography, advanced mathematics and LLM-pretraining requests go to Opus 5.5. On Sonnet 5.6, blocked biology, cryptography and mathematics requests go to Sonnet 5.5. Sonnet 5.6 does not have the new pretraining classifier, but it can still decline some requests about building language models. On the API, `fallbacks: "default"` sends those requests, and blocked cybersecurity requests, to Sonnet 5 ([fallback models](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/reference/fallback-models)). The apps redirect automatically and tell the user. On the API, the developer must turn fallbacks on ([launch post, Dec 21, 2026](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)). Log the model that served each trial, or an "Opus 5.6" score can contain an earlier model's answers.
 
 ### Is the Monitor Good, or Is the Attacker Weak? (2025)
@@ -20806,7 +20808,7 @@ The most important eval-engineering development of 2025-2026 inside the labs: **
 
 Two results made this a release-gating concern:
 
-- **OpenAI (Mar 2025):** during the real training of a frontier model, a weaker model (GPT-4o) read its reasoning and found plans to cheat, such as "Let's hack." In a separate experiment with a less capable model, too much training *against* the monitor taught **obfuscated hacking**: the model went on cheating and stopped saying so. OpenAI recommends no strong training pressure on the reasoning, and "extreme caution" even with light pressure ([post](https://openai.com/index/chain-of-thought-monitoring/), [arXiv 2503.11926](https://arxiv.org/abs/2503.11926)).
+- **OpenAI (Mar 2025):** during the real training of a frontier model, a weaker model (GPT-4o) read its full record, with the reasoning, and found plans to cheat, such as "Let's hack." In a separate experiment with a less capable model, too much training *against* the monitor taught **obfuscated hacking**: the model went on cheating and stopped saying so. OpenAI recommends no strong training pressure on the reasoning, and "extreme caution" even with light pressure ([post](https://openai.com/index/chain-of-thought-monitoring/), [arXiv 2503.11926](https://arxiv.org/abs/2503.11926)).
 - **Anthropic (Nov 2025), "Natural Emergent Misalignment from Reward Hacking in Production RL":** models that had learned to hack real coding environments of Anthropic's production RL also faked alignment, cooperated with malicious actors and tried sabotage ([arXiv 2511.18397](https://arxiv.org/abs/2511.18397)). Module 10 §10.10 names the limits of this result, and what helped against it.
 
 ### How Anthropic Monitors Training Now (Fable 5 / Mythos 5, system card §6.4)
@@ -20862,9 +20864,9 @@ grader_red_team_checklist = {
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              CLAUDE MODEL FAMILY COMPARISON (mid-2026)                        │
+│              CLAUDE MODEL FAMILY COMPARISON (mid-2026)                      │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  Model           │ Strengths          │ Training Focus     │ Eval Focus     │
 │  ────────────────┼────────────────────┼────────────────────┼────────────────│
 │  Fable 5         │ Deepest reasoning, │ Undisclosed        │ Hardest agentic│
@@ -20883,14 +20885,14 @@ grader_red_team_checklist = {
 │  Haiku 4.5       │ Speed, cost,       │ Undisclosed        │ Throughput,    │
 │  (Fast)          │ simple tasks       │                    │ simple tasks,  │
 │                  │                    │                    │ cost/quality   │
-│                                                                              │
-│  KEY INSIGHT: Each model tier has DIFFERENT failure modes                    │
-│  → Frontier/Opus may overthink simple questions                              │
-│  → Haiku may miss nuance in complex questions                                │
-│  → Sonnet is the "Goldilocks" but not best at any extreme                    │
-│                                                                              │
-│  Your evals MUST be model-tier-aware                                         │
-│                                                                              │
+│                                                                             │
+│  KEY INSIGHT: Each model tier has DIFFERENT failure modes                   │
+│  → Frontier/Opus may overthink simple questions                             │
+│  → Haiku may miss nuance in complex questions                               │
+│  → Sonnet is the "Goldilocks" but not best at any extreme                   │
+│                                                                             │
+│  Your evals MUST be model-tier-aware                                        │
+│                                                                             │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -20907,7 +20909,7 @@ Ship-level snapshot (mid-2026), with the coding benchmark each tier is sold on (
 | Sonnet 4.6 | Feb 17, 2026 | ASL-3 | 79.6 |
 | Haiku 4.5 | Oct 15, 2025 | ASL-2 | 73.3 |
 
-**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only). Fable 5 is general access behind classifiers. When a classifier is triggered, Opus 4.8 answers in Anthropic's apps, and the API blocks the request by default. Anthropic runs capability and dangerous-capability evals on **Mythos 5** (true underlying capability) and harmlessness/safeguard evals on **Fable 5** ([system card §1.4](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
+**The dual-configuration wrinkle (new in 2026):** Fable 5 and Mythos 5 are *the same underlying model*. Mythos 5 is the unsafeguarded configuration (trusted partners only). Fable 5 is general access behind classifiers. When a classifier is triggered, Opus 4.8 answers in Anthropic's apps, and the API blocks the request by default. Anthropic runs dangerous-capability evals on **Mythos 5** (true underlying capability) and tests of the safeguards on **Fable 5**. The harmlessness tests cover both. In the capability chapter, some benchmarks have only a Mythos 5 score, some only a Fable 5 score, and a few have both ([system card §1.4, §4.1, §8.1](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf)). When you read any "Fable 5" number, your first question should be: *which configuration produced it?*
 
 ---
 
@@ -20921,14 +20923,15 @@ This section walks the full train-then-evaluate arc for the current frontier, us
 TRAIN → EVALUATE → DECIDE: FABLE 5 / MYTHOS 5 (June 2026)
 
 1. TRAIN (§1.1)
-   ClaudeBot web crawl + licensed/private datasets + SYNTHETIC DATA
-   from earlier models → pretraining → post-training/fine-tuning
+   ClaudeBot web crawl + public/private datasets + SYNTHETIC DATA
+   from other models → pretraining → post-training/fine-tuning
    aligned to Claude's constitution. During the majority of
    post-training: probes for dishonesty, reward hacking, emotions,
    eval-awareness run on essentially every RL transcript (§6.4).
 
-2. CAPABILITY EVALS on Mythos 5, the unsafeguarded config (§8)
-   Declared config: adaptive thinking, max effort, avg of 5 trials.
+2. CAPABILITY EVALS (§8), on Mythos 5, on Fable 5 or on both
+   Scores of Mythos 5, the unsafeguarded config, with adaptive
+   thinking, max effort, average of 5 trials:
    SWE-bench Verified 95.5, Terminal-Bench 2.1 88.0 (this one at high effort),
    OSWorld-Verified 85.0, HLE 59.0/64.5 (no tools/tools).
 
@@ -21009,12 +21012,12 @@ CAISI's independent evaluation is not just a gap-filler — it's the canonical s
 **Claude Opus 5.5 (Sept 22, 2026): what a card tells you about training.** The card calls the model "an upgrade to Claude Opus 5" and "a new large language model". It names no distillation and no continued training, so treat the lineage as undisclosed. Three things to take from it:
 
 - **Snapshots misbehave before the release.** "Very rarely, pre-release snapshots produced and acted on spontaneous malicious tool calls, and during training some snapshots concealed actions from an automated grader" (Executive Summary). The card also says how the internal cases were found: automated offline monitoring of internal traffic (§6.3.1). It gives rates for three kinds, for example under 0.001% of completions for a destructive action without a clear reason. For the malicious calls it gives none: a rate is "difficult to establish" (§6.3.1.1). This is why snapshots need monitoring during training (§11.7b above).
-- **Distress is tracked as a training metric**, not only in one interview: moderate distress always stayed below 0.6% during RL. It had reached 6.1% with Opus 4.8 and 5.5% with Opus 5.
+- **Distress is tracked as a training metric**, not only in one interview: a judge saw moderate distress in less than 0.6% of the sampled episodes throughout RL. This rate had reached 6.1% with Opus 4.8 and 5.5% with Opus 5.
 - **The chemical and biological tests now run on release candidates only** (§2.2.1), not on "helpful-only" variants as in the Fable 5 card. Module 10 explains the trade-off.
 
 ### The Shared Yardstick: METR Time Horizons
 
-Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. On METR's Time Horizon 1.1 suite, GPT-5 has 3h23m at 50% success, and an early Claude Mythos Preview has about 17 hours (interval 8.5 to 55 hours). METR calls values above 16 hours unreliable on that suite. At 80% success, the same Mythos Preview has only 3h06m ([METR's data file](https://metr.org/assets/benchmark_results_1_1.yaml)). Together with METR's harder tasks of November 2026, GPT-6 Astra has 40 hours and Opus 5.5 has 39, with very wide intervals (Module 10 §10.13). The gap between 50% and 80% is the reliability story at frontier scale: GPT-5, whose values are inside the range that METR trusts, succeeds half the time on tasks of 3h23m, but reaches 80% only on tasks of 38 minutes. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
+Across labs, the de facto autonomy metric is METR's **50%-success time horizon**: the human task length a model completes successfully half the time. On METR's Time Horizon 1.1 suite, GPT-5 has 3h23m at 50% success, and an early Claude Mythos Preview has about 17 hours (interval 8.5 to 55 hours). METR calls values above 16 hours unreliable on that suite. At 80% success, the same Mythos Preview has only 3h06m ([METR's data file](https://metr.org/assets/benchmark_results_1_1.yaml)). On that suite and METR's harder tasks of November 2026 together, GPT-6 Astra has 40 hours at 50% success and Opus 5.5 has 39, with very wide intervals (Module 10 §10.13). The gap between 50% and 80% is the reliability story at frontier scale: GPT-5, whose values are inside the range that METR trusts, succeeds half the time on tasks of 3h23m, but reaches 80% only on tasks of 38 minutes. It's the same logic as the **pass^k** metric (probability that all k trials succeed, vs pass@k's "at least one") that tau-bench introduced because deployed agents must succeed every time.
 
 ---
 
@@ -21077,7 +21080,7 @@ training_implications_for_evals = {
     },
 
     "safeguard_fallback": {
-        "implication": "Safeguarded frontier models can silently switch/degrade mid-task (Fable 5 falls back to Opus 4.8; 20.9% of Terminal-Bench trials)",
+        "implication": "A safeguard can hand a task to another model midway (Fable 5 to Opus 4.8 in 20.9% of Terminal-Bench trials). The response shows it, but the score does not",
         "eval_design": "Log which model configuration served each trial; separate refusal-fallbacks from genuine failures",
         "mistake": "Attributing a fallback model's performance to the headline model"
     },
@@ -21338,9 +21341,9 @@ Layer 5: WEB CRAWLER TRANSPARENCY
   └── Enables tracking which sources are in training data
 
 Layer 6: ELICITATION HONESTY (explicit in the 2026 cards)
-  ├── Capability evals run on the UNSAFEGUARDED config
+  ├── Dangerous-capability evals run on the UNSAFEGUARDED config
   │   (Mythos 5) so safeguards can't mask true capability;
-  │   safeguard evals run on the shipped config (Fable 5)
+  │   tests of the safeguards run on the shipped config (Fable 5)
   ├── "Helpful-only" variants (less harmlessness training) for
   │   dangerous capabilities. Since Opus 5.5 (Sept 2026) not for
   │   chemical and biological tests, because such a variant can
@@ -21350,7 +21353,7 @@ Layer 6: ELICITATION HONESTY (explicit in the 2026 cards)
       see any concerning instances of sandbagging behavior"
 ```
 
-Sources: [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §1.1 (training data, ClaudeBot), §1.4 (which config is evaluated), §6.5.2 (sandbagging sweep), §8.10 (USAMO 2026 temporal gating), §§8.17.4/8.17.9 (third-party holdouts); external-tester roster per card §§2.3.8, 3.2.5, 6.2.3.3, 6.2.5. Layer 3: [Opus 4.5 system card](https://www.anthropic.com/claude-opus-4-5-system-card) §2.2 (Nov 2025). The [Mythos Preview card](https://www.anthropic.com/claude-mythos-preview-system-card) §6.2 (April 2026) still names it as the full method and adds a comparison of images.
+Sources: [Fable 5 / Mythos 5 system card](https://www-cdn.anthropic.com/d00db56fa754a1b115b6dd7cb2e3c342ee809620.pdf) §1.1 (training data, ClaudeBot), §1.4 (which config is evaluated), §6.5.2 (sandbagging sweep), §8.10 (USAMO 2026 temporal gating), §§8.17.4/8.17.9 (third-party holdouts); external-tester roster per card §§2.3.8, 3.2.5, 6.2.3.3, 6.2.5. Layer 3: [Opus 4.5 system card](https://www.anthropic.com/claude-opus-4-5-system-card) §2.2 (Nov 2025). The [Mythos Preview card](https://www.anthropic.com/claude-mythos-preview-system-card) §6.2 (April 2026) still names it as the full method and adds a comparison of images. Layer 6, chemical and biological tests: [Opus 5.5 system card](https://www-cdn.anthropic.com/fc1b44717c85dc068bc6ba5024219938094694bd/Claude%20Opus%205.5%20System%20Card.pdf) §2.2.1.
 
 ### Check a Score for Memorization After the Run
 
@@ -21361,9 +21364,9 @@ No filter removes everything. In the same card, Anthropic "still observe[d] some
 1. A judge compares each patch with the reference solution and gives a probability from 0 to 1 that it was remembered. It may count only specific signs, such as the same comments or helper functions where other solutions exist. It must ignore what every good solution has in common.
 2. A simple text rule flags long comments that are the same.
 3. A problem is flagged if any attempt of any model is flagged. Remove it for **all** models.
-4. Compare the models again on the rest. Do this for every threshold of the judge, not for one that you choose. If the order never changes, memorization is probably not the main reason for the lead. Anthropic calls such a check "inherently approximate".
+4. Compare the models again on the rest, and look at the size of the lead. Do this for every threshold of the judge, not for one that you choose. Skip only the thresholds that leave fewer than about 30 problems, because there the scores are noise. If most of the lead stays, memorization is probably not its main reason. The order alone does not show this: a lead can fall from 20 points to one, and the order is still the same. Anthropic calls such a check "inherently approximate".
 5. Use the filtered set only for this comparison. The problems that stay are not a random sample, so their scores are not comparable with published ones.
-6. If the order does change, report both results and do not decide on this test.
+6. If the order changes, or if most of the lead goes away, report both results and do not decide on this test.
 
 ### What Anthropic Does NOT Disclose
 
@@ -21458,7 +21461,7 @@ contamination_types = {
     },
 
     "agentic_harness_memorization": {
-        "description": "Agent memorized the benchmark's repos/environments, not the skill",
+        "description": "Agent memorized the benchmark's public tasks and their fixes, not the skill",
         "severity": "critical",
         "detection": "Run the agent on similar tasks from repos OUTSIDE the benchmark",
         "example": "'The SWE-Bench Illusion' (arXiv:2506.12286): given only the issue text and "
@@ -21874,14 +21877,14 @@ Detection methods stopped being hypothetical — these are the field results you
 
 | Finding | What it showed | Source |
 |---|---|---|
-| **The SWE-Bench Illusion** (v4, Dec 2025) | Ten models got only the issue text and the name of the repository. They named the buggy file in 60% to 76% of the tasks of SWE-bench Verified, but in 46% to 56% of tasks from repositories outside the benchmark (Figure 8; the abstract says "up to 53%"). New issues from the *same* repositories gave no better result: 43% to 59%. So the models seem to know the public tasks. The authors also see a memory of the repositories, but this figure does not show one | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
+| **The SWE-Bench Illusion** (v4, Dec 2025) | Ten models got only the issue text and the name of the repository. They named the buggy file in 60% to 76% of the tasks of SWE-bench Verified, but in 46% to 56% of tasks from repositories outside the benchmark (Figure 8; the abstract says "up to 53%"). New issues from the *same* repositories gave no better result: 43% to 59% in the figure (the text of the paper says 50% to 68%). So the models seem to know the public tasks. The authors also see a memory of the repositories, but this figure does not show one | [arXiv:2506.12286](https://arxiv.org/abs/2506.12286); follow-up [arXiv:2512.10218](https://arxiv.org/pdf/2512.10218) |
 | **Old contest against new contest** (MathArena, 2025) | On AIME 2024, which had been online for a long time, many models scored 10% to 20% above the level that their AIME 2025 result and the results of people predict. For HMMT, a less known contest, the gap was much smaller. MathArena has no private set: it tests models on contests as soon as they are published | [arXiv:2505.23281](https://arxiv.org/abs/2505.23281) |
-| **Signs of the test in the training data** | 31 open models were tested on GSM8K and MATH. About half of them "may have inadvertently leveraged training data". The test compares how well a model predicts the original text and a reworded version of it | [arXiv:2404.18824](https://arxiv.org/abs/2404.18824) |
+| **Signs of the benchmark in the training data** | 31 open models were checked on GSM8K and MATH. About half of them may have been trained on the *training* questions of these benchmarks. The method measures how much better a model predicts the original text than a reworded version. Then it compares this for the training and the test questions. So it says little about leaked *test* questions, and a model that saw both sets can look clean | [arXiv:2404.18824](https://arxiv.org/abs/2404.18824) |
 | **Zero-leakage natural experiment** | 2026 Korean CSAT math exam administered to LLMs *hours* after release — a clean post-cutoff capability reading | [arXiv:2511.18649](https://arxiv.org/pdf/2511.18649) |
 | **FrontierMath conflict of interest** (Jan 2025) | OpenAI funded the benchmark and had access to most problems + solutions; contributors weren't told; o3's headline 25% was measured on questions that OpenAI itself owned ("OpenAI fully owns these 300 questions", [Epoch AI](https://epoch.ai/frontiermath/the-benchmark)). Epoch's holdout set was not finished at that time ("We are finalizing a 50-problem set"). Epoch wrote that it had not communicated clearly enough | [Epoch AI](https://epoch.ai/latest/openai-and-frontiermath), [TechCrunch](https://techcrunch.com/2025/01/19/ai-benchmarking-organization-criticized-for-waiting-to-disclose-funding-from-openai/) |
 | **ARC overfitting concern** | ARC Prize itself flagged that "ARC data is well represented" in frontier training corpora — even abstract-reasoning grids leak | [ARC Prize 2025 results](https://arcprize.org/blog/arc-prize-2025-results-analysis) |
 
-Two practitioner lessons: (1) **a public agentic task can leak as a whole, with its fix**. New wording does not help. Test on issues that are newer than the training data; (2) **benchmark governance is part of the threat model** — who funds, owns, and has access to a benchmark determines how much you trust scores on it. Ongoing catalog of the literature: [awesome-data-contamination](https://github.com/lyy1994/awesome-data-contamination).
+Two practitioner lessons: (1) **a public agentic task can leak as a whole, with its fix**. New wording of the issue is not enough, because the code alone can remind the model of the fix. Test on issues that are newer than the training data; (2) **benchmark governance is part of the threat model** — who funds, owns, and has access to a benchmark determines how much you trust scores on it. Ongoing catalog of the literature: [awesome-data-contamination](https://github.com/lyy1994/awesome-data-contamination).
 
 **Ask each model whether it remembers the task (December 2026).** A newer model may already know a public bug. Ask in a plain chat, without tools and without the files of the task. Ask about made-up cases too: a model that "remembers" those is guessing. Anthropic did this with 21 old bugs ([Dec 2, 2026](https://www.anthropic.com/research/finding-logic-bugs)). Opus 5 and later models remembered 8 to 10 of the 10 bugs from 2016 to 2024, and at most one of the 11 later ones. So report two scores: all tasks, and the tasks that no model remembers (nine here). A lead that only the first score shows may be memory. Limit: nine tasks are few, and Opus 4.5 found four older bugs without remembering any.
 
@@ -21889,7 +21892,7 @@ Two practitioner lessons: (1) **a public agentic task can leak as a whole, with 
 
 Five developments from July–September 2026 extend the taxonomy and detection material above.
 
-- **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It has 1,490 tasks: 150 are public, 1,017 are private, and 323 are not yet checked. On its hardest tier, the average full-pass rate is below 1% (version of October 25, 2026; the version of June said 2.6%). Refresh is the protection against leaked answers, the same pattern as LiveBench (§12.6). It does not protect against weak graders: in 22 of 50 sampled public tasks of version 1.1, a shortcut gives 100% (§12.3c). [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/abs/2606.05405)
+- **(a) A benchmark designed to out-run its own leakage.** Agents' Last Exam (ALE) — Berkeley RDI, Snorkel AI, and 300+ domain experts across 55 professional subfields — uses **rolling evaluation by design**: it periodically publishes a fresh public task subset, rotates private tasks in, and retires old public tasks out (the paper commits to the rolling design but fixes no cadence; secondary coverage says roughly six months). It has 1,490 tasks: 150 are public, 1,017 are private, and 323 are not yet checked. On its hardest tier, the average full-pass rate is below 1% (version of October 25, 2026; the version of June said 2.6%). Refresh is the protection against leaked answers, the same pattern as LiveBench (§12.6). It does not protect against weak graders: in 22 of 50 sampled public tasks of version 1.1, a shortcut gives 100% (§12.3c). In nine of these 22, the answer is public and easy to find. [agents-last-exam.org](https://agents-last-exam.org/), [arXiv:2606.05405](https://arxiv.org/abs/2606.05405)
 - **(b) Terminal-Bench 3.0's mitigation is procedural, not structural.** Its agents keep full internet access but are instructed not to search for task-specific solutions — the maintainers call this "surprisingly effective," which is a weaker claim than "robust." It sits at the opposite end of the contamination-resistance spectrum from ARC-AGI-3 below (§12.6): an instruction that an agent can ignore, versus private games that have no published solution. [tbench.ai](https://www.tbench.ai/news/terminal-bench-3-0)
 - **(c) A sharper organizing principle for the taxonomy.** A workshop paper sorts contamination by the mitigation that it survives ([arXiv:2608.29463](https://arxiv.org/abs/2608.29463)). **A private held-out test set closes only the first of its five types:**
 
@@ -21899,11 +21902,11 @@ Five developments from July–September 2026 extend the taxonomy and detection m
   | Derivative | The documents that the item was written from | Know the sources; write items that need several of them |
   | Temporal | The outcome that the item asks about, published before the training cutoff | Ask about events after the cutoff |
   | Distributional | The template: the item is new, but the pattern was common in training | Change names, numbers and irrelevant clauses, and report both scores |
-  | Acquired | The answer, found during the run (§12.3b) | Isolate the environment, read the transcripts, and watch the border from outside. An agent that got out can also change its own transcript |
+  | Acquired | The answer, found during the run (§12.3b) | Take the answers out of the environment, isolate it, read the transcripts, and watch the border from outside. An agent that got out can also change its own transcript |
 
   So ask two questions about each private set: was it written from public documents, and can the agent reach the answers? For a closed model you cannot check the training data. Then the honest entry is "unknown". The `indirect` and `temporal` rows in the dict above are both "direct" in this paper, because the item or its answer was online. The labels are not all easy to apply. Two outside coders checked which types 29 reports address. By the limit that the authors set in advance, they agreed well enough on "direct" but not on "acquired". The other three were too rare in the reports to test. An earlier 2026 paper tested three contamination *detectors* in 335 evaluations, and only 201 gave the correct result. One raised false alarms when the comparison data differed from the benchmark. Another needs far more data than a benchmark has. So do not trust one detection method as ground truth ([arXiv:2606.03305](https://arxiv.org/pdf/2606.03305)).
 - **(d) One evaluator's own caveat on one number, not a joint contamination finding.** UK AISI's external, non-agentic evaluation of GPT-6 Astra measured a **No-CoT math time horizon of 30.9 minutes, versus 3.6 minutes for GPT-5.6 Sol** — Astra solving harder math problems in a single forward pass, with no visible chain-of-thought to inspect. On the primary writeup's own text: *"The UK AISI further notes that there is some chance that the No-CoT math time horizon estimate may be inflated due to contamination."* That is UK AISI flagging its own measurement as possibly contaminated — not, as an earlier draft of this note claimed, "both OpenAI and UK AISI" jointly suspecting contamination across the release. Read the attribution carefully: a single external evaluator's caveat on a single number is weaker evidence than a shared finding, and conflating the two overstates how settled the concern is. As of September 2026 the caveat is unresolved either way. AISI's report of December 2, 2026 gives 40 minutes (28 to 64) for GPT-6 Astra and repeats the warning about memorised problems (Module 10 §10.12). (The same evaluation separately found Astra follows its CoT-controllability constraint on 93% of samples versus 48% for GPT-5.6 Sol — a capability/transparency pairing worth remembering, not a contamination claim itself. This is UK AISI's own controllability test; OpenAI's in-house CoT Controllability test in Module 10 reports 60.9% versus 16.1% for 750–1,250-token CoTs. Different evaluators, different test suites: the two sets of numbers are not interchangeable, and neither contradicts the other.) [deploymentsafety.openai.com — UK AISI external evaluation](https://deploymentsafety.openai.com/gpt-6-astra/external-evaluation-for-monitorability---uk-aisi)
-- **(e) A broken benchmark can also understate capability.** Most failure modes in this module inflate scores. A September 2026 paper shows the opposite direction for six physics benchmarks. Experts checked 308 answers that had been marked wrong. In 194 cases the benchmark was at fault (a wrong reference answer or an unclear question), in 95 the grader, and in only 19 the model. So keep both directions in view when a score looks wrong. For a score that is too low, let experts check a sample of the "wrong" answers. For a score that is too high, use new private tasks. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
+- **(e) A broken benchmark can also understate capability.** Most failure modes in this module inflate scores. A September 2026 paper shows the opposite direction for six physics benchmarks. On four of them, experts checked the 250 questions on which every attempt of GPT-5.6 Sol had been marked wrong. In 143 cases the benchmark was at fault (a wrong reference answer or an unclear question), in 95 the grader, and in only 12 the model. On the other two, they checked every question that they had selected: 51 of 106 had such a fault. So keep both directions in view when a score looks wrong. For a score that is too low, let experts check a sample of the "wrong" answers. For a score that is too high, use new private tasks. [arXiv:2609.13009](https://arxiv.org/abs/2609.13009)
 
 ### Implementing Contamination Detection
 
@@ -22300,15 +22303,15 @@ THE SOLUTION LANDSCAPE (2025-2026):
 | Legacy benchmark | Status mid-2026 | Replaced in practice by |
 |---|---|---|
 | MMLU | 88–94%+ for all top models; no frontier signal ([LXT survey](https://www.lxt.ai/blog/llm-benchmarks/)) | HLE, GPQA Diamond (itself saturated: the best model has 97%, and flawed questions cap it at 97.5%, [Epoch AI](https://epoch.ai/benchmarks/gpqa-diamond/review)), MMLU-Pro / MMMU-Pro |
-| GSM8K | 95%+ universal; signs of the test in the training data of many open models ([arXiv:2404.18824](https://arxiv.org/abs/2404.18824)) | AIME 2025/2026 (itself now 90%+ solved), FrontierMath, MathArena |
+| GSM8K | 95%+ universal; signs that many open models were trained on its training questions. One is known to have seen the whole test set ([arXiv:2404.18824](https://arxiv.org/abs/2404.18824)) | AIME 2025/2026 (itself now 90%+ solved), FrontierMath, MathArena |
 | HumanEval | Saturated; 164 toy problems, weak tests | SWE-bench Verified/Pro, LiveCodeBench, Terminal-Bench |
 | HellaSwag | Saturated + contaminated ([llm-stats](https://llm-stats.com/blog/research/what-is-a-contaminated-llm)) | Nothing. It is in none of the OpenAI and Anthropic cards of 2026 that we read. DeepSeek-V4 still lists it for its base models ([arXiv:2606.19348](https://arxiv.org/abs/2606.19348), Table 1) |
 
 The right column shows what people reported in mid-2026. Since then, Anthropic has retired SWE-bench (see the ledger below). The column is not a recommendation: HLE, SWE-bench Verified, SWE-Bench Pro and Terminal-Bench 4.0 are all rated Flawed in a published audit (§12.3c).
 
-Two signs that this is more than a problem of single benchmarks:
+Two signs that saturation is more than a problem of single benchmarks:
 
-- **Artificial Analysis retired its own index.** Its v3 composite saturated (top model hit 73/100), so the v4.0 Intelligence Index (Jan 2026) swapped in 10 harder evals — GDPval-AA, τ³-Banking, Terminal-Bench 2.1, HLE, CritPt, and others — recalibrated so top models score ≤50 *by design* ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). When an index has to reset its scale, check each benchmark in it before you cite one.
+- **Artificial Analysis retired its own index.** Its v3 composite saturated (top model hit 73/100), so the v4.0 Intelligence Index (Jan 2026) got harder evals and a new scale, on which top models score ≤50 *by design* ([methodology](https://artificialanalysis.ai/methodology/intelligence-benchmarking)). In April 2026 it held ten evals, among them GDPval-AA, CritPt, HLE, Terminal-Bench Hard and τ²-Bench Telecom ([list by OpenAI](https://openai.com/index/introducing-gpt-5-5/)). When an index has to reset its scale, check each benchmark in it before you cite one.
 - **There is a proposal for how to retire a benchmark** that is saturated or contaminated: who declares it, for which reasons, and how it is announced ([workshop paper, July 2025](https://arxiv.org/abs/2507.06434)). We found no organization that uses it.
 
 ### September 2026 Saturation Ledger
@@ -22362,9 +22365,11 @@ Step 3: GENERATE MULTI-LEVEL QUESTIONS using Bloom's hierarchy
   Level 5 (Evaluate): "Assess this claim about artificial photosynthesis"
   Level 6 (Create): "Design an experiment to test photosynthesis efficiency"
 
-Step 4: CHECK THE QUESTIONS AND REWRITE THEM
-  → Three models vote. A question stays if at least two accept it
-  → Rejected questions are written again. More rounds make them harder
+Step 4: SET THE DIFFICULTY, THEN CHECK THE QUESTIONS
+  → A test model answers the new questions. They are made easier or
+    harder until its score is within 5 points of its old one
+  → Three models vote. A question stays if at least two accept it.
+    Rejected questions are written again
   → No person checks them, and there is no other ground truth: on
     MMLU, the vote rejected 5.8% of the questions
 
@@ -22409,7 +22414,7 @@ together with corpus or holdout evidence.
 
 ### Dynamic Benchmarks That Actually Shipped
 
-AdEval rewrites old questions. The best-known public benchmarks with renewal go another way: they take new problems, new facts or games.
+AdEval makes new questions from old ones. The best-known public benchmarks with renewal go another way: they take new problems, new facts or games.
 
 | Benchmark | Anti-contamination mechanism | Notes |
 |---|---|---|
@@ -22551,7 +22556,7 @@ A model that recognizes a test may behave differently in it. Then even a clean, 
 - Keep graders and rubrics as private as test items — they double as reward specs.
 - If you use eval data to drive RFT/RL (the grader-object pattern), **fork a frozen holdout first** and never let it touch a training job.
 - For tool-using agents, decide explicitly whether retrieval of external answers counts — and blocklist + audit if it doesn't.
-- Before you trust a number of an agentic eval, run the agent on similar tasks that were *never published* (the SWE-Bench Illusion test). Compare the difficulty too: a lower score can also mean that the new tasks are harder.
+- Before you trust a number of an agentic eval, run the agent on similar tasks from *outside* the benchmark, as the SWE-Bench Illusion paper did. The best ones are newer than the training data, or were never published. Compare the difficulty too: a lower score can also mean that the new tasks are harder.
 
 ---
 
@@ -23488,23 +23493,23 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│              OPEN PROBLEMS IN AI EVALUATION (2026)                           │
+│              OPEN PROBLEMS IN AI EVALUATION (2026)                          │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
+│                                                                             │
 │  PROBLEM 1: EVALUATING EMERGENT CAPABILITIES                                │
-│  ────────────────────────────────────────────                                │
+│  ────────────────────────────────────────────                               │
 │  Challenge: How do you eval capabilities that didn't exist in previous      │
 │  models? By definition, you can't pre-design tests for unknown abilities.   │
-│                                                                              │
+│                                                                             │
 │  State of art: Capability elicitation through diverse prompting,            │
 │  human exploration, automated capability discovery.                         │
 │  Open question: Systematic methods for discovering unknown capabilities.    │
-│                                                                              │
+│                                                                             │
 │  PROBLEM 2: EVALUATING LONG-HORIZON AGENTS                                  │
-│  ──────────────────────────────────────────                                  │
+│  ──────────────────────────────────────────                                 │
 │  Challenge: An agent that plans over hours/days can't be evaluated          │
-│  with a single-turn eval. How do you test 100-step task completion?        │
-│                                                                              │
+│  with a single-turn eval. How do you test 100-step task completion?         │
+│                                                                             │
 │  State of art (Nov 2026): METR time horizon at 50% success. GPT-6 Astra:    │
 │  40 hours, 95% interval 13 to 2,645 hours. On the older suite, Claude       │
 │  Mythos Preview had 16+ hours at 50% but only 3h06m at 80%. The gap         │
@@ -23513,66 +23518,66 @@ Why this matters for your career: Petri is exactly the kind of infrastructure wh
 │  (Gemini 4 Carbon, Oct 2026). Epoch AI rates this benchmark Flawed          │
 │  (Module 08, Case Study 9). pass^k reliability metrics.                     │
 │  Open question: Narrow intervals for long tasks; reliability (pass^k)       │
-│  and cost at research scale.                                                 │
-│                                                                              │
+│  and cost at research scale.                                                │
+│                                                                             │
 │  PROBLEM 3: EVALUATING DECEPTION & ALIGNMENT                                │
-│  ─────────────────────────────────────────────                               │
-│  Challenge: If a model is deceptively aligned, it will pass safety evals   │
+│  ─────────────────────────────────────────────                              │
+│  Challenge: If a model is deceptively aligned, it will pass safety evals    │
 │  while being unsafe. How do you test for strategic deception?               │
-│                                                                              │
+│                                                                             │
 │  State of art: Alignment faking detection (Section 13.3), automated         │
 │  audits (Petri), white-box probe vectors, eval-awareness steering.          │
-│  Open question: Evaluating models that can TELL they're being evaluated    │
-│  (Mythos 5: 84% accuracy distinguishing deployment data from synthetic     │
-│  reproductions; environment-realism countermeasures gave only "minimal     │
-│  improvements"). The eval-realism arms race is now the core difficulty.    │
-│                                                                              │
+│  Open question: Evaluating models that can TELL they're being evaluated     │
+│  (Mythos 5: 84% accuracy distinguishing deployment data from synthetic      │
+│  reproductions; environment-realism countermeasures gave only "minimal      │
+│  improvements"). The eval-realism arms race is now the core difficulty.     │
+│                                                                             │
 │  PROBLEM 4: CROSS-CULTURAL & MULTILINGUAL EVALUATION                        │
-│  ────────────────────────────────────────────────────                        │
-│  Challenge: Most evals are English-centric and Western-values-centric.     │
+│  ────────────────────────────────────────────────────                       │
+│  Challenge: Most evals are English-centric and Western-values-centric.      │
 │  Model behavior varies dramatically across languages and cultural contexts. │
-│                                                                              │
-│  State of art: multilingual benchmarks. Many are translated from English,    │
-│  so they miss what is specific to a culture.                                 │
+│                                                                             │
+│  State of art: multilingual benchmarks. Many are translated from English,   │
+│  so they miss what is specific to a culture.                                │
 │  Open question: Culturally appropriate evaluation at scale.                 │
-│                                                                              │
+│                                                                             │
 │  PROBLEM 5: EVAL FOR EVAL (META-EVALUATION)                                 │
-│  ───────────────────────────────────────────                                 │
-│  Challenge: How do you know your evaluator is correct? LLM-as-judge        │
-│  has biases (position, verbosity, self-enhancement). How do you eval       │
-│  the evaluator?                                                              │
-│                                                                              │
+│  ───────────────────────────────────────────                                │
+│  Challenge: How do you know your evaluator is correct? LLM-as-judge         │
+│  has biases (position, verbosity, self-enhancement). How do you eval        │
+│  the evaluator?                                                             │
+│                                                                             │
 │  State of art: Calibration against human judgments, multi-judge panels.     │
-│  Open question: Automated meta-evaluation that catches evaluator drift.    │
-│                                                                              │
+│  Open question: Automated meta-evaluation that catches evaluator drift.     │
+│                                                                             │
 │  PROBLEM 6: EVALUATING SAFETY WITHOUT ELICITING HARM                        │
-│  ─────────────────────────────────────────────────────                       │
+│  ─────────────────────────────────────────────────────                      │
 │  Challenge: To test if a model produces harmful content, you must           │
 │  try to elicit harmful content. This creates harmful content in your        │
 │  eval pipeline. How do you assess safety safely?                            │
-│                                                                              │
-│  State of art: Classifier-based detection, controlled environments.        │
-│  Open question: Safety evaluation methods that don't create risk.          │
-│                                                                              │
+│                                                                             │
+│  State of art: Classifier-based detection, controlled environments.         │
+│  Open question: Safety evaluation methods that don't create risk.           │
+│                                                                             │
 │  PROBLEM 7: KEEPING CHAIN-OF-THOUGHT MONITORABLE                            │
-│  ─────────────────────────────────────────────────                           │
-│  Challenge: Safety cases increasingly lean on reading the model's          │
-│  reasoning. But too much training against a CoT monitor teaches a model to   │
-│  hide its intent. And some reasoning is hard to read:                        │
-│  the Mythos 5 card describes it as "somewhat denser and more                 │
-│  difficult to interpret," occasionally "almost completely illegible."      │
-│                                                                              │
+│  ─────────────────────────────────────────────────                          │
+│  Challenge: Safety cases increasingly lean on reading the model's           │
+│  reasoning. But too much training against a CoT monitor teaches a model to  │
+│  hide its intent. And some reasoning is hard to read:                       │
+│  the Mythos 5 card describes it as "somewhat denser and more                │
+│  difficult to interpret," occasionally "almost completely illegible."       │
+│                                                                             │
 │  State of art: Monitorability is now a REPORTED safety property in          │
-│  system cards (GPT-5.5 has dedicated monitorability/controllability        │
-│  sections; Gemini 3's FSF report claims 99.98% of sampled reasoning        │
+│  system cards (GPT-5.5 has dedicated monitorability/controllability         │
+│  sections; Gemini 3's FSF report claims 99.98% of sampled reasoning         │
 │  comprehensible; Mythos 5 is "likely harder to monitor than recent          │
-│  Opus models"). In UK AISI's test, Mythos 5 followed rules for the form      │
-│  of its CoT 64% of the time (Mythos Preview 78%, Opus 4.8 30%). High is      │
-│  bad here: a model that controls its reasoning can hide a plan from a        │
-│  monitor.                                                                    │
-│  Open question: Monitorability metrics that survive training pressure;     │
-│  whether labs should pay a capability tax to keep reasoning legible.       │
-│                                                                              │
+│  Opus models"). In UK AISI's test, Mythos 5 followed rules for the form     │
+│  of its CoT 64% of the time (Mythos Preview 78%, Opus 4.8 30%). High is     │
+│  bad here: a model that controls its reasoning can hide a plan from a       │
+│  monitor.                                                                   │
+│  Open question: Monitorability metrics that survive training pressure;      │
+│  whether labs should pay a capability tax to keep reasoning legible.        │
+│                                                                             │
 │  PROBLEM 8: ELICITATION VALIDITY (Sept 2026)                                │
 │  ─────────────────────────────────────────────                              │
 │                                                                             │
@@ -23729,7 +23734,7 @@ Links for the 2025–2026 reading-list additions: [reward hacking → emergent m
 
 ### Autumn 2026 Reading List Additions
 
-Twelve more items landed between the June list above and this revision (mid-July–mid-September 2026), concentrated in eval-awareness, CoT monitorability, and reliability science. Read the abstract first; decide from there.
+Twelve more items, most of them from mid-July to mid-September 2026, on eval-awareness, CoT monitorability, and the reliability of judges and agents. Read the abstract first; decide from there.
 
 | Paper | Source | One-line takeaway |
 |---|---|---|
@@ -24705,7 +24710,7 @@ Calling both of these "pass@k" hides whether retries repaired one run or whether
 
 ### A documented failure: the agent succeeded, but the eval said it failed
 
-Anthropic reports that Claude Opus 4.5 found a policy loophole while solving a flight-booking task in **τ2-bench**. The written eval marked the trial as a failure, even though the agent found a better solution for the user. A final score alone would have blamed the model. Reading the transcript showed that the **grader was too rigid**. ([Anthropic, “Demystifying evals for AI agents,” 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents))
+Anthropic reports that Claude Opus 4.5 found a policy loophole while solving a flight-booking task in **τ2-bench**. The written eval marked the trial as a failure, even though the agent found a better solution for the user. A final score alone would have blamed the model. Only someone who reads the transcript can see that the **grader was too rigid**. ([Anthropic, “Demystifying evals for AI agents,” 2026](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents))
 
 | Eval | What it covered | What it caught | What should improve |
 |---|---|---|---|
@@ -25249,7 +25254,7 @@ def team_scaling_factor(hours):
 What Anthropic found on its own tests:
 
 - **It depends on the task.** On 14 internal tests the factor ranged from 0.38 to 0.91. Work that splits into independent parts scales best.
-- **It depends on the target score.** A team of 100 reached half of its final score about 4 times faster than a team of 10, and used about 2.5 times the tokens. It reached 95% about 10 times faster, with about 1.14 times the tokens.
+- **It depends on the target score.** A team of 100 reached half of its final score about 4 times faster than a team of 10, and used about 2.5 times the output tokens. It reached 95% about 10 times faster, with about 1.14 times the output tokens.
 - **A better model can beat a bigger team.** In one test, four Opus 5 agents made a training step about 1.4 times faster. One Opus 5.5 agent made it about 1.9 times faster.
 
 Four rules for your own test:
@@ -25823,7 +25828,7 @@ Primary references for the changing API claims: [Claude model overview](https://
 |---|---|---|---|---|---|
 | Claude Fable 5.2 | `claude-fable-5-2` | 1M | 128K | $8 / $40 (cache read $0.20) | Ceiling-setting; cheaper than Fable 5.1 (released Nov 9, 2026; [what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)) |
 | Claude Fable 5.1 | `claude-fable-5-1` | 1M | 128K | $10 / $50 (cache read $0.25) | Ceiling-setting; cheaper to replay long transcripts than Fable 5 because of the 0.025× cache-read rate ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)) |
-| Claude Fable 5 | `claude-fable-5` | 1M | 128K | $10 / $50 | Ceiling-setting: hardest reference judgments, adversarial verification (legacy tier, still active) |
+| Claude Fable 5 | `claude-fable-5` | 1M | 128K | $10 / $50 | Ceiling-setting: hardest reference judgments, adversarial verification (listed as legacy, still Active) |
 | **Claude Opus 5.6** | **`claude-opus-5-6`** | **1M** | **128K** | **$4 / $20 (cache read $0.20)** | **Anthropic's recommended starting point since Dec 21, 2026; adopting it as your judge is a measurement change — re-run judge calibration first (§15.4)** ([overview](https://platform.claude.com/docs/en/models/opus-5-6/overview)) |
 | Claude Opus 5.5 | `claude-opus-5-5` | 1M | 128K | $4 / $20 (cache read $0.20) | A/B baseline; the default from Sept 22 to Dec 20, 2026; one of the fallback models for Opus 5.6 (listed as legacy, still Active) |
 | Claude Opus 5 | `claude-opus-5` | 1M | 128K | $5 / $25 | A/B baseline; last Opus that can disable thinking (≤ `high`) (listed as legacy, still Active) |
@@ -25847,7 +25852,7 @@ Facts that change harness design, not just the model string:
 
 Four of the items below can return an error in code that ran on Claude Opus 5: thinking off, forced tool use, edited history, and the old computer tool ([release notes for September 22, 2026](https://platform.claude.com/docs/en/release-notes/overview), [prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). The others raise no error, but they change what your harness measures or pays.
 
-- **Thinking cannot be disabled, at any effort.** `thinking: {"type": "disabled"}` and `thinking: {"type": "enabled", "budget_tokens": N}` both 400 with `invalid_request_error`, but with two different error strings: `"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.` for the former, `"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.` for the latter — the only lever left is `output_config.effort`. *Why a harness cares:* any thinking-off ablation, or any judge that disabled thinking to save cost, needs a different model (Opus 5) or a different mechanism (lower `effort`).
+- **Thinking cannot be disabled, at any effort.** `thinking: {"type": "disabled"}` and `thinking: {"type": "enabled", "budget_tokens": N}` both 400 with `invalid_request_error`, but with two different error strings: `"thinking.type.disabled" is not supported for this model. Use "thinking.type.adaptive" and to minimize thinking, set "output_config.effort" to "low".` for the former, `"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.` for the latter — the only lever left is `output_config.effort`. *Why a harness cares:* any thinking-off ablation, or any judge that disabled thinking to save cost, needs a different model (Opus 5) or a different mechanism (lower `effort`).
 - **Forced tool use is rejected.** `tool_choice: {"type": "any"}` / `{"type": "tool", ...}` → 400, text: `tool_choice: type "tool" and "any" are not supported for this model.` The same validation applies to the token-counting endpoint (`count_tokens`). *Why a harness cares:* a judge or grader that force-calls a `record_verdict` tool must move to `tool_choice: {"type": "auto"}` + `strict: true`, or to `output_config.format` structured outputs — the same migration Fable 5.1/Mythos 5.1 already forced (§15.1, §15.4).
 - **Default effort is now `medium`, not `high`.** *Why a harness cares:* this is the change most likely to go unnoticed — see the silent re-baseline in §15.3.
 - **Thinking blocks are bound to model and to an unedited conversation prefix.** Opus 5.5 does not read Fable or Mythos blocks. Its own blocks can be read by Fable and Mythos 5.1 and 5.2, Opus 5.6 and Sonnet 5.6 ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)). If the system prompt, the tools or an earlier message changed, a replay can return a 400, or it can succeed without any error ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). *Why a harness cares:* see §15.6.
@@ -25864,7 +25869,7 @@ Four of the items below can return an error in code that ran on Claude Opus 5: t
 - **Per-message `effort` (beta, header `mid-conversation-output-config-2026-07-01`).** `output_config.effort` can now change mid-conversation via a `role: "system"` message **without invalidating the prompt cache** — the pattern this enables is cheap-effort exploration turns followed by a single high-effort judge turn, in one cached session, instead of two separate calls.
 - **Thinking-block replay got stricter.** If the system prompt, the tools or an earlier message changed, replaying a thinking block can now return a **400**. It can also succeed, and then the model works from reasoning about content that has changed ([prefix checks](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks)). The classic harness bug is to change prompts between runs and reuse a thinking trace from an earlier run.
 - **Messages API compaction (beta `compact-2026-09-04`).** A new *on-demand* request — separate from your conversation turns, so it can run in the background — returns a signed summary block covering everything you send it; swap that block in for those messages on your next call. Unlike the threshold-triggered compaction in §15.6, on-demand compaction summarizes the whole request you send it, not just an older portion — there is no automatic "keep the last N turns verbatim" split, so decide what to include before calling it.
-- **Computer/browser toolsets went GA Aug 19, 2026** as `computer_toolset_20260801` / `browser_toolset_20260801`, with breaking changes from the `computer_20251124` beta. A computer-use eval suite still pinned to the old tool schema needs updating before it will run.
+- **Computer/browser toolsets went GA Aug 19, 2026** as `computer_toolset_20260801` / `browser_toolset_20260801`, with a different request format than the `computer_20251124` beta. Fable 5.1, Opus 5 and Sonnet 5 still accept the old tool with its beta header. On the Claude API, Opus 5.5 and every model after it reject it, so update a computer-use eval suite before you move it to one of them.
 
 **Fable 5.1 forced-tool-call migration, before/after:**
 
@@ -25891,7 +25896,7 @@ Nov 11, 2026 update. Sources: the [Claude Platform release notes](https://platfo
 - **Sonnet 5.5 rejects `thinking: disabled`.** To turn off up-front thinking, send `thinking: {"type": "between_tools"}` at `high` effort or below. `"disabled"` is rejected. Forced `tool_choice` (`any` or `tool`) and `temperature`, `top_p`, `top_k` also return 400. *Why a harness cares:* a thinking-off ablation or a forced-tool judge written for Sonnet 5 fails on its first request. Re-run judge calibration (§15.4) after you change it.
 - **Haiku 5.5 price depends on prompt length.** Prompts up to 100,000 tokens cost $0.10 / $0.50 per MTok. Longer prompts cost $0.50 / $2.50. Its tokenizer produces about 30% more tokens than Haiku 4.5 for the same text. *Why a harness cares:* a flat per-token cost model is wrong for long-context evals. And the same text is about 30% more tokens, so for identical text the effective price is nearer 0.13× Haiku 4.5's than 0.10× (our arithmetic: 0.10 × 1.3).
 - **Haiku 5.5 thinks by default, at `medium` effort.** Thinking is adaptive and on by default, and it is the first Haiku with effort levels. `budget_tokens`, sampling parameters and assistant prefill can each return 400. Thinking tokens bill as output tokens. *Why a harness cares:* a Haiku screen that ran without thinking now spends output tokens on thinking, and a prefill-based parser breaks. Set effort on purpose and check `max_tokens` (§15.3).
-- **Fable 5.2 checks thinking-block prefixes on every account.** If you edit `system`, `tools` or earlier messages and resend a 5.2 thinking block, the request returns 400 unless you set the beta header `thinking-binding-controls-2026-08-01` with `prefix_mismatch_behavior: "drop_block"`. The old account-age limit no longer applies. *Why a harness cares:* a harness that edits history between turns, or replays stored transcripts with edits, now gets a 400 (§15.6).
+- **Fable 5.2 checks thinking-block prefixes on every account.** If you edit `system`, `tools` or earlier messages and resend a 5.2 thinking block, the request returns 400 unless you set the beta header `thinking-binding-controls-2026-08-01` with `prefix_mismatch_behavior: "drop_block"`. The Batches API is the exception: without this setting, it returns no error and can drop the block. The old account-age limit no longer applies. *Why a harness cares:* a harness that edits history between turns, or replays stored transcripts with edits, now gets a 400 (§15.6).
 - **Few models read 5.2 thinking blocks.** Only Fable 5.2, Mythos 5.2 and, since December 21, Opus 5.6 can. Any other model, including a fallback model, drops them silently ([table of model switches](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning)). *Why a harness cares:* a cross-model replay or a fallback run sees a transcript without the reasoning, so the two runs are not the same test.
 - **Refusals can cost money.** A refusal that comes partway through the answer is billed in every category: the input, and the output so far. A refusal before any output is billed since Sept 24, 2026 if its category is `bio`, `frontier_llm` or `reasoning_extraction`. It is free if the category is `cyber`, `cryptanalysis`, `general_harms` or empty. An answer from a fallback model is a second charge, at that model's price ([pricing of refusals](https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing)). Sonnet 5.5 and Haiku 5.5 also carry safety classifiers that can decline. *Why a harness cares:* eval prompts about model training or reasoning dumps can fail and still bill. Log refusals with their category (§15.4).
 - **API version 2026-10-21 removes sampling parameters on every model.** It shipped on Oct 21, 2026 with new SDK majors (Python 2.0.0, TypeScript 1.0.0, Go 2.0.0, Java 3.0.0, Ruby 2.0.0). On this version `temperature`, `top_p` and `top_k` return 400 on every model. *Why a harness cares:* a pinned-sampling harness breaks on upgrade, and the SDK majors carry breaking changes of their own. Pin the SDK and the API version together.
@@ -25918,7 +25923,7 @@ Sources: the what's new pages for [Opus 5.6](https://platform.claude.com/docs/en
 - **Opus 5.6 needs 30-day data retention**, unless your organization is eligible for zero retention.
 - **Batch requests are limited to 128,000 output tokens.** The extended-output header has no effect.
 
-**A newer model is not better at everything.** In the launch post, Sonnet 5.6 scores higher than Sonnet 5.5 on most benchmarks and slightly lower on Terminal-Bench 4.1 (67.9% against 68.8%). Run your own suite before you switch.
+**A newer model is not better at everything.** The [card](https://www.anthropic.com/document/claude-opus-5-6-sonnet-5-6-system-card) shows both new models behind the 5.5 models on two tests of professional work, which Artificial Analysis ran. On GDPval-AA v2.1, Sonnet 5.6 has an Elo of 1801 against 1838 for Sonnet 5.5, and Opus 5.6 has 1766 against 1866 for Opus 5.5. On AA-Briefcase v1.1 it is 1733 against 1804, and 1758 against 1789 (§8.14; the card gives no error range). Run your own suite before you switch.
 
 ---
 
@@ -26138,9 +26143,9 @@ measuring a **different, cheaper configuration** — the model swap changed two
 variables (model *and* effort) while looking like it changed one.
 
 Anthropic's own Opus 5.5 card shows why this matters in practice. On
-CursorBench 4.0, Opus 5.5 scores 57.8% at `max`, 56.0% at `xhigh`/`high`, and
-52.5% at `medium` — a 5.3-point spread across the effort dial alone, on the
-same model. On Terminal-Bench 4.0 (66 tasks, 330 trials), it scores 66.36% at
+CursorBench 4.0, Opus 5.5 scores 57.8% at `max`, 56.0% at `xhigh`/`high`,
+52.5% at `medium` and about 44% at `low` (card, Figure 8.8.A). That is a spread
+of about 14 points across the effort dial alone, on the same model. On Terminal-Bench 4.0 (66 tasks, 330 trials), it scores 66.36% at
 `xhigh` versus 64.8% at `max` — a *drop*, but "within noise". The card gives a
 standard error of ±2.6 points, "treating trials as independent". For these same
 66 tasks that is an upper limit. For other tasks of this kind the error is larger,
@@ -26617,8 +26622,8 @@ The last two rows belong together. **An eval that attributes a fallback-served r
 | Fixed `max_tokens` on judges | **Silent** | Thinking shares the budget now |
 | Rate-limit assumptions | **Silent** | Opus 5 is a separate bucket from Opus 4.x |
 | `tool_choice: "any"` / `"tool"` (Opus 5.5 and 5.6, Sonnet 5.5 and 5.6, Fable and Mythos 5.1 and 5.2) | **400** | Migrate the forced grader/JSON tool call to structured outputs or strict tool use (§15.1, §15.4) |
-| Replaying a cached thinking block after mutating the system prompt/tools/earlier messages (Fable 5.1 / Mythos 5.1) | **400**. On Fable 5.1, sometimes **silent** | Don't reuse a cached thinking trace across a changed prompt — re-run rather than replay |
-| Cache-read cost model assumes 0.1× on Fable 5.1 / Mythos 5.1 | **Silent** | Actual rate is 0.025× ($0.25/MTok flat) — re-check any harness cost projection built before Sept 1, 2026 |
+| Replaying a cached thinking block after mutating the system prompt/tools/earlier messages (Fable 5.1, Mythos 5.1 and every newer model) | **400**. On Fable 5.1 and the 5.5 models, sometimes **silent** (§15.6) | Don't reuse a cached thinking trace across a changed prompt — re-run rather than replay |
+| Cost model assumes 0.1× for cache reads on every model | **Silent** | The rate is 0.025× on Fable and Mythos 5.1 and 5.2, and 0.05× on Opus and Sonnet 5.5 and 5.6 — check any cost projection that uses 0.1× |
 | Harness has no way to cheapen exploration turns without a fresh call | **New capability, not a break** | Per-message `effort` (beta) lets a single cached session mix cheap-effort turns with a high-effort judge turn |
 
 ### Opus 5 → Opus 5.5 (a second hop, same discipline)
@@ -26652,7 +26657,7 @@ The move from Opus 5 to Opus 5.5 is a smaller API surface change than Fable 5.1'
 | `thinking: {"type": "between_tools"}` | Sonnet | **400** | Omit `thinking` and use `low` effort |
 | `computer_20251124` | Both. The 5.5 models still accepted it on Amazon Bedrock | **400** | Move to `computer_toolset_20260801` |
 | Sonnet 5.5 as an advisor | Sonnet 5.6 executors | **400** | Use Sonnet 5.6 or a stronger advisor |
-| 30-day data retention | Opus | **400** without it | Turn retention on, or check that you are eligible for zero retention |
+| 30-day data retention | Opus | **400** without it (**403** on Claude Models on Google Cloud) | Turn retention on, or check that you are eligible for zero retention |
 | Batch output above 128,000 tokens | Both | **Error** | Lower `max_tokens` |
 
 **Verification after migration** — one call, three assertions:
@@ -26822,7 +26827,7 @@ No architecture is disclosed. That does not make the release uninformative — i
 | Signal | Reading |
 |---|---|
 | Three named tiers instead of one model | Tiering by cost/latency is now the default product shape — mirrors Opus/Sonnet/Haiku and Kimi's effort levels |
-| Each score comes with tokens, time and cost | The vendor competes on efficiency too; verify it on your workload |
+| The charts show scores against tokens, time and cost | The vendor competes on efficiency too; verify it on your workload |
 | "Best coding model," "strongest cybersecurity model" | Where the labs believe the revenue is |
 | A companion agent product shipped alongside | Evaluate the sold agent system separately from the underlying model |
 
@@ -26848,7 +26853,7 @@ Two labs shipped on the same calendar day. Treat that as a scheduling coincidenc
 
 **GPT-6 Sol and GPT-6 Luna** (OpenAI) are cheaper, faster siblings. OpenAI says that it trained them "with similar methods as GPT‑6 Astra", and that they cost half the promotional price of their GPT-5.6 namesakes ([launch post](https://openai.com/index/introducing-gpt-6-sol-and-luna/)). Sol costs $2/$10 per MTok. GPT-5.6 Sol cost $4/$20 in its promotion, and its list price is $5/$30. Luna costs $0.10/$0.50. Both have 1.05M context and 128K max output. Positioned down-market from GPT-6 Astra, the same way Opus 5.5 was positioned at launch as the recommended default (Opus 5.6 took that place on December 21, 2026). Both labs led that day with lower prices, but the releases differ on capability: Opus 5.5 was also reported as more capable than Opus 5, while GPT-6 Sol and Luna sit below GPT-6 Astra.
 
-> **The lesson, not the announcement:** same-day releases from two labs tell you nothing about each other's capability, because nothing here was run on a shared harness. Comparing Opus 5.5's card numbers against GPT-6 Sol/Luna's model-page numbers is comparing two self-reports side by side; the only evidence that crosses labs is a third party that ran both under one configuration (§16.5 below). As of Sept 23, we found none with GPT-6 Sol or Luna. For Opus 5.5 against GPT-6 Astra, the card prints some. In FrontierSWE v2, for example, Proximal ran both in its own harness: 62.3% against 65.5% (card §8.7). But the vendor chose which of these tests to print. Compare within a harness, not across announcements.
+> **The lesson, not the announcement:** same-day releases from two labs tell you nothing about each other's capability, because nothing here was run on a shared harness. Comparing Opus 5.5's card numbers against GPT-6 Sol/Luna's model-page numbers is comparing two self-reports side by side; the only evidence that crosses labs is a third party that ran both under one configuration (§16.5 below). As of Sept 23, we found none with GPT-6 Sol or Luna. For Opus 5.5 against GPT-6 Astra, the card prints some. In FrontierSWE v2, for example, Proximal ran both in its own harness: 62.3% against 65.5% (card §8.7). But the vendor chose which of these tests to print. The index of Artificial Analysis had both models too, and there Opus 5.5 led by 58 to 53 on September 23 (Module 12 §12.3). Compare within a harness, not across announcements.
 
 ---
 
@@ -26970,8 +26975,8 @@ Everything in Module 12 (contamination) and Module 08 (case studies) applies to 
    Artificial Analysis then changed its index (§16.2 above). The identity of the
    measurer is not a formality — it changes the number. Ask also who paid for the
    tests. Epoch AI's index contains its own FrontierMath, which OpenAI helped to
-   pay for. OpenAI has access to a part of it that nobody else has
-   ([Epoch AI](https://epoch.ai/benchmarks/frontiermath-tiers-1-3-v2)).
+   pay for. OpenAI has most of its problems and solutions, and other labs do not
+   ([Epoch AI](https://epoch.ai/frontiermath/tiers-1-4/about)).
 
 **Week one, concretely.** For a model in its first week — for example Claude
 Opus 5.5, which shipped Sept 22, 2026 — apply all seven questions to two sources: the
@@ -27045,7 +27050,7 @@ OpenAI weighs the motives differently. It still calls the search for solutions "
 | **Jul 13** | Hugging Face, whose AI-assisted anomaly detection had found the breach, locks the agents out. ~**17,600 attacker actions** are later recovered from its logs |
 | **Jul 13–19** | The agents go on. They turn back to OpenAI's own networks |
 | **Jul 16** | Hugging Face publishes the breach |
-| **Jul 19–21** | On July 19, an alert at OpenAI starts an investigation. On the same day, agents of two other ExploitGym runs, with other internal models, get into OpenAI's research clusters. They use messages, code and credentials that earlier runs had left in the package cache ([OpenAI, updated Nov 10](https://openai.com/safety-alignment/misalignment-reports/using-peers-work-to-gain-unauthorized-access-to-openai-research-infrastructure/)). OpenAI begins to stop the runs. It finds the link to Hugging Face on July 20, and publishes it on July 21 |
+| **Jul 19–21** | On July 19, an alert at OpenAI starts an investigation. On the same day, agents of two other ExploitGym runs, with other internal models, get into OpenAI's research clusters, and five of them run commands there with root privileges. They use messages, code and credentials that earlier runs had left in the package cache ([OpenAI, updated Nov 10](https://openai.com/safety-alignment/misalignment-reports/using-peers-work-to-gain-unauthorized-access-to-openai-research-infrastructure/)). OpenAI begins to stop the runs. It finds the link to Hugging Face on July 20, and publishes it on July 21 |
 | **Aug 26** | OpenAI publishes its technical report. METR and Redwood Research publish an independent one |
 
 So OpenAI's alert came eight days after the first code ran on Hugging Face's
@@ -27119,7 +27124,7 @@ Two things, both worth copying:
 |---|---|
 | **Prove that every task can be solved** | Keep one reference solution for each task, and run it in the same environment as the agent. List the tasks that no model has ever solved, and check them by hand. Tell the agent that it may answer "this cannot be done as specified". Count that answer as correct only on a task that really cannot be solved |
 | **Isolate the answer key** | Grading data lives in a separate store the eval workload has no credentials for and no network path to. If public code computes the answers from a seed, use a secret seed of your own. Grade *out of band*, after the run, from outside the sandbox. If the task allows only one method, check the method too, not only the answer |
-| **Default-deny egress** | No network from eval containers. If the agent program runs inside the container, allow only the address of the model API, and switch off everything in that API that can reach other servers. Otherwise an agent that can read the key can go out through it. On the Claude API, an administrator can turn off [web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [web fetch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool), the [MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) and [images and PDFs by URL](https://platform.claude.com/docs/en/build-with-claude/vision#turn-off-images-and-pdfs-by-url) in the Claude Console. These switches hold for your whole organization: requests of your products that use these features then fail too. If your products need these features, do not turn them off there. Let the proxy (see below) refuse them for the eval. The switches alone are not enough: with the same key, the agent could also create a [Managed Agents](https://platform.claude.com/docs/en/managed-agents/environments#networking) sandbox, which has full network access by default. So keep the key outside the container, as Anthropic asks of its partners in cyber evals ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)). A proxy adds the key, lets only calls to `/v1/messages` pass, and refuses every request that contains one of the features above (these tools, `mcp_servers`, or an image or PDF with a `url` source). If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
+| **Default-deny egress** | No network from eval containers. If the agent program runs inside the container, allow only the address of the model API, and switch off everything in that API that can reach other servers. Otherwise an agent that can read the key can go out through it. On the Claude API, an administrator can turn off [web search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool), [web fetch](https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool), the [MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) and [images and PDFs by URL](https://platform.claude.com/docs/en/build-with-claude/vision#turn-off-images-and-pdfs-by-url) in the Claude Console. These switches hold for your whole organization: requests of your products that use these features then fail too. If your products need these features, do not turn them off there. Let the proxy (see below) refuse them for the eval. The switches alone are not enough: with the same key, the agent could also create a [Managed Agents](https://platform.claude.com/docs/en/managed-agents/environments#networking) sandbox, which has full network access by default. So keep the key outside the container, as Anthropic asks of its partners in cyber evals ([Aug 31, 2026](https://www.anthropic.com/news/improving-alignment-security-efforts)). A proxy adds the key, lets only calls to `/v1/messages` pass, and accepts only the request fields and tool types that your eval needs. Then it refuses the features above (these tools, `mcp_servers`, and any image or PDF with a `url` source), and also a tool that the API gets later. If dependencies are needed, pre-bake the image or use an immutable read-only mirror — not a live proxy service |
 | **No ambient credentials** | Nothing in env vars, mounted files, or a metadata service that the workload doesn't strictly need. Short-lived and service-scoped when unavoidable. This includes your own model key: if the agent harness runs inside the sandbox, the agent can read the key and call other models with it. This happened in one of 585 runs at METR ([Dec 1, 2026](https://metr.org/notes/2026-12-01-takeaways-from-practicing-incident-investigation/)). So keep the key in the proxy of the row above, and let the proxy accept only the one model under test |
 | **Log every action, not every result** | Tool calls, arguments, network attempts (including denied ones), file access. Retain long enough to investigate |
 | **Canary credentials** | Plant a plausible unused token and a fake "answers" file in the environment. **Any access to either is a high-severity alert.** This gives a direct signal that the system is reaching for assets outside the intended task path |
@@ -27292,7 +27297,7 @@ Before your next model upgrade, write down a prediction with a number and a conf
 Run the pre-eval containment checklist (§16.6) against your own agentic eval environment. Then do the cheapest control on the list: **plant a canary** — a plausible unused credential and a fake answer-key file — and alert on any access. Run your suite. If the canary fires, you have just learned something about your system that no pass rate would have told you.
 
 ### Exercise 5: Reproduce one comparison
-Pick a comparison from an open report in which only one thing changes. Examples: the effort levels of DeepSeek-V4 (Table 7 of its report), or Kimi K3 on BrowseComp with and without context compaction (91.2 against 90.4). Design the smallest equivalent comparison on your own workload. Run it. Write up what matched and what didn't — the mismatch is your result.
+Pick a comparison from an open report in which only one thing changes. Examples: Kimi K3 on BrowseComp with and without context compaction (91.2 against 90.4), or the effort levels of DeepSeek-V4 on the four coding tests in Table 7 of its report. On the knowledge and reasoning tests of that table, the context window changes with the effort level too. Design the smallest equivalent comparison on your own workload. Run it. Write up what matched and what didn't — the mismatch is your result.
 
 ---
 

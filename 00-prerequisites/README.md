@@ -567,47 +567,47 @@ Evaluate: Each step AND end-to-end quality
 ## 0.6 The Eval Engineering Workflow
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────┐
 │                    EVAL ENGINEERING WORKFLOW                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────────────────────┤
 │                                                                              │
 │  1. DEFINE SUCCESS                                                           │
-│     └── What does "good" look like for your use case?                       │
+│     └── What does "good" look like for your use case?                        │
 │         - Accuracy thresholds                                                │
 │         - Safety requirements                                                │
 │         - User satisfaction targets                                          │
 │                                                                              │
 │  2. BUILD TEST DATASET                                                       │
-│     └── Collect/generate representative examples                            │
+│     └── Collect/generate representative examples                             │
 │         - Happy paths                                                        │
 │         - Edge cases                                                         │
 │         - Adversarial inputs                                                 │
 │                                                                              │
 │  3. IMPLEMENT EVALUATORS                                                     │
-│     └── How will you measure quality?                                       │
-│         - Rule-based (fast, cheap)                                          │
-│         - LLM-based (nuanced, expensive)                                    │
-│         - Human (gold standard, slow)                                       │
+│     └── How will you measure quality?                                        │
+│         - Rule-based (fast, cheap)                                           │
+│         - LLM-based (nuanced, expensive)                                     │
+│         - Human (gold standard, slow)                                        │
 │                                                                              │
 │  4. RUN & ANALYZE                                                            │
-│     └── Execute evals, understand failures                                  │
+│     └── Execute evals, understand failures                                   │
 │         - Aggregate scores                                                   │
 │         - Identify failure patterns                                          │
 │         - Compare to baselines                                               │
 │                                                                              │
 │  5. INTEGRATE INTO CI/CD                                                     │
-│     └── Automate quality gates                                              │
+│     └── Automate quality gates                                               │
 │         - Run on every change                                                │
 │         - Block regressions                                                  │
 │         - Alert on issues                                                    │
 │                                                                              │
 │  6. ITERATE                                                                  │
-│     └── Continuously improve                                                │
+│     └── Continuously improve                                                 │
 │         - Add production failures as regression tests                        │
 │         - Refine evaluators                                                  │
 │         - Update thresholds                                                  │
 │                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
