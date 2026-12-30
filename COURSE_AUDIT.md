@@ -279,6 +279,8 @@ The errors that can change a decision:
 
 **A last look.** Eight reviewers then read the 237 passages that this second check had changed in the modules and the tests, 7,528 new words. They gave 57 findings: 14 moderate and 43 small. 54 were right, and we corrected them. We rejected 3. Two of these said that Anthropic does not call its older models "legacy", but the page of each older model does. One was about a file that is not in the repository.
 
+On December 30, two more reviewers read everything that had changed after that: 117 passages with 2,373 new words. They gave five findings, one moderate and four small. All five were right, and we corrected them. The moderate one was about our rule for the proxy in front of the model API (Module 16 §16.6). The proxy did not look inside the messages. So an agent could still have reached another server with an image by URL.
+
 General lesson: check a correction like a new claim, and search for every copy of the old sentence. And do not write "all" before you have counted.
 
 ### The defect that appeared most often
@@ -336,7 +338,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
 - 128 statements whose source we could not open: 56 that name a source but have no link, and 72 with a link.
-- The last corrections, made on December 29 and 30. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
+- The corrections that came out of the last review, on December 30. They are few and short, but no reviewer has read them.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 
 ### Verification evidence

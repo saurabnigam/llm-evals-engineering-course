@@ -59,16 +59,18 @@ Primary references for the changing API claims: [Claude model overview](https://
 |---|---|---|---|---|---|
 | Claude Fable 5.2 | `claude-fable-5-2` | 1M | 128K | $8 / $40 (cache read $0.20) | Ceiling-setting; cheaper than Fable 5.1 (released Nov 9, 2026; [what's new](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)) |
 | Claude Fable 5.1 | `claude-fable-5-1` | 1M | 128K | $10 / $50 (cache read $0.25) | Ceiling-setting; cheaper to replay long transcripts than Fable 5 because of the 0.025× cache-read rate ([pricing](https://platform.claude.com/docs/en/about-claude/pricing)) |
-| Claude Fable 5 | `claude-fable-5` | 1M | 128K | $10 / $50 | Ceiling-setting: hardest reference judgments, adversarial verification (listed as legacy, still Active) |
+| Claude Fable 5 | `claude-fable-5` | 1M | 128K | $10 / $50 | Ceiling-setting: hardest reference judgments, adversarial verification |
 | **Claude Opus 5.6** | **`claude-opus-5-6`** | **1M** | **128K** | **$4 / $20 (cache read $0.20)** | **Anthropic's recommended starting point since Dec 21, 2026; adopting it as your judge is a measurement change — re-run judge calibration first (§15.4)** ([overview](https://platform.claude.com/docs/en/models/opus-5-6/overview)) |
-| Claude Opus 5.5 | `claude-opus-5-5` | 1M | 128K | $4 / $20 (cache read $0.20) | A/B baseline; the default from Sept 22 to Dec 20, 2026; one of the fallback models for Opus 5.6 (listed as legacy, still Active) |
-| Claude Opus 5 | `claude-opus-5` | 1M | 128K | $5 / $25 | A/B baseline; last Opus that can disable thinking (≤ `high`) (listed as legacy, still Active) |
+| Claude Opus 5.5 | `claude-opus-5-5` | 1M | 128K | $4 / $20 (cache read $0.20) | A/B baseline; the default from Sept 22 to Dec 20, 2026; one of the fallback models for Opus 5.6 |
+| Claude Opus 5 | `claude-opus-5` | 1M | 128K | $5 / $25 | A/B baseline; last Opus that can disable thinking (≤ `high`) |
 | Claude Opus 4.8 | `claude-opus-4-8` | 1M | 128K | $5 / $25 | Fallback target on refusals; A/B baseline |
 | Claude Sonnet 5.6 | `claude-sonnet-5-6` | 1M | 128K | $2 / $10 (cache read $0.10) | High-volume judging; re-calibrate before switching from Sonnet 5.5 (released Dec 21, 2026; [overview](https://platform.claude.com/docs/en/models/sonnet-5-6/overview)) |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | 1M | 128K | $2 / $10 (cache read $0.10) | High-volume judging; re-calibrate before switching from Sonnet 5 (released Sept 28, 2026; [overview](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)) |
 | Claude Sonnet 5 | `claude-sonnet-5` | 1M | 128K | $2 / $10 | High-volume judging where κ against humans holds up |
 | Claude Haiku 5.5 | `claude-haiku-5-5` | 1M | 128K | $0.10 / $0.50 up to 100,000 prompt tokens; $0.50 / $2.50 above (cache read $0.01 / $0.05) | First-stage screen at a tenth of Haiku 4.5's price; see Module 05 section 5.6c.7 (released Oct 7, 2026; [overview](https://platform.claude.com/docs/en/models/haiku-5-5/overview)) |
 | Claude Haiku 4.5 | `claude-haiku-4-5` | 200K | 64K | $1 / $5 | First-stage screen in a cascade; deterministic-ish rule checks |
+
+Of the models in this table, Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5 are the [latest](https://platform.claude.com/docs/en/models/overview). The pages of the others give the status "Active (legacy)", for example [Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview) (checked Dec 30, 2026).
 
 Facts that change harness design, not just the model string:
 

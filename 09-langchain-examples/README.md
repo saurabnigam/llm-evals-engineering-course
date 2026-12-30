@@ -1159,7 +1159,7 @@ LangChain/LangSmith is one of several mature options. For new projects in 2026, 
 | Sandboxed agent / capability / safety evals | **[Inspect AI](https://inspect.aisi.org.uk/)** (UK AISI) | Agent-first, Docker/K8s sandboxes, MCP tools, 200+ benchmarks, agent bridge for external CLIs |
 | Hosted offline + CI + online (production) scoring | **[Braintrust](https://www.braintrust.dev/docs/evaluate)** | First-class online scoring on live traces, strong CI integration |
 | LangChain/LangGraph projects, tracing-first | **[LangSmith](https://docs.langchain.com/langsmith/evaluation)** | Native tracing for LCEL/LangGraph, online evaluators |
-| Observability that you host yourself | **[Arize Phoenix](https://phoenix.arize.com/)** or **[Langfuse](https://langfuse.com/)** | Both use OpenTelemetry. The licenses differ: Langfuse has the MIT license. Phoenix has the Elastic License 2.0, so you may not offer it to others as a hosted service |
+| Observability that you host yourself | **[Arize Phoenix](https://phoenix.arize.com/)** or **[Langfuse](https://langfuse.com/)** | Both use OpenTelemetry. Check the license first: Phoenix has the Elastic License 2.0, so you may not offer it to others as a hosted service |
 | RAG and agent metric library | **[RAGAS](https://docs.ragas.io/)** | Faithfulness, context precision/recall, agent goal accuracy, KG-based testset gen |
 | Pytest-style assertions for LLM outputs | **[DeepEval](https://github.com/confident-ai/deepeval)** | Drops into existing pytest CI |
 | YAML-first prompt A/B testing | **[Promptfoo](https://www.promptfoo.dev/)** | No-code config, fastest path to a comparison report |
