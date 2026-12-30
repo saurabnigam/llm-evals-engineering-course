@@ -660,12 +660,12 @@ response = client.chat.completions.create(
 | **[Inspect AI](https://inspect.aisi.org.uk/)** (UK AISI) | Agent / safety / capability evals, sandboxed | Medium |
 | **[LangSmith](https://docs.langchain.com/langsmith/evaluation)** | LangChain/LangGraph projects, tracing | Low |
 | **[Braintrust](https://www.braintrust.dev/docs/evaluate)** | Offline + online (production) eval, CI/CD | Medium |
-| **[Arize Phoenix](https://phoenix.arize.com/)** | Open-source production observability | Medium |
+| **[Arize Phoenix](https://phoenix.arize.com/)** | Production observability that you can host yourself | Medium |
 | **[W&B Weave](https://wandb.ai/site/weave)** | Experiment tracking, LLM traces | Medium |
 | **[RAGAS](https://docs.ragas.io/)** | RAG and agent metrics | Low |
 | **[promptfoo](https://www.promptfoo.dev/)** | Fast prompt A/B testing | Low |
 | **[DeepEval](https://github.com/confident-ai/deepeval)** | Pytest-style LLM evals | Low |
-| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, model registry (this open-source repo only; the hosted OpenAI Evals platform shut down on Nov 30, 2026) | Medium |
+| **[OpenAI Evals](https://github.com/openai/evals)** | Reference framework, registry of evals (this open-source repo only; the hosted OpenAI Evals platform shut down on Nov 30, 2026) | Medium |
 
 ---
 

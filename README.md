@@ -436,7 +436,7 @@ This guide uses:
 | **Hosted eval + tracing** | [LangSmith](https://docs.langchain.com/langsmith/evaluation), [Braintrust](https://www.braintrust.dev/), [Arize Phoenix](https://phoenix.arize.com/) (its evals package had two major releases in December 2026, so pin the version), [Weights & Biases Weave](https://wandb.ai/site/weave), [Langfuse](https://langfuse.com/) ([stable evaluator API](https://langfuse.com/changelog/2026-08-27-stable-evaluator-api); the date to leave the old endpoints was Nov 16, 2026), [Helicone](https://www.helicone.ai/) |
 | **RAG-specific** | [RAGAS](https://docs.ragas.io/), [TruLens](https://www.trulens.org/), [DeepEval RAG metrics](https://github.com/confident-ai/deepeval) |
 | **Tracing standards** | [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) (still Development status on Dec 24, 2026; now in [their own repository](https://github.com/open-telemetry/semantic-conventions-genai), first release v0.1.0), [OpenLLMetry / Traceloop](https://github.com/traceloop/openllmetry) |
-| **Safety / red-team** | [Inspect Evals safety suite](https://inspect.aisi.org.uk/evals/), [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/Azure/PyRIT), [SHADE-Arena](https://arxiv.org/abs/2506.15740) (see also Anthropic's [attack scaffold](https://alignment.anthropic.com/2025/strengthening-red-teams/) for it) |
+| **Safety / red-team** | [Inspect Evals safety suite](https://inspect.aisi.org.uk/evals/), [Garak](https://github.com/NVIDIA/garak), [PyRIT](https://github.com/microsoft/PyRIT), [SHADE-Arena](https://arxiv.org/abs/2506.15740) (see also Anthropic's [attack scaffold](https://alignment.anthropic.com/2025/strengthening-red-teams/) for it) |
 | **Public leaderboards** | [Arena (formerly LMArena/LMSYS)](https://arena.ai/) — note "The Leaderboard Illusion" critique; [Epoch AI Benchmarking Hub + Capabilities Index (ECI)](https://epoch.ai/benchmarks/eci); [Artificial Analysis Intelligence Index](https://artificialanalysis.ai/methodology/intelligence-benchmarking) (Anthropic quoted v5.1 in December 2026, and the parts of the index changed several times this year, so name the version with every score; see [Module 12](./12-eval-training-separation/)); [SEAL / SEAL Showdown (Scale)](https://scale.com/leaderboard); [Terminal-Bench](https://www.tbench.ai/) (4.1 since Nov 9, 2026; scores from different versions are not comparable), [LiveBench](https://livebench.ai/), [SWE-bench Verified/Pro](https://www.swebench.com/), [ARC-AGI-3 leaderboard](https://arcprize.org/leaderboard), [FrontierMath Erdős](https://epoch.ai/latest/announcing-frontiermath-erdos), [Agents' Last Exam](https://agents-last-exam.org/) |
 
 ---
@@ -600,7 +600,7 @@ This is a living document, refreshed roughly every 6–8 weeks against the front
 - [Braintrust AI Evaluation](https://www.braintrust.dev/docs/evaluate)
 - [Inspect AI (UK AISI)](https://inspect.aisi.org.uk/)
 - [RAGAS](https://docs.ragas.io/) — RAG and agent evaluation metrics
-- [Arize Phoenix](https://phoenix.arize.com/) — open-source observability
+- [Arize Phoenix](https://phoenix.arize.com/) — observability that you can host yourself
 - [Weights & Biases Weave](https://wandb.ai/site/weave)
 - [Anthropic's Transparency Hub](https://www.anthropic.com/transparency)
 

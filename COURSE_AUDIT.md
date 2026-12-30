@@ -261,7 +261,7 @@ The first check had gaps. We know of four.
 
 **Statements without a link.** The first check followed the links. 364 other passages name a model, an organization, a number or a date, but have no link of their own. Readers compared all of them. The passages hold 750 statements about an outside source. 601 were right. 89 were not: 47 were imprecise, 22 wrong, 12 out of date and 8 not in the source. 4 could not be decided. For the other 56, we could not open the source.
 
-**Links to other pages.** The first check covered only OpenAI, METR, Epoch AI and the Claude system cards. Ten posts by Anthropic that the course cites were not in it. We compared them on December 29. The passages about nine of them fit. Those about the tenth, Anthropic's guide to agent evals, needed corrections in Modules 02, 03, 08 and 14 and in the README. 196 other passages of the November edition link to documentation, tools, benchmarks and news. In the first audit, one reviewer per module read them, but nobody compared each one with its source. This is still open.
+**Links to other pages.** The first check covered only OpenAI, METR, Epoch AI and the Claude system cards. Ten posts by Anthropic that the course cites were not in it. We compared them on December 29. The passages about nine of them fit. Those about the tenth, Anthropic's guide to agent evals, needed corrections in Modules 02, 03, 08 and 14 and in the README. 196 other passages of the November edition link to documentation, tools, benchmarks and news. In the first audit, one reviewer per module read them, but nobody compared each one with its source. We did that on December 30, together with two more passages that also cite one of the ten posts. 216 statements could be compared with a saved source. 185 were right. 30 were not: 15 were imprecise, 8 out of date, 6 wrong and 1 not in the source. 1 could not be decided. For 72 others, we could not open the source.
 
 The errors that can change a decision:
 
@@ -271,6 +271,7 @@ The errors that can change a decision:
 | 12 §12.2, clean training data | Anthropic does not publish how it removes test items from its training data | It does, in section 2.2 of the Opus 4.5 card. The card also says that rephrased AIME questions stayed in the data |
 | 12 §12.3, SWE-bench Pro | 89.9 (Anthropic) and 61.50 (Scale) cannot be compared, because they come from different splits | The card names no split. For an earlier model, Anthropic gave 731 problems, the size of the public set. So the split is probably the same. The two numbers still cannot be compared: the models differ, and the card names no scaffold |
 | 12 §12.4, old and new contests | Models score much lower on MathArena's unpublished problems | MathArena has no unpublished set. It tests a model on a contest as soon as the contest is published. On the older AIME 2024, many models scored 10% to 20% above the expected level |
+| 11 §11.8b, DeepSeek | The technical reports of DeepSeek and Qwen have no section on safety evaluations | The current version of DeepSeek's R1 paper has one (Supplementary D.3). For Qwen, we could not check it |
 | 11 §11.6, classifiers | They have a low rate of false positives and defend against universal jailbreaks | Anthropic gives numbers. In its 2025 test, the success rate of the attacks fell from 86% to 4.4%, and the classifiers cost 23.7% more compute |
 | 11 §11.4, AI feedback | It is comparable to human feedback on most tasks | That is one study with three tasks. In a second one, almost all of the gain came from a weak teacher in the step before |
 | 15 §15.3, effort | On CursorBench 4.0, the effort settings of Opus 5.5 are 5.3 points apart | That is only the difference between `max` and `medium`. With `low`, it is about 14 points |
@@ -334,8 +335,7 @@ NaN is the most common way to break the rule in code. `<`, `>`, `<=`, `>=` and `
 - PDF files on cdn.openai.com, such as the papers on GDPval and HealthBench and OpenAI's full report on the ExploitGym incident. The numbers from the first two were read for earlier editions. For the incident, we used OpenAI's web page and METR's report.
 - The five GitHub workflows (four in Module 07, one in Module 08). They were read, and some of their steps were tested, but they never ran on GitHub. Try them on a test branch first.
 - arxiv.org itself. The papers were read as the PDF files in arXiv's public storage bucket.
-- 56 statements that name a source but have no link. We could not open these sources.
-- 196 passages of the November edition that link to other pages (documentation, tools, benchmarks and news). They were read in the first audit, but not compared with their source one by one.
+- 128 statements whose source we could not open: 56 that name a source but have no link, and 72 with a link.
 - The last corrections, made on December 29 and 30. Tests cover the code that was corrected, but no reviewer has read the new text again. Each round found new errors in the corrections of the round before, so expect some here too.
 - Code that calls a model or a hosted service was checked for syntax and imports, or run with a stand-in client. It was not run against the paid service.
 

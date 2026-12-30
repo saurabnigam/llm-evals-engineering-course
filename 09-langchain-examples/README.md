@@ -1159,12 +1159,12 @@ LangChain/LangSmith is one of several mature options. For new projects in 2026, 
 | Sandboxed agent / capability / safety evals | **[Inspect AI](https://inspect.aisi.org.uk/)** (UK AISI) | Agent-first, Docker/K8s sandboxes, MCP tools, 200+ benchmarks, agent bridge for external CLIs |
 | Hosted offline + CI + online (production) scoring | **[Braintrust](https://www.braintrust.dev/docs/evaluate)** | First-class online scoring on live traces, strong CI integration |
 | LangChain/LangGraph projects, tracing-first | **[LangSmith](https://docs.langchain.com/langsmith/evaluation)** | Native tracing for LCEL/LangGraph, online evaluators |
-| Self-host open-source observability | **[Arize Phoenix](https://phoenix.arize.com/)** or **[Langfuse](https://langfuse.com/)** | OSS, OpenTelemetry-native |
+| Observability that you host yourself | **[Arize Phoenix](https://phoenix.arize.com/)** or **[Langfuse](https://langfuse.com/)** | Both use OpenTelemetry. The licenses differ: Langfuse has the MIT license. Phoenix has the Elastic License 2.0, so you may not offer it to others as a hosted service |
 | RAG and agent metric library | **[RAGAS](https://docs.ragas.io/)** | Faithfulness, context precision/recall, agent goal accuracy, KG-based testset gen |
 | Pytest-style assertions for LLM outputs | **[DeepEval](https://github.com/confident-ai/deepeval)** | Drops into existing pytest CI |
 | YAML-first prompt A/B testing | **[Promptfoo](https://www.promptfoo.dev/)** | No-code config, fastest path to a comparison report |
-| Reference framework, model registry | **[OpenAI Evals](https://github.com/openai/evals)** | The original open-source eval registry (GitHub). Its README still sends you to OpenAI's *hosted* Evals dashboard, which shut down on Nov 30, 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)) |
-| Adversarial / red-team probes | **[Garak](https://github.com/NVIDIA/garak)** (NVIDIA), **[PyRIT](https://github.com/Azure/PyRIT)** (Microsoft) | Prebuilt jailbreak / prompt-injection probes |
+| Reference framework, registry of evals | **[OpenAI Evals](https://github.com/openai/evals)** | The original open-source eval registry (GitHub). Its README still sends you to OpenAI's *hosted* Evals dashboard, which shut down on Nov 30, 2026 ([deprecations](https://developers.openai.com/api/docs/deprecations)) |
+| Adversarial / red-team probes | **[Garak](https://github.com/NVIDIA/garak)** (NVIDIA), **[PyRIT](https://github.com/microsoft/PyRIT)** (Microsoft) | Prebuilt jailbreak / prompt-injection probes |
 
 You will almost always end up with **two of these in production**: one for offline / CI evals (Inspect AI or Braintrust), and one for online tracing + drift monitoring (Phoenix, Langfuse, or LangSmith). Wire both to OpenTelemetry GenAI traces so you can swap either side without re-instrumenting.
 
