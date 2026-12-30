@@ -236,7 +236,7 @@ pass^k  =  P(ALL k trials succeed)               =  p^k
            p = per-trial success rate
 ```
 
-pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Narasimhan, [arXiv:2406.12045](https://arxiv.org/abs/2406.12045)) because a deployed agent must succeed *every* time. Their headline finding is worth quoting directly, because it is the cleanest statement of the problem in the literature: state-of-the-art function-calling agents "succeed on <50% of the tasks, and are quite inconsistent (pass^8 <25% in retail)." Note what that pairs — a mediocre success rate *and* a much worse consistency rate. The second number is the one that decides whether you can ship. The same per-trial rate produces wildly different numbers:
+pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Narasimhan, [arXiv:2406.12045](https://arxiv.org/abs/2406.12045)) because a deployed agent must succeed *every* time. Their main finding (June 2024): state-of-the-art function-calling agents "succeed on <50% of the tasks, and are quite inconsistent (pass^8 <25% in retail)." In retail alone, the best agent solved 61% of the tasks on average, but it solved fewer than 25% of them in all of eight trials. The second number is the one that decides whether you can ship. The same per-trial rate produces wildly different numbers:
 
 | Per-trial success p | pass@3 | pass^3 | pass^8 |
 |---------------------|--------|--------|--------|
@@ -244,7 +244,7 @@ pass^k ("pass-hat-k") was introduced by **τ-bench** (Yao, Shinn, Razavi & Naras
 | 90% | 99.9% | 72.9% | 43.0% |
 | 99% | ~100% | 97.0% | 92.3% |
 
-Read that middle row again: a "90% agent" has a **57% chance of at least one failure across 8 runs**. To ship an agent with pass^8 ≥ 90%, the per-trial success rate must exceed ~98.7%. This is why the 2026 benchmark wave (covered in [Module 2](../02-evaluation-methods/README.md)) reports reliability metrics, not just single-shot scores.
+Read that middle row again: a "90% agent" has a **57% chance of at least one failure across 8 runs**. For pass^8 ≥ 90% on a task, the success rate on that task must exceed ~98.7%. These figures are for one task with success rate p. Tasks in a suite differ in difficulty, so compute pass^k for each task and then average, as the code below does. Do not raise the suite's pooled success rate to the k-th power: if 9 tasks always succeed and 1 always fails, the pooled rate is 90%, but pass^8 is 90%, not 43%. This is why the 2026 benchmark wave (covered in [Module 2](../02-evaluation-methods/README.md)) reports reliability metrics, not just single-shot scores.
 
 ### Estimating these from logged trials (do not use the naive version)
 
@@ -270,11 +270,18 @@ pass^k  =  ─────────────
 from collections import defaultdict
 from math import comb
 
-def reliability_report(trial_results: list[dict], k: int) -> dict:
-    """Unbiased pass@k and pass^k from logged trials (Chen et al. 2021).
+def reliability_report(trial_results: list[dict], k: int,
+                       expected_task_ids: list[str] | None = None) -> dict:
+    """Unbiased pass@k (Chen et al. 2021) and pass^k (Yao et al. 2024) from logged trials.
 
     trial_results: [{"task_id": "t1", "success": True}, ...]
     Uses ALL trials per task, not just the first k.
+    Pass expected_task_ids: a task whose trials all crashed leaves no rows, so
+    without this list it disappears and the averages rise.
+    Did the harness, the network or the grader crash? Then the trial was not
+    measured: rerun it. Did the agent cause the crash (it broke its sandbox, never
+    stopped, or ran out of time or turns)? Then log success=False. If you rerun
+    those trials until one works, you hide real failures.
     """
     if k <= 0:
         raise ValueError("k must be a positive integer")
@@ -284,6 +291,10 @@ def reliability_report(trial_results: list[dict], k: int) -> dict:
     by_task: dict[str, list[bool]] = defaultdict(list)
     for r in trial_results:
         by_task[r["task_id"]].append(r["success"])
+
+    absent = sorted(set(expected_task_ids or []) - set(by_task))
+    if absent:
+        raise ValueError(f"{len(absent)} task(s) have no logged trials: {absent[:3]}")
 
     skipped = [t for t, runs in by_task.items() if len(runs) < k]
     if skipped:                      # never silently average over under-sampled tasks
@@ -305,7 +316,7 @@ trials = (
     [{"task_id": "t1", "success": s} for s in (True, True, False, True)] +
     [{"task_id": "t2", "success": s} for s in (True, True, True, True)]
 )
-print(reliability_report(trials, k=3))
+print(reliability_report(trials, k=3, expected_task_ids=["t1", "t2"]))
 # {'pass@k': 1.0, 'pass^k': 0.625, 'k': 3, 'tasks': 2, ...}
 ```
 
@@ -326,13 +337,13 @@ Your team built one coding agent and wants to ship it in two products. Same mode
 
 Identical agent, identical eval data — opposite decisions. If Product B really migrates 200 independent repositories, the all-success probability under the same simplifying independence assumption is `0.75^200`, far below pass^3. The three-run number is only a compact reliability diagnostic, not the product-level risk calculation. (Anthropic's agent-evals guide uses the 75% → ~42% pass^3 arithmetic to illustrate the distinction: [source](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents).)
 
-**Practical advice for getting started:** begin with 20–50 tasks drawn from real failures, isolate each trial in a clean environment so infra flakiness doesn't correlate across trials, and read the transcripts yourself — Module 2 covers the harness mechanics.
+**Practical advice for getting started:** begin with 20–50 tasks drawn from real failures, isolate each trial in a clean environment so infra flakiness doesn't correlate across trials, and read the transcripts yourself — Module 2 covers the harness mechanics. Such a set shows whether known failures are repaired. To decide which of two versions is better, use a separate random sample of real requests (Module 06 §6.5).
 
 ---
 
 ## 1.4 The Eval Engineering Mindset
 
-This mindset is now a profession: by 2026, "eval engineer" is a posted job title — OpenAI hires [Software Engineers, Applied Evals](https://openai.com/careers/software-engineer-applied-evals-san-francisco/) and Scale hires [Evals Engineers](https://scale.com/careers/4629589005) to build exactly the systems this course teaches.
+This mindset is now a profession: by 2026, companies post jobs for it — OpenAI lists roles such as "Researcher, Safety Training Evals" ([job list](https://openai.com/careers/search/), December 28, 2026) and Scale hires [Evals Engineers](https://scale.com/careers/4629589005) to build exactly the systems this course teaches.
 
 ### Principle 1: Evals are Products
 Treat your evaluation system with the same rigor as your main product. It needs:
@@ -424,7 +435,7 @@ Level 1  —  Unit tests / assertions             (run on every commit)
 
 Level 2  —  Human + LLM-as-judge eval on traces (run on a cadence)
            │  Score sampled production traces with rubrics
-           │  Iterate the judge prompt against human labels (criteria drift)
+           │  Iterate the judge prompt against human labels
            └─ Example: "Was the email professional and helpful?" 0/1 + critique
 
 Level 3  —  A/B testing in production            (run on major releases)
@@ -500,24 +511,37 @@ Is the criterion OBJECTIVE (factuality, format, toxicity, instruction-following)
 ## 1.4d LLM-as-Judge: The Biases You Will Fight
 
 LLM judges can exhibit several systematic biases (the classic catalog is Zheng
-et al. 2023, ["Judging LLM-as-a-Judge"](https://arxiv.org/abs/2306.05685); the
-broader survey is ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736)):
+et al. 2023, ["Judging LLM-as-a-Judge"](https://arxiv.org/abs/2306.05685); a
+later study, ["Justice or Prejudice?"](https://arxiv.org/abs/2410.02736), tests
+12 biases on six judge models):
 
 | Bias | What it looks like | Mitigation |
 |------|--------------------|------------|
 | **Position bias** | Prefers the response shown first (or last) in pairwise comparisons | Randomize order; run both orderings and require agreement; report tie rate |
-| **Verbosity bias** | Rates longer / more elaborate responses higher even when content is equal — *but see the 2026 revision below* | Match lengths; penalize unjustified length in the rubric; use a length-controlled paired baseline |
+| **Verbosity bias** | Rates longer / more elaborate responses higher even when content is equal. *The size depends on the judge and on the prompt (see below)* | Match lengths; penalize unjustified length in the rubric; use a length-controlled paired baseline |
 | **Style / formatting bias** | Rewards confident tone, headers, and bullet-heavy formatting over plain-but-correct prose | Explicit rubric criteria for substance; strip or normalize formatting before judging |
 | **Self-enhancement bias** | May prefer responses produced by the same model family | Measure the effect on human-labeled data; a diverse panel (PoLL — Verga et al. 2024, [arXiv:2404.18796](https://arxiv.org/abs/2404.18796)) can be one mitigation |
 
-**The 2026 revision:** a systematic evaluation of bias mitigations (["Judging the Judges"](https://arxiv.org/html/2604.23178), 2026) found **style/formatting bias is the most robust bias across models (severity 0.76–0.92)** — and, surprisingly, all five judge models tested preferred *concise* responses over padded ones. The old "longer always scores higher" folklore is dead; what survives is a bias toward polished, confident *presentation*. Don't fight last year's bias: measure which biases *your* judge actually has against *your* data.
+**What a 2026 test found.** ["Judging the Judges"](https://arxiv.org/abs/2604.23178) (version 2, June 2026) tested five judge models on controlled pairs:
+
+| Judge | Prefers Markdown over plain prose with the same content | Prefers the longer, padded answer |
+|---|---|---|
+| Gemini 2.5 Pro | +0.76 | +0.40 |
+| Gemini 2.5 Flash | +0.72 | +0.24 |
+| Claude Sonnet 4 | +0.68 | −0.12 |
+| Llama 3.3-70B | +0.40 | +0.44 |
+| GPT-4o | +0.10 | −0.04 |
+
+The scale runs from −1 to 1, and 0 means no preference. The judges got a minimal prompt, and 50 pairs for each bias. **Formatting was the largest bias overall. The length bias depended on the judge and on the prompt.** When the judges had to reason step by step before the verdict, all five values were above 0 (+0.06 to +0.46). With only 50 pairs, a value can be wrong by 0.2 to 0.3. So the values close to 0 prove no preference, neither for short answers nor for long ones. Keep a length control. Measure the biases of *your* judge with *your* prompt on *your* data, and measure them again when you change the judge or the prompt.
+
+One warning about sources: version 1 of this paper reported that all five judges preferred the shorter answer. The author corrected the calculation, and the result for three of the five judges changed its sign. Check which version of a paper you quote.
 
 In the PoLL experiments, a panel of smaller judges matched or exceeded the tested single-judge baselines on several tasks at roughly one-seventh the cost of the GPT-4 comparator. That is a result for those models, tasks, and prices—not a universal panel guarantee. Calibrate any proposed panel against your own human labels.
 
 Two closing cautions that the 2025–2026 literature added:
 
 - **Biases are managed, never eliminated.** The operational fix is *calibration*: human-label a small golden set, run the judge alongside, and track agreement until you trust it — productized as [LangSmith Align Evals](https://blog.langchain.com/introducing-align-evals/) (Jul 2025), operationalized as judge TPR/TNR in the [Hamel/Shankar FAQ](https://hamel.dev/blog/posts/evals-faq/evals-faq.pdf). Module 2 ([§2.3.6](../02-evaluation-methods/README.md)) covers the loop.
-- **Don't trust the judge's stated reasoning.** Reasoning models don't always verbalize what actually drove their answer ([Anthropic, arXiv 2505.05410](https://arxiv.org/pdf/2505.05410)) — a judge's chain-of-thought explanation is a plausibility narrative, not a faithful readout. Validate judges by their *agreement with humans*, not by how convincing their critiques sound.
+- **Don't trust the judge's stated reasoning.** Models often do not say what really led to their answer ([Anthropic, arXiv 2505.05410](https://arxiv.org/abs/2505.05410)). That study tested answers to multiple-choice questions, not judges. But the lesson holds for a judge too: its written reasoning can leave out what decided the verdict. Validate judges by their *agreement with humans*, not by how convincing their critiques sound.
 
 ---
 
@@ -624,10 +648,13 @@ class CustomerSupportEvaluator:
             'required_criteria',
             ['accuracy', 'helpfulness', 'safety', 'escalation'],
         )
-        unknown = [name for name in required if criteria[name]['verdict'] == 'UNKNOWN']
+        # Any verdict other than PASS or FAIL (UNKNOWN, ERROR) is unmeasured.
+        unknown = [name for name in required
+                   if criteria[name]['verdict'] not in ('PASS', 'FAIL')]
         failed = [name for name in required if criteria[name]['verdict'] == 'FAIL']
         return {
-            'passed': None if unknown else not failed,
+            # A proven failure stays a failure even if another criterion is unmeasured.
+            'passed': False if failed else (None if unknown else True),
             'failed_criteria': failed,
             'unmeasured_criteria': unknown,
             'coverage': (len(required) - len(unknown)) / len(required),
@@ -641,29 +668,27 @@ class CustomerSupportEvaluator:
             response=response,
             criteria=test_case['factual_criteria'],
         )
-        if not assessments or any(row['verdict'] == 'UNKNOWN' for row in assessments):
-            return {
-                'verdict': 'UNKNOWN',
-                'evidence': assessments,
-            }
-        return {
-            'verdict': (
-                'PASS' if all(row['verdict'] == 'PASS' for row in assessments)
-                else 'FAIL'
-            ),
-            'evidence': assessments,
-        }
+        verdicts = [row['verdict'] for row in assessments]
+        if 'FAIL' in verdicts:       # one false claim is enough
+            verdict = 'FAIL'
+        elif verdicts and all(v == 'PASS' for v in verdicts):
+            verdict = 'PASS'
+        else:                        # nothing assessed, or something unmeasured
+            verdict = 'UNKNOWN'
+        return {'verdict': verdict, 'evidence': assessments}
 ```
 
-> `evaluate_binary_criteria` is the judge adapter defined in [Module 2
-> §2.3.4](../02-evaluation-methods/README.md): one isolated structured verdict
-> and evidence field per anchored criterion. The composition sketch above keeps
+> `evaluate_binary_criteria` is a method you write on your own judge class. It
+> makes one isolated judge call for each string in `criteria` and returns a list
+> of `{"criterion", "verdict", "evidence"}` rows. The `RubricEvaluator` in
+> [Module 2 §2.3.4](../02-evaluation-methods/README.md) shows the
+> one-call-per-criterion pattern. The composition sketch above keeps
 > required failures separate instead of trading safety or accuracy against tone
 > in a weighted average.
 
 ### Step 4: Choose the Metric — A Worked Example (Escalation)
 
-The `escalation` dimension is scored "binary (correct/incorrect)" above — but *which* aggregate metric should gate the release? Walk the numbers. Suppose your test set has 1,000 conversations, of which 50 truly require escalation (5% — escalation is a rare class):
+The `escalation` dimension is scored "binary decision: PASS/FAIL/UNKNOWN + evidence" above — but *which* aggregate metric should gate the release? Walk the numbers. Suppose your test set has 1,000 conversations, of which 50 truly require escalation (5% — escalation is a rare class). All 1,000 were measured here; in a real run, report the UNKNOWN cases as lost coverage and leave them out of the table:
 
 | | Bot A: never escalates | Bot B: tuned to catch escalations |
 |---|---|---|
@@ -681,7 +706,7 @@ The right choice comes from the *cost asymmetry*:
 - **False negative** (missed escalation): furious customer, churn, possibly a regulatory complaint — expensive.
 - **False positive** (unnecessary escalation): a human agent spends two minutes confirming the bot could have handled it — cheap.
 
-So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
+So the metric to gate on is **recall on the escalation class, with a precision floor as a guardrail** (e.g., "recall ≥ 90% while precision ≥ 50%") — the precision floor stops the degenerate strategy of escalating everything. Do not apply the gate to the raw 90%. With only 50 escalation cases, 45/50 has a 95% Wilson interval of about 79% to 96%, so this test set cannot show that recall is at least 90%. Gate on the lower bound, and choose the number of escalation cases before you run. With 50 cases, only a perfect 50 out of 50 passes this gate. A bot that really catches 95% passes it about 8% of the time with 50 cases, 70% with 200, and 81% with 250. Do not add cases and test again until the gate passes, because repeated looks raise the error rate (Module 07 §7.4.2b). This is the same decision pattern as 1.3b's pass@k vs pass^k choice: the metric is determined by which failure costs more, not by which number looks best on a dashboard.
 
 ---
 
@@ -700,7 +725,7 @@ For a code generation AI (like GitHub Copilot), list at least 10 potential failu
 A recommendation system shows users products they might like. Which metrics would you prioritize and why?
 
 ### Exercise 4: Agent Reliability
-Your agent succeeds on 85% of individual trials. (a) Compute pass@4 and pass^4 by hand, then verify with the `reliability_report` function from 1.3b. (b) Your PM wants "99% reliability over 10 consecutive runs" — what per-trial success rate does that require? (c) Name one product where pass@k is the honest metric and one where reporting it would be misleading.
+Your agent succeeds on 85% of individual trials. (a) Compute pass@4 and pass^4 by hand, then check them with the `reliability_report` function from 1.3b: simulate about 10,000 tasks with 20 trials each at p = 0.85 and compare the averages. (One task's log will not match exactly: 17 successes in 20 gives pass^4 = 0.491, because the estimator is right on average, not equal to p^k for each log.) (b) Your PM wants "99% reliability over 10 consecutive runs" — what per-trial success rate does that require? (c) Name one product where pass@k is the honest metric and one where reporting it would be misleading.
 
 ### Self-grading rubrics
 
